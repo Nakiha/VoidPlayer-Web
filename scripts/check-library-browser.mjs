@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { promises as fs } from 'node:fs';
 import { mkdtemp, mkdir, writeFile, copyFile, readFile, rm, utimes, rename } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -93,6 +94,67 @@ try {
     await pathManagement.waitFor({state:'visible'});
     assert.equal(await pathManagement.count(), 1, 'view switching retains a single management link');
     assert.equal(await pathManagement.evaluate(link => link.closest('[data-library-view-surface]').dataset.libraryViewSurface), mode);
+  }
+  await chooseView('columns');
+  await enterPath('library:archive/实验一/folder-0');
+  await pathPage.locator('.library-column[data-directory="实验一/folder-0"] .panel-empty').waitFor();
+  await pathPage.locator('.library-column[data-directory="实验一"]').getByRole('button', { name: '打开目录：folder-1', exact: true }).click();
+  await pathPage.locator('.library-column[data-directory="实验一/folder-1"] .panel-empty').waitFor();
+  assert.equal(await pathPage.locator('.library-column[data-directory="实验一"] [aria-current=location]').getAttribute('data-library-path'), '实验一/folder-1', 'switching between empty folders updates player columns');
+  const realMedia = await fs.realpath(media), originalReaddir = fs.readdir;
+  let activeGate = null;
+  const gateDirectory = name => {
+    let release = () => {};
+    const promise = new Promise(resolve => { release = resolve; });
+    activeGate = { name, promise, release };
+    return () => { if (activeGate?.name === name) activeGate = null; release(); };
+  };
+  fs.readdir = async (...args) => {
+    const rel = path.relative(realMedia, String(args[0])).split(path.sep).join('/');
+    if (activeGate?.name === rel) { const wait = activeGate.promise; await wait; }
+    return originalReaddir(...args);
+  };
+  try {
+    let release = gateDirectory('新目录');
+    await mkdir(path.join(media, '新目录'));
+    await writeFile(path.join(media, '新目录/first-open.mp4'), 'first open video');
+    libraryNow += 31000;
+    await enterPath('library:archive');
+    await pathPage.locator('.library-column[data-root=archive][data-directory=""]').getByRole('button', { name: '打开目录：新目录', exact: true }).waitFor();
+    await pathPage.locator('.library-column[data-root=archive][data-directory=""]').getByRole('button', { name: '打开目录：新目录', exact: true }).click();
+    await pathPage.locator('.library-column[data-directory="新目录"] .panel-empty').filter({ hasText: '正在读取目录…' }).waitFor();
+    let releasedAt = Date.now();
+    release();
+    await pathPage.locator('.library-column[data-directory="新目录"] .source-file .filename').filter({ hasText: /^first-open\.mp4$/ }).waitFor();
+    assert.ok(Date.now() - releasedAt < 2000, 'columns view reveals first-open folder media promptly without a second click');
+
+    await chooseView('list');
+    release = gateDirectory('列表新目录');
+    await mkdir(path.join(media, '列表新目录'));
+    await writeFile(path.join(media, '列表新目录/list-open.mp4'), 'list open video');
+    libraryNow += 31000;
+    await enterPath('library:archive');
+    await pathPage.locator('.library-list-view').getByRole('button', { name: '打开目录：列表新目录', exact: true }).waitFor();
+    await pathPage.locator('.library-list-view').getByRole('button', { name: '打开目录：列表新目录', exact: true }).click();
+    await pathPage.locator('.library-list-view .panel-empty').filter({ hasText: '正在读取目录…' }).waitFor();
+    releasedAt = Date.now();
+    release();
+    await pathPage.locator('.library-list-view .source-file .filename').filter({ hasText: /^list-open\.mp4$/ }).waitFor();
+    assert.ok(Date.now() - releasedAt < 2000, 'list view reveals first-open folder media promptly without a second click');
+
+    release = gateDirectory('空新目录');
+    await mkdir(path.join(media, '空新目录'));
+    libraryNow += 31000;
+    await enterPath('library:archive');
+    await pathPage.locator('.library-list-view').getByRole('button', { name: '打开目录：空新目录', exact: true }).waitFor();
+    await pathPage.locator('.library-list-view').getByRole('button', { name: '打开目录：空新目录', exact: true }).click();
+    await pathPage.locator('.library-list-view .panel-empty').filter({ hasText: '正在读取目录…' }).waitFor();
+    release();
+    await pathPage.locator('.library-list-view .panel-empty').filter({ hasText: '当前目录没有片源' }).waitFor();
+  } finally {
+    activeGate?.release(); activeGate = null; fs.readdir = originalReaddir;
+    for (const extra of ['新目录', '列表新目录', '空新目录']) await rm(path.join(media, extra), { recursive: true, force: true });
+    await library.refresh();
   }
   await chooseView('columns');
   await pathPage.reload(); await pathPage.waitForFunction(() => window.voidPlayer);

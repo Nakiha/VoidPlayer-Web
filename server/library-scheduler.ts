@@ -35,9 +35,14 @@ export class LibraryScanScheduler {
     this.db.prepare('INSERT OR IGNORE INTO library_directory_checks(root_id,path,next_check_at) VALUES(?,?,?)')
       .run(scope.rootId, scope.directory, this.now());
   }
-  private candidate(scope?: DirectoryScope, recursive = false, hinted = false): DirectoryScope | undefined {
+  private candidate(scope?: DirectoryScope, recursive = false, hinted = false, uncheckedOnly = false): DirectoryScope | undefined {
+    if (!scope && !uncheckedOnly) return this.candidate(undefined, false, false, true) ?? this.queryCandidate(undefined, false, false, false);
+    return this.queryCandidate(scope, recursive, hinted, uncheckedOnly);
+  }
+  private queryCandidate(scope?: DirectoryScope, recursive = false, hinted = false, uncheckedOnly = false): DirectoryScope | undefined {
     const now = this.now(), values: (string | number)[] = [];
     let filter = 'r.active=1 AND (r.state!=\'offline\' OR c.path=\'\')';
+    if (uncheckedOnly) filter += ' AND c.checked_at IS NULL';
     if (scope) {
       filter += ' AND c.root_id=?'; values.push(scope.rootId);
       filter += recursive ? within(scope.directory) : ' AND c.path=?';
@@ -47,8 +52,9 @@ export class LibraryScanScheduler {
       // A failed attempt retains its retry deadline even under constant browsing.
       filter += ' AND (c.failed=0 OR c.next_check_at<=?)'; values.push(now);
     } else { filter += ' AND c.next_check_at<=?'; values.push(now); }
+    const order = scope ? 'c.checked_at IS NOT NULL,c.next_check_at,c.root_id,c.path' : 'c.next_check_at,c.root_id,c.path';
     const row = this.db.prepare(`SELECT c.root_id AS rootId,c.path AS directory FROM library_directory_checks c
-      JOIN roots r ON r.id=c.root_id WHERE ${filter} ORDER BY c.next_check_at,c.root_id,c.path LIMIT 1`).get(...values);
+      JOIN roots r ON r.id=c.root_id WHERE ${filter} ORDER BY ${order} LIMIT 1`).get(...values);
     return row ? { rootId: String(row.rootId), directory: String(row.directory) } : undefined;
   }
   next(): DirectoryScope | undefined {
@@ -59,10 +65,19 @@ export class LibraryScanScheduler {
       // Missing/deleted scopes must not fill the bounded hint queue forever.
       if (!this.db.prepare('SELECT 1 FROM library_directory_checks WHERE root_id=? AND path=?').get(scope.rootId, scope.directory)) this.hints.delete(id);
     }
+    const active: Observation[] = [];
     for (const [id, observation] of this.observations) {
       if (observation.expires < this.now()) { this.observations.delete(id); continue; }
-      preferred ??= this.candidate(observation, observation.recursive);
+      active.push(observation);
     }
+    let unchecked: DirectoryScope | undefined, fallback: DirectoryScope | undefined;
+    for (let i = active.length - 1; i >= 0; i--) {
+      const observation = active[i];
+      if (!unchecked) unchecked = this.candidate(observation, observation.recursive, false, true);
+      if (!preferred && !fallback) fallback = this.candidate(observation, observation.recursive);
+      if (unchecked) break;
+    }
+    preferred = unchecked ?? preferred ?? fallback;
     if (preferred && this.foreground < 3) { this.foreground++; this.hints.delete(key(preferred)); return preferred; }
     const background = this.candidate();
     if (background) { this.foreground = 0; return background; }

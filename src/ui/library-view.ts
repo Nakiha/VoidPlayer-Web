@@ -222,8 +222,10 @@ export function installLibraryListing(list: HTMLElement, options: {
       if (!localOnly) rows.push(mountsGroup.section);
       if (options.recent !== false) rows.push(recentGroup.section);
     } else {
+      const loading = !query && page?.directoryChecked === false && page.directoryChecking === true;
       for (const item of items) reuse(item.key, fingerprint(item), () => options.fileRow(item));
-      if (!items.length && !folders.length) reuse('empty', query, () => text('p', query ? t(msg('sources.noMatch', '没有匹配的片源'))
+      if (!items.length && !folders.length) reuse('empty', JSON.stringify([query, loading]), () => text('p', query ? t(msg('sources.noMatch', '没有匹配的片源'))
+        : loading ? t(msg('libraryColumns.loading', '正在读取目录…'))
         : t(msg('sources.emptyDirectory', '当前目录没有片源')), 'panel-empty'));
     }
     reconcile(list, rows);
@@ -232,10 +234,13 @@ export function installLibraryListing(list: HTMLElement, options: {
     const label = mountsGroup.section.querySelector('.source-group-label');
     if (label) label.textContent = t(msg('sources.mountList', '库列表'));
     recentGroup.section.querySelector('.source-group-label')!.textContent = t(msg('shell.recentlyOpened', '最近打开'));
+    const loading = !home && !query && page?.directoryChecked === false && page.directoryChecking === true;
     for (const empty of list.querySelectorAll<HTMLElement>('.panel-empty')) {
       empty.textContent = query ? t(msg('sources.noMatch', '没有匹配的片源'))
         : empty.dataset.sourceKey === 'mounts-empty' ? t(msg('libraryBrowser.noMounts', '暂无挂载的媒体库'))
-        : home ? t(msg('sources.noRecentShort', '暂无最近片源')) : t(msg('sources.emptyDirectory', '当前目录没有片源'));
+        : home ? t(msg('sources.noRecentShort', '暂无最近片源'))
+        : loading ? t(msg('libraryColumns.loading', '正在读取目录…'))
+        : t(msg('sources.emptyDirectory', '当前目录没有片源'));
     }
     for (const row of list.querySelectorAll<HTMLElement>('.library-folder')) {
       const name = row.querySelector('.filename')?.textContent ?? '';

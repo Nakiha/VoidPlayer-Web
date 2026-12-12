@@ -423,3 +423,89 @@ test('a rescan between source resolution and opening cannot serve new bytes unde
     assert.equal(response.status,409);assert.notEqual(await response.text(),'replacement bytes');
   } finally {server.closeAllConnections();await new Promise<void>(done=>server.close(()=>done()));await library.close();}
 }));
+
+test('HTTP browse reports unchecked and due directory status and invalidates validators once checked', async () => fixture(async (_root, media) => {
+  await mkdir(path.join(media, 'existing'));
+  await writeFile(path.join(media, 'existing/a.mp4'), 'video');
+  let now = Date.now();
+  const index = new MediaLibraryIndex([{ id: 'archive', path: media }], { watch: false, now: () => now, scanDelayMs: 10 });
+  await index.refresh();
+  const server = createMediaServer({ roots: [media], library: index, onLog() {} });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const original = fs.readdir;
+  const gates = new Map<string, { promise: Promise<void>; release(): void }>();
+  const gateFor = (name: string) => {
+    let release = () => {};
+    const promise = new Promise<void>(resolve => { release = resolve; });
+    gates.set(name, { promise, release });
+    return () => release();
+  };
+  const realMedia = await fs.realpath(media);
+  fs.readdir = (async (...args: Parameters<typeof original>) => {
+    const target = String(args[0]);
+    const rel = path.relative(realMedia, target).split(path.sep).join('/');
+    const gate = gates.get(rel);
+    if (gate) { gates.delete(rel); await gate.promise; }
+    return original(...args);
+  }) as typeof original;
+  const wait = async (check: () => boolean, message: string) => {
+    const deadline = Date.now() + 3000;
+    while (!check()) { assert.ok(Date.now() < deadline, message); await new Promise(r => setTimeout(r, 10)); }
+  };
+  try {
+    index.start();
+    await new Promise(r => setTimeout(r, 30));
+    await mkdir(path.join(media, 'a-fresh-media'));
+    await writeFile(path.join(media, 'a-fresh-media/clip.mp4'), 'video');
+    await mkdir(path.join(media, 'b-fresh-empty'));
+    await mkdir(path.join(media, 'c-fresh-vanished'));
+    const releaseMedia = gateFor('a-fresh-media'), releaseEmpty = gateFor('b-fresh-empty'), releaseVanished = gateFor('c-fresh-vanished');
+    now += 31000;
+    const rootBefore = await (await fetch(`${base}/api/library/browse?root=archive&directory=`)).json();
+    assert.equal(rootBefore.directoryChecked, true);
+    assert.equal(rootBefore.directoryChecking, true, 'a due checked directory advertises its foreground recheck');
+    await wait(() => index.browse({ rootId: 'archive', directory: '' }).directories.some(d => d.name === 'a-fresh-media'), 'root shallow scan did not discover new folders');
+
+    const firstMediaRes = await fetch(`${base}/api/library/browse?root=archive&directory=a-fresh-media`);
+    const mediaEtag = firstMediaRes.headers.get('etag')!;
+    const firstMedia = await firstMediaRes.json();
+    assert.deepEqual(firstMedia.entries, []);
+    assert.equal(firstMedia.directoryChecked, false);
+    assert.equal(firstMedia.directoryChecking, true);
+    releaseMedia();
+    await wait(() => index.browse({ rootId: 'archive', directory: 'a-fresh-media' }).entries.length === 1, 'a-fresh-media was not scanned');
+    const afterMediaRes = await fetch(`${base}/api/library/browse?root=archive&directory=a-fresh-media`, { headers: { 'if-none-match': mediaEtag } });
+    assert.equal(afterMediaRes.status, 200);
+    const afterMedia = await afterMediaRes.json();
+    assert.equal(afterMedia.entries.length, 1);
+    assert.equal(afterMedia.directoryChecked, true);
+    assert.equal(afterMedia.directoryChecking, false);
+
+    const firstEmptyRes = await fetch(`${base}/api/library/browse?root=archive&directory=b-fresh-empty`);
+    const emptyEtag = firstEmptyRes.headers.get('etag')!;
+    const firstEmpty = await firstEmptyRes.json();
+    assert.equal(firstEmpty.directoryChecked, false);
+    assert.equal(firstEmpty.directoryChecking, true);
+    await rm(path.join(media, 'c-fresh-vanished'), { recursive: true, force: true });
+    releaseVanished();
+    releaseEmpty();
+    await wait(() => index.browse({ rootId: 'archive', directory: 'b-fresh-empty' }).directoryChecked === true, 'b-fresh-empty did not finish its first check');
+    const afterEmptyRes = await fetch(`${base}/api/library/browse?root=archive&directory=b-fresh-empty`, { headers: { 'if-none-match': emptyEtag } });
+    assert.equal(afterEmptyRes.status, 200, 'completing an empty directory check must invalidate the prior checking ETag');
+    const afterEmpty = await afterEmptyRes.json();
+    assert.deepEqual(afterEmpty.entries, []);
+    assert.equal(afterEmpty.directoryChecked, true);
+    assert.equal(afterEmpty.directoryChecking, false);
+
+    await fetch(`${base}/api/library/browse?root=archive&directory=c-fresh-vanished`);
+    await wait(() => index.browse({ rootId: 'archive', directory: 'c-fresh-vanished' }).directoryChecking === false, 'failed first check must clear directoryChecking');
+    const failedPage = index.browse({ rootId: 'archive', directory: 'c-fresh-vanished' });
+    assert.equal(failedPage.directoryChecked, false);
+    assert.equal(failedPage.directoryChecking, false);
+  } finally {
+    for (const gate of gates.values()) gate.release();
+    fs.readdir = original; server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve())); await index.close();
+  }
+}));

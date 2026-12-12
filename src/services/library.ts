@@ -48,6 +48,8 @@ export interface LibraryPage {
   roots: LibraryRoot[];
   total: number; offset: number; limit: number; nextOffset: number | null; revision: number;
   ready: boolean; scanning: boolean;
+  directoryChecked?: boolean;
+  directoryChecking?: boolean;
   thumbnailEpoch?: number;
   thumbnailRevision?: string;
   job: { id: number; state: string; visited: number; files: number; errors: number; current_path: string | null } | null;

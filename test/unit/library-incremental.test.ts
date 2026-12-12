@@ -353,3 +353,44 @@ test('timed out automatic IO drains physically before retry or shutdown releases
     release(); await closing;
   } finally { release(); fs.readdir = original; await index.close(); }
 }));
+
+test('unchecked directories and recent observations preempt older background rechecks and wake idle scheduling', async () => fixture(async (_root, media) => {
+  const store = new LibraryStore(); store.configure(normalizeRoots([{ id: 'archive', path: media }]));
+  let now = 100000;
+  const scheduler = new LibraryScanScheduler(store.db, () => now, 1800000);
+  const scope = (directory: string) => ({ rootId: 'archive', directory });
+  try {
+    scheduler.finish(scope(''), true);
+    for (const directory of ['old-a', 'old-b', 'ancestor']) { scheduler.remember(scope(directory)); scheduler.finish(scope(directory), true); }
+    now += 1800001;
+    scheduler.remember(scope('fresh-bg'));
+    assert.deepEqual(scheduler.next(), scope('fresh-bg'), 'newly discovered unchecked directories run ahead of expired background rechecks');
+    scheduler.finish(scope('fresh-bg'), true);
+    scheduler.remember(scope('fresh-open'));
+    scheduler.observe(scope('old-a'), false);
+    scheduler.observe(scope('old-b'), false);
+    scheduler.observe(scope('fresh-open'), false);
+    scheduler.observe(scope('ancestor'), false);
+    assert.deepEqual(scheduler.next(), scope('fresh-open'), 'unchecked observed folders preempt already-checked ancestor observations');
+    scheduler.finish(scope('fresh-open'), true);
+    assert.deepEqual(scheduler.next(), scope('ancestor'), 'already-checked observations run most-recent first');
+    scheduler.finish(scope('ancestor'), true);
+  } finally { store.close(); }
+
+  await fs.writeFile(path.join(media, 'seed.mp4'), 'video');
+  let clock = Date.now();
+  const index = new MediaLibraryIndex([{ id: 'archive', path: media }], { watch: false, now: () => clock, scanDelayMs: 10 });
+  try {
+    await index.refresh();
+    index.start();
+    // Let the scheduler enter its idle wait timer before the browse arrives.
+    await new Promise(r => setTimeout(r, 30));
+    await fs.mkdir(path.join(media, 'incoming'));
+    await fs.writeFile(path.join(media, 'incoming/clip.mp4'), 'video');
+    clock += 31000;
+    const startedAt = Date.now();
+    index.observeBrowse({ rootId: 'archive', directory: '' });
+    await until(() => index.browse({ rootId: 'archive', directory: 'incoming' }).entries.length === 1, 'idle wakeup did not discover incoming folder media');
+    assert.ok(Date.now() - startedAt < 500, `expected idle observation wakeup under 500ms, got ${Date.now() - startedAt}ms`);
+  } finally { await index.close(); }
+}));

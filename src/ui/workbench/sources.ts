@@ -394,9 +394,9 @@ export function createSourcesPane(shared: WorkbenchShared) {
     // Only source and navigation state affect the list. A seek must not
     // disable every row or rebuild any of their action controls.
     const sourceSlots = (item: SourceItem) => session.getState().tracks.filter(track => sourceInUse(item, [track])).map(track => track.slot);
-    const columnState = views?.mode() === 'columns' ? [page?.revision,page?.thumbnailEpoch,catalog.recent(),
+    const columnState = views?.mode() === 'columns' ? [remoteBrowser?.appliedLocation(),page?.revision,page?.thumbnailEpoch,catalog.recent(),
       session.getState().tracks.map(track => [track.slot,track.id,track.source]),session.getState().busy] : null;
-    const signature = JSON.stringify([columnState, home, query, loadingKey, loadingConfirmed, loadingConfirmed ? loadingSource?.stage ?? 'loading' : null, failedKey, sourceLoadError?.message ?? null, folders, mounts.map(mount => [mount.id, mount.name, mount.state, storageText(mount)]), page?.roots.map(root => [root.id, root.name, root.state]), items.map(item => [item.key, !!item.file, item.library?.version, item.library?.state, item.openedAt ?? null, sourceSlots(item)]), local.map(item => [item.key, item.openedAt ?? null, sourceSlots(item)])]);
+    const signature = JSON.stringify([columnState, home, query, page?.directoryChecked ?? null, page?.directoryChecking ?? null, loadingKey, loadingConfirmed, loadingConfirmed ? loadingSource?.stage ?? 'loading' : null, failedKey, sourceLoadError?.message ?? null, folders, mounts.map(mount => [mount.id, mount.name, mount.state, storageText(mount)]), page?.roots.map(root => [root.id, root.name, root.state]), items.map(item => [item.key, !!item.file, item.library?.version, item.library?.state, item.openedAt ?? null, sourceSlots(item)]), local.map(item => [item.key, item.openedAt ?? null, sourceSlots(item)])]);
     const list = $('source-list');
     // Stable per-row identity: thumbnail presence/URLs must NOT rebuild rows.
     // Volatile fields (scannedAt, thumbnail flag, full roots objects) are

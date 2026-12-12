@@ -47,6 +47,9 @@ export class MediaLibraryIndex {
   private pending: Promise<void> | null = null;
   private abort: AbortController | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private timerIdle = false;
+  private activeDirectory: DirectoryScope | null = null;
+  private activeShallow = false;
   private started = false;
   private resumeAt = 0;
   private scheduler: LibraryScanScheduler;
@@ -99,14 +102,19 @@ export class MediaLibraryIndex {
     });
     this.scheduleAutomatic(0);
   }
-  private scheduleAutomatic(delay = this.options.scanDelayMs ?? 250) {
-    if (!this.started || this.timer || this.closed || this.configuring || this.pending || this.storageReads.size) return;
+  private scheduleAutomatic(delay = this.options.scanDelayMs ?? 250, idle = false) {
+    if (!this.started || this.closed || this.configuring || this.pending || this.storageReads.size) return;
+    if (this.timer) {
+      if (!this.timerIdle || idle) return;
+      clearTimeout(this.timer); this.timer = null; this.timerIdle = false;
+    }
+    this.timerIdle = idle;
     this.timer = setTimeout(() => {
-      this.timer = null;
+      this.timer = null; this.timerIdle = false;
       if (this.pending || this.storageReads.size || !this.started || this.closed) return;
-      if (this.now() < this.resumeAt) { this.scheduleAutomatic(Math.min(1000, this.resumeAt - this.now())); return; }
+      if (this.now() < this.resumeAt) { this.scheduleAutomatic(Math.min(1000, this.resumeAt - this.now()), false); return; }
       const scope = this.scheduler.next();
-      if (!scope) { this.scheduleAutomatic(Math.min(this.options.ttlMs ?? LIBRARY_RECHECK_MS, 1000)); return; }
+      if (!scope) { this.scheduleAutomatic(Math.min(this.options.ttlMs ?? LIBRARY_RECHECK_MS, 1000), true); return; }
       void this.runScan([scope], true).catch(() => {}).finally(() => this.scheduleAutomatic());
     }, delay);
     this.timer.unref();
@@ -119,7 +127,7 @@ export class MediaLibraryIndex {
     if (directory && directory.split('/').some(p => !p || p.startsWith('.')) || directory.includes('\\')) return;
     for (const root of this.definitions) if (!query.rootId || root.id === query.rootId)
       this.scheduler.observe({ rootId: root.id, directory }, !!query.recursive);
-    this.scheduleAutomatic();
+    this.scheduleAutomatic(0);
   }
   status(): LibraryScanStatus {
     const revision=Number(this.store.db.prepare('SELECT revision FROM library_revision WHERE id=1').get()!.revision);
@@ -156,13 +164,29 @@ export class MediaLibraryIndex {
     if (query.rootId && !this.definitions.some(r => r.id === query.rootId)) throw new Error('未知媒体根目录。');
     return { revision, limit, offset, directory };
   }
+  private directoryState(query: BrowseQuery, directory: string) {
+    if (!query.rootId) return { directoryChecked: true, directoryChecking: false };
+    const row = this.store.db.prepare(
+      'SELECT c.checked_at AS checkedAt,c.attempted_at AS attemptedAt,c.failed,c.next_check_at AS nextCheckAt,r.state AS rootState FROM library_directory_checks c JOIN roots r ON r.id=c.root_id WHERE r.active=1 AND c.root_id=? AND c.path=?'
+    ).get(query.rootId, directory) as { checkedAt: number | null; attemptedAt: number | null; failed: number; nextCheckAt: number; rootState: string } | undefined;
+    const directoryChecked = !!query.recursive || !row || row.checkedAt !== null;
+    const active = !!this.pending && (this.fullScan || this.activeDirectory?.rootId === query.rootId
+      && (this.activeDirectory.directory === directory || !this.activeShallow && (!this.activeDirectory.directory || directory.startsWith(this.activeDirectory.directory + '/'))));
+    const canSchedule = this.started && !this.closed && !this.configuring && this.now() >= this.resumeAt;
+    const now = this.now(), cooldown = Math.min(30000, this.options.ttlMs ?? LIBRARY_RECHECK_MS);
+    const due = canSchedule && !!row && (row.rootState !== 'offline' || directory === '')
+      && (row.attemptedAt === null || Number(row.attemptedAt) <= now - cooldown)
+      && (Number(row.failed) === 0 || Number(row.nextCheckAt) <= now);
+    return { directoryChecked, directoryChecking: active || due };
+  }
   /** Validate the same scope before conditional responses, without COUNT, sorting or loading rows. */
   browseEtag(query: BrowseQuery = {}) {
     const { revision, limit, offset, directory } = this.browseContext(query);
     const changes = this.store.db.prepare('SELECT total_changes() AS changes').get()!.changes;
     const external = this.store.db.prepare('PRAGMA data_version').get();
+    const state = this.directoryState(query, directory);
     return `"browse-${createHash('sha256').update(JSON.stringify([this.browseEpoch, revision, changes, external,
-      query.rootId ?? '', directory, query.search ?? '', !!query.recursive, limit, offset, this.thumbnails.epoch, this.thumbnails.revision, this.status()])).digest('base64url')}"`;
+      query.rootId ?? '', directory, query.search ?? '', !!query.recursive, limit, offset, this.thumbnails.epoch, this.thumbnails.revision, state, this.status()])).digest('base64url')}"`;
   }
   browse(query: BrowseQuery = {}) {
     const { revision, limit, offset, directory } = this.browseContext(query);
@@ -184,7 +208,7 @@ export class MediaLibraryIndex {
     });
     // Folders have their own page so a large directory cannot bypass the media limit.
     const folders = query.recursive ? [] : this.store.db.prepare(`SELECT d.root_id AS rootId,d.path,d.name FROM directories d JOIN roots r ON r.id=d.root_id WHERE r.active=1 AND d.path!='' AND d.parent=? ${query.rootId ? 'AND d.root_id=?' : ''} ${query.search ? 'AND instr(lower(d.name),lower(?))>0' : ''} ORDER BY d.name COLLATE NOCASE,d.path,d.root_id LIMIT ? OFFSET ?`).all(directory, ...(query.rootId ? [query.rootId] : []), ...(query.search ? [query.search.slice(0, 300)] : []), limit + 1, offset);
-    return { entries, directories: folders.slice(0, limit), moreDirectories: folders.length > limit, total, offset, limit, revision, nextOffset: offset + limit < total || folders.length > limit ? offset + limit : null, thumbnailEpoch: this.thumbnails.epoch, thumbnailRevision: `${this.browseEpoch}:${this.thumbnails.revision}`, ...this.status() };
+    return { entries, directories: folders.slice(0, limit), moreDirectories: folders.length > limit, total, offset, limit, revision, nextOffset: offset + limit < total || folders.length > limit ? offset + limit : null, thumbnailEpoch: this.thumbnails.epoch, thumbnailRevision: `${this.browseEpoch}:${this.thumbnails.revision}`, ...this.directoryState(query, directory), ...this.status() };
   }
   async list(force = false): Promise<Library> {
     if (force) await this.refresh();
@@ -242,7 +266,7 @@ export class MediaLibraryIndex {
       if (this.pending || this.storageReads.size || this.closed || this.stopped) return;
       if (this.started) {
         for (const scope of this.automaticChanges.take()) this.scheduler.hint(scope);
-        this.scheduleAutomatic();
+        this.scheduleAutomatic(0);
       } else void this.runScan(this.automaticChanges.take(), true).catch(() => {});
     }, this.options.debounceMs ?? 350);
     this.changeTimer.unref();
@@ -250,11 +274,13 @@ export class MediaLibraryIndex {
   private runScan(scopes?: DirectoryScope[], shallow = false) {
     const controller = this.abort = new AbortController();
     this.fullScan = !scopes;
+    this.activeDirectory = scopes?.length === 1 ? scopes[0] : null;
+    this.activeShallow = shallow;
     this.pending = this.scan(controller.signal, scopes, shallow).catch(error => {
       if (shallow) for (const scope of scopes ?? []) this.scheduler.finish(scope, false);
       throw error;
     }).finally(() => {
-      this.pending = null; this.abort = null;
+      this.pending = null; this.abort = null; this.activeDirectory = null; this.activeShallow = false;
       if (this.automaticChanges.size) this.scheduleChanges();
       this.scheduleAutomatic();
     });
@@ -271,7 +297,7 @@ export class MediaLibraryIndex {
   stop() {
     this.stopped = true;
     this.started = false;
-    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; this.timerIdle = false; }
     try { this.watchers?.close(); }
     finally { this.watchers = null; this.cancel(); }
   }
@@ -392,6 +418,7 @@ export class MediaLibraryIndex {
         for (const directory of offline ? [] : directories) {
           const scopeErrorsBefore = errors;
           const scope = { rootId: root.id, directory };
+          this.activeDirectory = scope; this.activeShallow = shallow;
           const seenMedia = new Set<string>(), seenDirectories = new Set<string>();
           let unverifiedFiles = false;
           const stack = [directory];
@@ -513,6 +540,7 @@ export class MediaLibraryIndex {
             }
           }
           this.scheduler.finish(scope, errors === scopeErrorsBefore, !shallow && errors === scopeErrorsBefore);
+          this.activeDirectory = null;
         }
         if (offline) {
           this.scheduler.finish({ rootId: root.id, directory: '' }, false);

@@ -26,6 +26,8 @@ export function installLibraryBrowser(elements: LibraryBrowserElements, change: 
   type Location = { root: string; directory: string; search: string };
   let history: Location[] = [{root,directory,search}], historyIndex = 0;
   let pathSignature = '', appliedScope = '', searchTimer: ReturnType<typeof setTimeout> | undefined;
+  let checkTimer: ReturnType<typeof setTimeout> | undefined, checkDelay = 200;
+  const clearCheck = () => { clearTimeout(checkTimer); checkTimer = undefined; };
   const cadence = new PollingCadence(3000);
   const {list,tools,foot} = elements;
   const densityKey = 'voidplayer.library-compact';
@@ -104,7 +106,7 @@ export function installLibraryBrowser(elements: LibraryBrowserElements, change: 
   const edit = () => {
     address.removeAttribute('aria-invalid');
     if (locationInput()) {
-      clearTimeout(searchTimer); request?.abort(); sequence++; loading = false; pendingSearch = false;
+      clearTimeout(searchTimer); clearCheck(); request?.abort(); sequence++; loading = false; pendingSearch = false;
       search = appliedSearch; controls();
     } else searchFor(address.value);
   };
@@ -124,7 +126,7 @@ export function installLibraryBrowser(elements: LibraryBrowserElements, change: 
       const target = parseLibraryLocationInput(address.value, location.href);
       if (target.root && !roots.some(item => item.id === target.root)) throw new Error(t(msg('libraryBrowser.unknownLibrary', '此媒体库在当前服务中不存在')));
       if (elements.openFile && /^library:/i.test(address.value.trim()) && target.root && target.directory) {
-        clearTimeout(searchTimer); request?.abort(); request = new AbortController();
+        clearTimeout(searchTimer); clearCheck(); request?.abort(); request = new AbortController();
         ticket = ++sequence; loading = true; pendingSearch = false; controls();
         const slash = target.directory.lastIndexOf('/');
         const parent = slash < 0 ? '' : target.directory.slice(0, slash), name = target.directory.slice(slash + 1);
@@ -218,10 +220,23 @@ export function installLibraryBrowser(elements: LibraryBrowserElements, change: 
     list.setAttribute('aria-busy', String(loading || pendingSearch));
   }
   function render() { controls(); change(page); }
+  function scheduleCheck() {
+    clearCheck();
+    if (!page?.directoryChecking) { checkDelay = 200; return; }
+    if (document.hidden || signal.aborted || !(elements.visible() || observeRecent())) return;
+    const delay = checkDelay;
+    checkDelay = Math.min(1000, Math.round(checkDelay * 1.5));
+    checkTimer = setTimeout(() => {
+      checkTimer = undefined;
+      const visible = !document.hidden && !signal.aborted && (elements.visible() || observeRecent());
+      if (visible && !loading && !pendingSearch && page?.directoryChecking) void load();
+    }, delay);
+  }
   async function load(append = false, resetView = false, restarted = false): Promise<void> {
-    clearTimeout(searchTimer); pendingSearch = false;
+    clearTimeout(searchTimer); clearCheck(); pendingSearch = false;
     const scope = JSON.stringify([root, directory, search]);
     resetView ||= scope !== appliedScope;
+    if (resetView) checkDelay = 200;
     const ticket = ++sequence; request?.abort(); request = new AbortController(); loading = true; controls();
     let published = false;
     const previous = page, targetCount = resetView ? 60 : Math.max(60, previous?.entries.length ?? 0, previous?.directories.length ?? 0);
@@ -248,8 +263,8 @@ export function installLibraryBrowser(elements: LibraryBrowserElements, change: 
       page = value; roots = value.roots; appliedSearch = search; appliedScope = scope; publishedRoot = root; publishedDirectory = directory; published = true;
       if (selectedFile && !value.entries.some(item=>item.id===selectedFile!.id && item.name===selectedFile!.name && item.version===selectedFile!.version))
         selectedFile=undefined;
-      cadence.observe([scope, page.revision, page.thumbnailEpoch, page.thumbnailRevision, page.entries.length, page.roots.map(r => [r.id, r.state, r.error])],
-        page.scanning || page.entries.some(entry => entry.state === 'pending'));
+      cadence.observe([scope, page.revision, page.thumbnailEpoch, page.thumbnailRevision, page.entries.length, page.directoryChecked, page.directoryChecking, page.roots.map(r => [r.id, r.state, r.error])],
+        page.scanning || page.directoryChecking || page.entries.some(entry => entry.state === 'pending'));
     } catch (error) {
       if (ticket !== sequence || signal.aborted) return;
       if (error instanceof LibraryChangedError && !restarted) { await load(false, resetView, true); return; }
@@ -258,6 +273,7 @@ export function installLibraryBrowser(elements: LibraryBrowserElements, change: 
         loading = false; render();
         if (published && resetView) onScope?.(!publishedRoot);
         if (resetView) list.scrollTop = 0;
+        if (published) scheduleCheck();
         requestAnimationFrame(more);
       }
     }
@@ -276,7 +292,7 @@ export function installLibraryBrowser(elements: LibraryBrowserElements, change: 
     value = value.trim();
     if (value === search) { controls(); return; }
     selectedFile=undefined;
-    search = value; history[historyIndex] = currentLocation(); clearTimeout(searchTimer); request?.abort(); sequence++; loading = false;
+    search = value; history[historyIndex] = currentLocation(); clearTimeout(searchTimer); clearCheck(); request?.abort(); sequence++; loading = false;
     if (!root) { appliedSearch = search; pendingSearch = false; render(); return; }
     pendingSearch = true; controls(); searchTimer = setTimeout(reset, 200);
   }
@@ -286,7 +302,12 @@ export function installLibraryBrowser(elements: LibraryBrowserElements, change: 
     const visible = !document.hidden && !signal.aborted && (elements.visible() || observeRecent());
     if (cadence.ready(visible) && !loading && !pendingSearch) void load();
   }, 1000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) cadence.reset(); }, { signal });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+      cadence.reset();
+      if (page?.directoryChecking && !loading && !pendingSearch && !checkTimer && (elements.visible() || observeRecent())) void load();
+    }
+  }, { signal });
   const stopLanguage = onLanguageChange(() => {
     if (signal.aborted) return;
     syncDensity();
@@ -297,7 +318,7 @@ export function installLibraryBrowser(elements: LibraryBrowserElements, change: 
     controls();
   }, signal);
   signal.addEventListener('abort', () => {
-    stopLanguage(); clearInterval(timer); clearTimeout(searchTimer); request?.abort(); resize.disconnect();
+    stopLanguage(); clearInterval(timer); clearTimeout(searchTimer); clearCheck(); request?.abort(); resize.disconnect();
     pathResize.disconnect(); pathbar.remove();
   }, { once: true });
   controls();
@@ -307,7 +328,7 @@ export function installLibraryBrowser(elements: LibraryBrowserElements, change: 
     // Fast path: already visible — highlight only, no list rebuild (avoids full flicker).
     if (!!root && search === '' && appliedSearch === '' && page?.entries.some(item => item.id === entry.id)) {selectFile(entry);return true;}
     const sameScope = root === targetRoot && directory === targetDir && search === '' && appliedSearch === '' && !!page;
-    clearTimeout(searchTimer); request?.abort(); sequence++;
+    clearTimeout(searchTimer); clearCheck(); request?.abort(); sequence++;
     rememberNavigation({root:targetRoot,directory:targetDir,search:''});
     selectedFile=undefined;
     root = targetRoot; directory = targetDir;
@@ -333,7 +354,7 @@ export function installLibraryBrowser(elements: LibraryBrowserElements, change: 
     manageLink: elements.manage ? manage : undefined,
     snapshot: () => ({ root, directory, search, all: false }),
     async restore(state: { root: string; directory: string; search: string; all: boolean; recent?: boolean; query?: string }) {
-      clearTimeout(searchTimer); request?.abort(); sequence++;
+      clearTimeout(searchTimer); clearCheck(); request?.abort(); sequence++;
       selectedFile=undefined;
       root = state.all || state.recent ? '' : state.root;
       directory = root ? state.directory : '';
