@@ -266,6 +266,33 @@ await withBrowserFixture({ caseName: 'shortcuts', engine: name, pageOptions: {vi
   await page.keyboard.press('Space');await page.waitForFunction(()=>!window.voidPlayer.getState().playing);
   assert.equal(await page.locator('#library-location').inputValue(),'媒体库','global Space leaves the folder label intact');
   await page.screenshot({path:artifact(`shortcuts-pointer-space-${name}.png`)});
+  // Pointer-dragging panel resize bars or timeline must never steal ArrowLeft/ArrowRight from frame stepping.
+  const sourcesResize = page.locator('#sources-resize');
+  await sourcesResize.waitFor({ state: 'visible' });
+  const resizeBox = await sourcesResize.boundingBox();
+  await page.mouse.move(resizeBox.x + resizeBox.width / 2, resizeBox.y + resizeBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(resizeBox.x + resizeBox.width / 2 - 24, resizeBox.y + resizeBox.height / 2, { steps: 3 });
+  await page.mouse.up();
+  const sourcesWidthAfterDrag = (await page.locator('#sources-panel').boundingBox()).width;
+  const posAfterResizeDrag = await page.evaluate(() => window.voidPlayer.getState().positionUs);
+  await page.keyboard.press('ArrowRight');
+  await page.waitForFunction(before => !window.voidPlayer.getState().busy && window.voidPlayer.getState().positionUs > before,
+    posAfterResizeDrag, { timeout: 5000 });
+  assert.ok(Math.abs((await page.locator('#sources-panel').boundingBox()).width - sourcesWidthAfterDrag) < 1,
+    'ArrowRight after mouse panel resize steps frames instead of shifting the sidebar');
+  await page.keyboard.press('ArrowLeft');
+  await page.waitForFunction(before => !window.voidPlayer.getState().busy && window.voidPlayer.getState().positionUs <= before,
+    posAfterResizeDrag, { timeout: 5000 });
+  const timelineBox = await page.locator('#timeline').boundingBox();
+  await page.mouse.click(timelineBox.x + timelineBox.width * 0.25, timelineBox.y + timelineBox.height / 2);
+  await page.waitForFunction(() => !window.voidPlayer.getState().busy);
+  const posAfterTimelineClick = await page.evaluate(() => window.voidPlayer.getState().positionUs);
+  await page.keyboard.press('ArrowRight');
+  await page.waitForFunction(before => !window.voidPlayer.getState().busy && window.voidPlayer.getState().positionUs > before,
+    posAfterTimelineClick, { timeout: 5000 });
+  assert.equal(await page.evaluate(() => document.activeElement?.id !== 'timeline'), true,
+    'pointer click on timeline does not leave range focus trapped');
   await page.locator('#toggle-sources').click();
   await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });await page.keyboard.press('n');
   // Wait for the selected tool on the drawing layer as well as its button.

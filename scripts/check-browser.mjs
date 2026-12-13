@@ -1726,6 +1726,16 @@ try {
       assert.equal(await page.locator('.recover-view:visible').count(), 0, `wipe at ${cut} does not trigger pan recovery`);
     }
     await page.mouse.up();
+    const splitAfterDrag = await page.evaluate(() => window.voidPlayer.getViewport().splitPos);
+    const posAfterSplitDrag = await page.evaluate(() => window.voidPlayer.getState().positionUs);
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(before => !window.voidPlayer.getState().busy && window.voidPlayer.getState().positionUs > before,
+      posAfterSplitDrag, { timeout: 5000 });
+    assert.equal(await page.evaluate(() => window.voidPlayer.getViewport().splitPos), splitAfterDrag,
+      'ArrowRight after dragging the split divider steps frames instead of moving the wipe bar');
+    await page.keyboard.press('ArrowLeft');
+    await page.waitForFunction(before => !window.voidPlayer.getState().busy && window.voidPlayer.getState().positionUs <= before,
+      posAfterSplitDrag, { timeout: 5000 });
     await page.evaluate(() => window.voidPlayer.setViewport({ zoom: 1.25, offsetX: 2000, offsetY: 0, splitPos: .5 }));
     await settle(page);
     assert.equal(await page.locator('#recover-B').isVisible(), true, 'real pan beyond the whole stage still offers recovery');

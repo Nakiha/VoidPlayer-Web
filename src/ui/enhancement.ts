@@ -263,6 +263,15 @@ export function installEnhancement(canvases: Record<Slot, HTMLCanvasElement>, si
     updateSharpen(selection, rule);
     renderSettings();
   };
+  let strengthPointer = false;
+  strength.addEventListener('pointerdown', () => { strengthPointer = true; }, { signal });
+  const releaseStrengthFocus = () => {
+    if (!strengthPointer) return;
+    strengthPointer = false;
+    if (document.activeElement === strength) strength.blur();
+  };
+  window.addEventListener('pointerup', releaseStrengthFocus, { signal });
+  window.addEventListener('pointercancel', releaseStrengthFocus, { signal });
   strength.oninput = () => {
     if (!selection) return;
     const rule = rules.get(selection)!;
@@ -270,6 +279,7 @@ export function installEnhancement(canvases: Record<Slot, HTMLCanvasElement>, si
     updateSharpen(selection, rule);
     syncSharpenControls();
   };
+  strength.onchange = () => { if (strengthPointer) releaseStrengthFocus(); };
   signal.addEventListener('abort', () => {
     for (const rule of rules.values()) stop(rule);
     floating.dispose();

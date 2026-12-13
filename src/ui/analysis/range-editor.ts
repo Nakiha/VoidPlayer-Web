@@ -298,7 +298,11 @@ export function installAnalysisRangeEditor(deps: AnalysisRangeEditorDeps) {
     positionRangeHover();
   }, { signal });
   rangeNavigation.addEventListener('pointerleave', () => { rangeHoverClientX = undefined; positionRangeHover(); }, { signal });
-  rangeAxis.addEventListener('click', event => seekFromRange(event.clientX), { signal });
+  rangeAxis.addEventListener('mousedown', event => event.preventDefault(), { signal });
+  rangeAxis.addEventListener('click', event => {
+    if (document.activeElement === rangeAxis) rangeAxis.blur();
+    seekFromRange(event.clientX);
+  }, { signal });
   rangeAxis.addEventListener('keydown', event => {
     if (axis() !== 'pts' || !['Home', 'End', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
     event.preventDefault();
@@ -308,8 +312,10 @@ export function installAnalysisRangeEditor(deps: AnalysisRangeEditorDeps) {
   }, { signal });
 
   let rangeDrag: { x: number; start: number; end: number; moved: boolean } | undefined;
+  rangeBand.addEventListener('mousedown', event => event.preventDefault(), { signal });
   rangeBand.addEventListener('pointerdown', event => {
     if (event.button !== 0) return;
+    if (document.activeElement === rangeBand) rangeBand.blur();
     cancelRangeEdits(); event.preventDefault(); rangeDrag = { x: event.clientX, ...viewRange(), moved: false };
     rangeBand.setPointerCapture(event.pointerId);
   }, { signal });
@@ -341,7 +347,8 @@ export function installAnalysisRangeEditor(deps: AnalysisRangeEditorDeps) {
       if (handle.dataset.edge === 'start') setView(Math.max(domain.start, Math.min(range.end - MIN_SPAN_US, value)), range.end);
       else setView(Math.max(domain.start, range.start), Math.min(domain.end, Math.max(Math.max(domain.start, range.start) + MIN_SPAN_US, value)));
     };
-    handle.addEventListener('pointerdown', event => { if (event.button !== 0) return; cancelRangeEdits(); event.preventDefault(); dragOrigin = { x: event.clientX, value: Number(handle.getAttribute('aria-valuenow')) }; handle.dataset.dragging = 'true'; handle.setPointerCapture(event.pointerId); }, { signal });
+    handle.addEventListener('mousedown', event => event.preventDefault(), { signal });
+    handle.addEventListener('pointerdown', event => { if (event.button !== 0) return; if (document.activeElement === handle) handle.blur(); cancelRangeEdits(); event.preventDefault(); dragOrigin = { x: event.clientX, value: Number(handle.getAttribute('aria-valuenow')) }; handle.dataset.dragging = 'true'; handle.setPointerCapture(event.pointerId); }, { signal });
     handle.addEventListener('pointermove', event => {
       if (!handle.hasPointerCapture(event.pointerId) || !dragOrigin) return;
       const domain = dataDomainBounds(), geometry = rangeGeometry();

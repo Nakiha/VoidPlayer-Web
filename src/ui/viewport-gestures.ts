@@ -173,6 +173,12 @@ export function installViewportGestures(deps: ViewportGestureDeps) {
     stage.addEventListener('contextmenu', e => e.preventDefault());
     let pan: { pointer: number; x: number; y: number; moved: boolean } | null = null;
     stage.addEventListener('pointerdown', e => {
+      if (e.button === 0 && session.trackCount && !(e.target as Element).closest('button, input, label, a, select, [contenteditable="true"]')) {
+        const focused = document.activeElement;
+        if (focused instanceof HTMLElement && focused.matches('input[type="range"], [role="slider"], [role="separator"], [role="scrollbar"], .analysis-charts canvas')) {
+          focused.blur();
+        }
+      }
       if (e.button !== 2 || !session.trackCount) return;
       e.preventDefault();
       pan = { pointer: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
@@ -257,9 +263,11 @@ export function installViewportGestures(deps: ViewportGestureDeps) {
   // Drag and keyboard updates share the grip bounds in syncSplitGeometry.
   const divider = $<HTMLElement>('divider');
   let dividerDrag: number | null = null;
+  divider.addEventListener('mousedown', e => e.preventDefault());
   divider.addEventListener('pointerdown', e => {
     if (e.button !== 0) return;
     e.preventDefault();
+    if (document.activeElement === divider) divider.blur();
     dividerDrag = e.pointerId;
     divider.setPointerCapture(e.pointerId);
   });
@@ -273,6 +281,7 @@ export function installViewportGestures(deps: ViewportGestureDeps) {
   const endDividerDrag = (e: PointerEvent) => {
     if (dividerDrag !== e.pointerId) return;
     dividerDrag = null;
+    if (document.activeElement === divider) divider.blur();
     log.info('ui', '分割线拖拽结束', { splitPos: Math.round(viewport.splitPos * 1000) / 1000 });
   };
   divider.addEventListener('pointerup', endDividerDrag);

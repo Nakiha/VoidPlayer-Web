@@ -45,9 +45,11 @@ export function installPanelResize(workspace: HTMLElement, signal: AbortSignal, 
 
     let drag: { pointer: number; x: number; width: number; previous: number; collapse: boolean } | null = null;
     const direction = panel === 'inspector' ? 1 : -1;
+    handle.addEventListener('mousedown', e => e.preventDefault(), { signal });
     handle.addEventListener('pointerdown', e => {
       if (e.button !== 0) return;
-      e.preventDefault(); handle.focus({ preventScroll: true });
+      e.preventDefault();
+      if (typeof document !== 'undefined' && document.activeElement === handle) handle.blur();
       drag = { pointer: e.pointerId, x: e.clientX, width: update(panel).width, previous: preferred[panel], collapse: false };
       handle.setPointerCapture(e.pointerId); handle.classList.add('resizing');
       workspace.classList.add('panel-dragging');
@@ -89,6 +91,9 @@ export function installPanelResize(workspace: HTMLElement, signal: AbortSignal, 
     handle.addEventListener('lostpointercapture', () => finish(true), { signal });
     window.addEventListener('blur', () => finish(true), { signal });
     handle.addEventListener('dblclick', () => { preferred[panel] = defaults[panel]; update(panel); save(); }, { signal });
+    window.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && drag) { e.preventDefault(); e.stopPropagation(); finish(true); }
+    }, { capture: true, signal });
     handle.addEventListener('keydown', e => {
       if (e.key === 'Escape' && drag) { e.preventDefault(); finish(true); return; }
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;

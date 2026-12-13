@@ -52,7 +52,8 @@ export function installLibraryColumnLayout(viewport: HTMLElement, host: HTMLElem
     if (!enabled || event.button!==0 || drag) return;
     const target = (event.target as HTMLElement).closest<HTMLElement>('.library-column-splitter');
     if (!target) return;
-    event.preventDefault(); event.stopPropagation(); target.focus({preventScroll:true});
+    event.preventDefault(); event.stopPropagation();
+    if (typeof document !== 'undefined' && document.activeElement === target) target.blur();
     const index = Number(target.dataset.columnIndex), column = columns[index];
     if (!column) return;
     drag = {pointer:event.pointerId,target,x:event.clientX,size:column.getBoundingClientRect().width,index,previous:preferred[index]};
@@ -74,12 +75,18 @@ export function installLibraryColumnLayout(viewport: HTMLElement, host: HTMLElem
     refresh(); save();
   }
   const surface = viewport.parentElement!;
+  surface.addEventListener('mousedown', event => {
+    if ((event.target as HTMLElement).closest('.library-column-splitter')) event.preventDefault();
+  }, {signal});
   surface.addEventListener('pointerdown',start,{signal});
   surface.addEventListener('pointermove',move,{signal});
   surface.addEventListener('pointerup',() => finish(false),{signal});
   surface.addEventListener('pointercancel',() => finish(true),{signal});
   surface.addEventListener('lostpointercapture',() => finish(true),{signal});
   surface.addEventListener('keydown',keydown,{signal});
+  window.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && drag) { event.preventDefault(); event.stopPropagation(); finish(true); }
+  }, {capture:true, signal});
   window.addEventListener('blur',() => finish(true),{signal});
   host.addEventListener('dblclick',event => {
     const target = (event.target as HTMLElement).closest<HTMLElement>('.library-column-splitter');

@@ -23,9 +23,11 @@ export function installResizeGesture(handle: HTMLElement, options: ResizeOptions
     options.preview(0,0);
     if (cancel || previous.collapse) options.resize(previous.size);
   }
+  handle.addEventListener('mousedown', e => e.preventDefault(), {signal});
   handle.addEventListener('pointerdown', e => {
     if (e.button !== 0) return;
-    e.preventDefault(); e.stopPropagation(); handle.focus({preventScroll:true});
+    e.preventDefault(); e.stopPropagation();
+    if (typeof document !== 'undefined' && document.activeElement === handle) handle.blur();
     drag = {pointer:e.pointerId,origin:position(e),size:options.size(),collapse:false};
     handle.setPointerCapture(e.pointerId); handle.classList.add('resizing'); options.dragging(true);
   }, {signal});
@@ -43,6 +45,9 @@ export function installResizeGesture(handle: HTMLElement, options: ResizeOptions
   handle.addEventListener('lostpointercapture', () => finish(true), {signal});
   window.addEventListener('blur', () => finish(true), {signal});
   handle.addEventListener('dblclick', () => options.resize(options.reset()), {signal});
+  window.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && drag) { e.preventDefault(); e.stopPropagation(); finish(true); }
+  }, {capture:true, signal});
   handle.addEventListener('keydown', e => {
     if (e.key === 'Escape' && drag) { e.preventDefault(); e.stopPropagation(); finish(true); return; }
     const keys = options.axis === 'x' ? ['ArrowLeft','ArrowRight'] : ['ArrowUp','ArrowDown'];

@@ -61,10 +61,30 @@ await withBrowserFixture({ caseName: 'annotation', engine: name, pageOptions: {"
   assert.ok((await state()).marks[0].drawings[0].strokeWidth < beforeWidth, 'style menu edits selected object');
   await page.locator('#drawing-undo').click();
   await page.locator('[data-drawing-tool=text]').click(); await page.mouse.click(...point(.58,.2));
-  const input = page.getByRole('textbox', { name: '画面文字' }); await input.fill('直接编辑\n第二行');
+  const input = page.getByRole('textbox', { name: '画面文字' });
+  assert.equal(await page.locator('#drawing-A [data-corner]').count(), 4, 'Snipaste text frame uses four clean corner handles');
+  assert.equal(await page.locator('#drawing-A [data-text-move]').count(), 1, 'Snipaste text frame exposes a draggable border ring');
+  const emptyBoxes = await page.evaluate(() => ({
+    sel: document.querySelector('#drawing-A .annotation-selection-dashes').getBoundingClientRect().toJSON(),
+    div: document.querySelector('#drawing-A .annotation-text[contenteditable=true]').getBoundingClientRect().toJSON(),
+  }));
+  assert.ok(emptyBoxes.sel.width >= emptyBoxes.div.width + 6, 'selection frame wraps the live placeholder without squashing onto the first character');
+  await page.locator('#drawing-font-choice').click();
+  await page.getByRole('menuitemradio', { name: '大 · 36 px', exact: true }).click();
+  assert.equal(await input.count(), 1, 'changing font size while editing keeps empty text alive');
+  await input.fill('直接编辑\n第二行');
   assert.equal(await page.locator('#drawing-A .annotation-selection').count(), 1, 'text resize handles stay visible during editing');
   assert.equal(await input.evaluate(e => getComputedStyle(e).cursor), 'text', 'live text editing uses the text cursor');
   assert.equal(await input.evaluate(e => getComputedStyle(e).backgroundColor), 'rgba(0, 0, 0, 0)');
+  const textPosBefore = (await state()).marks.flatMap(m => m.drawings).find(d => d.tool === 'text').points[0];
+  const borderBox = await page.locator('#drawing-A .annotation-selection-dashes').evaluate(e => e.getBoundingClientRect().toJSON());
+  await page.mouse.move(borderBox.x + borderBox.width / 2, borderBox.y);
+  await page.mouse.down();
+  await page.mouse.move(borderBox.x + borderBox.width / 2 + 28, borderBox.y + 18, { steps: 5 });
+  await page.mouse.up();
+  assert.equal(await input.count(), 1, 'dragging the text border moves it while staying in live edit mode');
+  const textPosAfter = (await state()).marks.flatMap(m => m.drawings).find(d => d.tool === 'text').points[0];
+  assert.ok(textPosAfter.x > textPosBefore.x && textPosAfter.y > textPosBefore.y, 'live text border drag updates text coordinates');
   const fontBefore = (await state()).marks.flatMap(m => m.drawings).find(d => d.tool === 'text').fontSize;
   const textCorner = await page.locator('#drawing-A [data-corner=se]').evaluate(e => e.getBoundingClientRect().toJSON());
   await page.mouse.move(textCorner.x + textCorner.width / 2, textCorner.y + textCorner.height / 2);

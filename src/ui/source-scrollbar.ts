@@ -82,12 +82,13 @@ export function installSourceScrollbar(initialList: HTMLElement, bar: HTMLElemen
     list[scroll]=event.key==='Home'?0:event.key==='End'?metrics().max:list[scroll]+direction*(event.key.startsWith('Page')?list[client]*.8:40);
     poke();
   },{signal});
+  bar.addEventListener('mousedown', event => event.preventDefault(), { signal });
   bar.addEventListener('pointerdown', event => {
     if (event.button !== 0 || dragging || !horizontal && event.target !== thumb) return;
     const { max, range } = metrics();
     if (!(max > 0)) return;
     event.preventDefault(); event.stopPropagation();
-    if (horizontal) bar.focus({preventScroll:true});
+    if (typeof document !== 'undefined' && document.activeElement === bar) bar.blur();
     if (event.target !== thumb && range > 0) {
       const box=bar.getBoundingClientRect(), origin=horizontal?box.left:box.top;
       list[scroll]=(coordinate(event)-origin-metrics().height/2)/range*max; update();

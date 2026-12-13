@@ -29,8 +29,8 @@ export function installDrawingEditor(session: ReviewSession, sources: Record<Slo
   const life = new AbortController(), drafts = new Map<Slot, Draft>();
   const undo: Snapshot[] = [], redo: Snapshot[] = [];
   let active = false, saving = false, closing = false, tool: Tool = 'pen', selectedSlot: Slot = 'A', selectedId: string | undefined;
-  let text: { slot: Slot; drawing: Drawing; div: HTMLDivElement; before: Snapshot } | undefined;
-  let gesture: { slot: Slot; pointer: number; start: Point; previous: Point; before: Snapshot; original?: Drawing; mode: 'pending' | 'draw' | 'move' | 'resize' | 'erase'; corner?: string; clickId?: string; drawingTool?: Drawing['tool']; resumeText?: boolean } | undefined;
+  let text: { slot: Slot; drawing: Drawing; box: SVGForeignObjectElement; div: HTMLDivElement; before: Snapshot; observer?: ResizeObserver } | undefined;
+  let gesture: { slot: Slot; pointer: number; start: Point; previous: Point; before: Snapshot; original?: Drawing; originalBox?: { x: number; y: number; width: number; height: number }; mode: 'pending' | 'draw' | 'move' | 'resize' | 'erase'; corner?: string; clickId?: string; drawingTool?: Drawing['tool']; liveText?: boolean } | undefined;
   let lastTap: { id: string; slot: Slot; time: number; x: number; y: number } | undefined;
   let positioned = false, savedSignature = '', observedMarks = '', viewSignature = '', thumbTimer: ReturnType<typeof setTimeout> | undefined;
   const layer = (slot: Slot) => $<SVGSVGElement>(`drawing-${slot}`);
@@ -70,24 +70,55 @@ export function installDrawingEditor(session: ReviewSession, sources: Record<Slo
     $<HTMLButtonElement>('drawing-delete').disabled = !selected();
     for (const button of bar.querySelectorAll<HTMLElement>('[data-drawing-tool]')) button.setAttribute('aria-pressed', String(button.dataset.drawingTool === tool));
   }
+  function measureSelectionBounds(svg: SVGSVGElement, slot: Slot, d: Drawing) {
+    const fallback = drawingBounds(d, aspect(slot));
+    if (d.tool !== 'text') return fallback;
+    const rect = annotationFrameRect(svg);
+    if (rect.width <= 1 || rect.height <= 1) return fallback;
+    const el = text?.slot === slot && text.drawing.id === d.id
+      ? text.div
+      : [...svg.querySelectorAll<SVGElement>('[data-shape-id]')].find(n => n.dataset.shapeId === d.id)?.querySelector<HTMLElement>('.annotation-text') ?? null;
+    if (!el || !el.isConnected) return fallback;
+    const box = el.getBoundingClientRect();
+    if (box.width <= 1 || box.height <= 1) return fallback;
+    return {
+      x: (box.left - rect.left) / rect.width,
+      y: (box.top - rect.top) / rect.height,
+      width: Math.max(fallback.width * 0.5, box.width / rect.width),
+      height: Math.max(fallback.height * 0.5, box.height / rect.height),
+    };
+  }
   function showSelection(svg: SVGSVGElement, slot: Slot, d: Drawing) {
     svg.querySelector('.annotation-selection')?.remove();
     if (tool !== 'eraser') {
-        const b = drawingBounds(d, aspect(slot)), W = 1000, H = W / aspect(slot), rect = annotationFrameRect(svg);
-        const group = svgElement('g', { class: 'annotation-selection' });
-        const bounds = { x: b.x * W, y: b.y * H, width: Math.max(.001, b.width) * W, height: Math.max(.001, b.height) * H, fill: 'none', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke' };
-        group.append(svgElement('rect', { ...bounds, stroke: 'var(--annotation-outline-dark)' }));
-        group.append(svgElement('rect', { ...bounds, class: 'annotation-selection-dashes', stroke: 'var(--annotation-outline-light)', 'stroke-dasharray': '4 4' }));
-        for (const corner of ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']) {
-          const cx = (b.x + (corner.includes('w') ? 0 : corner.includes('e') ? b.width : b.width / 2)) * W;
-          const cy = (b.y + (corner.includes('n') ? 0 : corner.includes('s') ? b.height : b.height / 2)) * H;
-          // Hit target and visible ring both stay constant in screen pixels.
-          const handle = svgElement('g'); handle.dataset.corner = corner;
-          handle.append(svgElement('ellipse', { cx, cy, rx: 9 * W / Math.max(1, rect.width), ry: 9 * H / Math.max(1, rect.height), fill: 'transparent' }));
-          handle.append(svgElement('ellipse', { cx, cy, rx: 4.5 * W / Math.max(1, rect.width), ry: 4.5 * H / Math.max(1, rect.height), fill: 'var(--annotation-handle)', stroke: 'var(--annotation-outline-light)', 'stroke-width': 1.5, 'vector-effect': 'non-scaling-stroke' }));
-          group.append(handle);
-        }
-        svg.append(group);
+      const b = measureSelectionBounds(svg, slot, d), W = 1000, H = W / aspect(slot), rect = annotationFrameRect(svg);
+      const isText = d.tool === 'text';
+      const padX = isText ? 6 * W / Math.max(1, rect.width) : 0;
+      const padY = isText ? 4 * H / Math.max(1, rect.height) : 0;
+      const bx = b.x * W - padX, by = b.y * H - padY;
+      const bw = Math.max(.001, b.width) * W + padX * 2, bh = Math.max(.001, b.height) * H + padY * 2;
+      const group = svgElement('g', { class: 'annotation-selection' });
+      const bounds = { x: bx, y: by, width: bw, height: bh, fill: 'none', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke' };
+      if (isText) {
+        // Snipaste-style border grab ring lets users drag-move a text box even while actively typing inside it.
+        const grab = svgElement('rect', { x: bx, y: by, width: bw, height: bh, fill: 'none', stroke: 'transparent', 'stroke-width': 14, 'vector-effect': 'non-scaling-stroke' });
+        grab.dataset.textMove = 'true';
+        group.append(grab);
+      }
+      group.append(svgElement('rect', { ...bounds, stroke: 'var(--annotation-outline-dark)' }));
+      group.append(svgElement('rect', { ...bounds, class: 'annotation-selection-dashes', stroke: 'var(--annotation-outline-light)', 'stroke-dasharray': '4 4' }));
+      const corners = isText ? ['nw', 'ne', 'se', 'sw'] : ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
+      const handleRadius = isText ? 3.5 : 4.5;
+      for (const corner of corners) {
+        const cx = bx + (corner.includes('w') ? 0 : corner.includes('e') ? bw : bw / 2);
+        const cy = by + (corner.includes('n') ? 0 : corner.includes('s') ? bh : bh / 2);
+        // Hit target and visible ring both stay constant in screen pixels.
+        const handle = svgElement('g'); handle.dataset.corner = corner;
+        handle.append(svgElement('ellipse', { cx, cy, rx: 9 * W / Math.max(1, rect.width), ry: 9 * H / Math.max(1, rect.height), fill: 'transparent' }));
+        handle.append(svgElement('ellipse', { cx, cy, rx: handleRadius * W / Math.max(1, rect.width), ry: handleRadius * H / Math.max(1, rect.height), fill: 'var(--annotation-handle)', stroke: 'var(--annotation-outline-light)', 'stroke-width': 1.5, 'vector-effect': 'non-scaling-stroke' }));
+        group.append(handle);
+      }
+      svg.append(group);
     }
   }
   function redraw() {
@@ -151,25 +182,67 @@ export function installDrawingEditor(session: ReviewSession, sources: Record<Slo
   function finishText() {
     if (!text) return;
     const editing = text; text = undefined;
+    editing.observer?.disconnect();
     editing.drawing.text = editing.div.innerText.replace(/\r/g, '').slice(0, 2000);
     if (!editing.drawing.text.trim()) for (const g of drafts.get(editing.slot)!.groups) g.drawings = g.drawings.filter(d => d !== editing.drawing);
     history(editing.before); persist(); redraw();
+  }
+  function syncLiveTextBox() {
+    if (!text) return;
+    const { slot, drawing, box, div } = text;
+    const W = 1000, H = W / aspect(slot);
+    box.setAttribute('x', String(drawing.points[0].x * W));
+    box.setAttribute('y', String(drawing.points[0].y * H));
+    div.style.color = drawing.color ?? DEFAULT_ANNOTATION_COLOR;
+    div.style.fontSize = `${(drawing.fontSize ?? 1 / 42) * W}px`;
+    showSelection(layer(slot), slot, drawing);
   }
   function startText(slot: Slot, drawing: Drawing, before = snapshot()) {
     finishText(); selectedSlot = slot; selectedId = drawing.id;
     renderAnnotations(layer(slot), all(slot), aspect(slot), drawing.id);
     const { box, div } = textElement(drawing, 1000, 1000 / aspect(slot), true);
-    layer(slot).append(box); text = { slot, drawing, div, before };
+    layer(slot).append(box);
+    const observer = new ResizeObserver(() => {
+      if (text?.div === div && div.isConnected) showSelection(layer(slot), slot, drawing);
+    });
+    observer.observe(div);
+    text = { slot, drawing, box, div, before, observer };
+    selectionStyle();
     showSelection(layer(slot), slot, drawing);
     div.onpointerdown = e => e.stopPropagation();
-    div.oninput = () => { drawing.text = div.innerText.replace(/\r/g, '').slice(0, 2000); if (!div.isConnected) return; showSelection(layer(slot), slot, drawing); persist(); };
-    div.onkeydown = e => { e.stopPropagation(); if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); finishText(); layer(slot).focus(); } };
+    const syncInput = () => {
+      const value = div.innerText.replace(/\r/g, '').slice(0, 2000);
+      // WebKit/Chromium may leave a stray <br> when cleared; remove it so the placeholder reappears cleanly.
+      if (!value.replace(/\n/g, '') && div.innerHTML) div.replaceChildren();
+      drawing.text = value;
+      if (!div.isConnected) return;
+      showSelection(layer(slot), slot, drawing);
+      persist();
+    };
+    div.oninput = syncInput;
+    div.addEventListener('compositionupdate', () => { if (div.isConnected) showSelection(layer(slot), slot, drawing); });
+    div.addEventListener('compositionend', syncInput);
+    div.onkeydown = e => {
+      e.stopPropagation();
+      if (e.isComposing) return;
+      if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
+        e.preventDefault(); finishText(); layer(slot).focus();
+      }
+    };
     div.onpaste = e => { e.preventDefault(); const value = e.clipboardData?.getData('text/plain') ?? ''; document.execCommand('insertText', false, value.slice(0, 2000)); };
     div.focus(); const selection = window.getSelection(); selection?.selectAllChildren(div); selection?.collapseToEnd(); controls();
   }
   function choose(next: Tool) { finishText(); tool = next; redraw(); }
   function cancelGesture() {
     if (!gesture) return;
+    if (gesture.liveText && text && gesture.original) {
+      text.drawing.points = gesture.original.points;
+      text.drawing.fontSize = gesture.original.fontSize;
+      gesture = undefined;
+      syncLiveTextBox();
+      selectionStyle();
+      return;
+    }
     const before = gesture.before;
     gesture = undefined; selectedId = undefined; lastTap = undefined;
     drafts.clear();
@@ -216,6 +289,15 @@ export function installDrawingEditor(session: ReviewSession, sources: Record<Slo
   function syncStyleMenus() { styleMenus[0].sync($<HTMLInputElement>('drawing-width').value, t(msg("shell.strokeWidth", "笔画粗细")), true); styleMenus[1].sync($<HTMLInputElement>('drawing-font').value, t(msg("shell.textSize", "文字大小")), true); styleMenus[2].sync($<HTMLInputElement>('drawing-color').value, t(msg("shell.annotationColor", "标注颜色")), true); }
   syncStyleMenus();
   for (const id of ['drawing-color', 'drawing-width', 'drawing-font']) $<HTMLInputElement>(id).onchange = () => {
+    if (text && (id === 'drawing-color' || id === 'drawing-font')) {
+      const width = annotationFrameRect(layer(text.slot)).width;
+      if (id === 'drawing-color') text.drawing.color = $<HTMLInputElement>(id).value;
+      if (id === 'drawing-font') text.drawing.fontSize = Math.min(1, Number($<HTMLInputElement>(id).value) / Math.max(1, width));
+      syncLiveTextBox();
+      if (text.drawing.text?.trim()) persist();
+      text.div.focus();
+      return;
+    }
     finishText(); const d = selected(); if (!d) return;
     const before = snapshot(), width = annotationFrameRect(layer(selectedSlot)).width;
     if (id === 'drawing-color') d.color = $<HTMLInputElement>(id).value;
@@ -236,7 +318,10 @@ export function installDrawingEditor(session: ReviewSession, sources: Record<Slo
     function beginDrawing(next: Drawing['tool'], p: Point, before: Snapshot, pointer: number) {
       if (all(slot).length >= 200) return;
       const w = annotationFrameRect(svg).width;
-      const drawing: Drawing = { id: randomUUID(), tool: next, points: next === 'text' || next === 'pen' ? [p] : [p, p], color: $<HTMLInputElement>('drawing-color').value, strokeWidth: Number($<HTMLInputElement>('drawing-width').value), fontSize: Math.min(1, Number($<HTMLInputElement>('drawing-font').value) / w), ...(next === 'text' ? { text: '' } : {}) };
+      const fontSize = Math.min(1, Number($<HTMLInputElement>('drawing-font').value) / Math.max(1, w));
+      // Vertically center new text on the pointer click like Snipaste.
+      const origin = next === 'text' ? { x: p.x, y: p.y - fontSize * 0.6 * aspect(slot) } : p;
+      const drawing: Drawing = { id: randomUUID(), tool: next, points: next === 'text' || next === 'pen' ? [origin] : [p, p], color: $<HTMLInputElement>('drawing-color').value, strokeWidth: Number($<HTMLInputElement>('drawing-width').value), fontSize, ...(next === 'text' ? { text: '' } : {}) };
       ensure(slot)!.groups[0].drawings.push(drawing); selectedId = drawing.id;
       if (next === 'text') { startText(slot, drawing, before); return; }
       gesture = { slot, pointer, start: p, previous: p, before, mode: 'draw' };
@@ -244,13 +329,32 @@ export function installDrawingEditor(session: ReviewSession, sources: Record<Slo
     svg.onpointerdown = e => {
       if (e.button !== 0 || !active || session.getState().busy) return;
       e.preventDefault(); e.stopPropagation();
-      const target = e.target as Element, id = target.closest<SVGElement>('[data-shape-id]')?.dataset.shapeId, corner = target.closest<SVGElement>('[data-corner]')?.dataset.corner;
-      const wasEditingText = Boolean(text);
-      finishText();
-      if (wasEditingText && !corner) { tool = 'select'; selectedId = undefined; redraw(); return; }
+      const target = e.target as Element, id = target.closest<SVGElement>('[data-shape-id]')?.dataset.shapeId;
+      const corner = target.closest<SVGElement>('[data-corner]')?.dataset.corner;
+      const textMove = Boolean(target.closest<SVGElement>('[data-text-move]'));
+      if (text) {
+        if (text.slot === slot && (corner || textMove)) {
+          const p = point(e);
+          gesture = {
+            slot, pointer: e.pointerId, start: p, previous: p, before: text.before,
+            original: structuredClone(text.drawing),
+            originalBox: measureSelectionBounds(svg, slot, text.drawing),
+            mode: corner ? 'resize' : 'move', corner, liveText: true,
+          };
+          svg.setPointerCapture(e.pointerId);
+          return;
+        }
+        finishText(); selectedId = undefined; redraw(); return;
+      }
       selectedSlot = slot; ensure(slot); const p = point(e), before = snapshot();
-      if (corner && selected()) gesture = { slot, pointer: e.pointerId, start: p, previous: p, before, original: structuredClone(selected()), mode: 'resize', corner, resumeText: wasEditingText };
-      else if (tool === 'eraser') { selectedId = undefined; gesture = { slot, pointer: e.pointerId, start: p, previous: p, before, mode: 'erase' }; erase(p, p); }
+      if ((corner || textMove) && selected()) {
+        gesture = {
+          slot, pointer: e.pointerId, start: p, previous: p, before,
+          original: structuredClone(selected()),
+          originalBox: measureSelectionBounds(svg, slot, selected()!),
+          mode: corner ? 'resize' : 'move', corner,
+        };
+      } else if (tool === 'eraser') { selectedId = undefined; gesture = { slot, pointer: e.pointerId, start: p, previous: p, before, mode: 'erase' }; erase(p, p); }
       else if (id && (tool === 'select' || (tool === 'text' && find(slot, id)?.tool === 'text'))) {
         selectedId = id; selectionStyle();
         const d = selected();
@@ -279,15 +383,45 @@ export function installDrawingEditor(session: ReviewSession, sources: Record<Slo
       }
       const d = selected();
       if (gesture.mode === 'erase') erase(gesture.previous, p);
-      else if (gesture.mode === 'move' && gesture.original) replace(slot, moveDrawing(gesture.original, p.x - gesture.start.x, p.y - gesture.start.y));
-      else if (gesture.mode === 'resize' && gesture.original) {
-        const old = drawingBounds(gesture.original, aspect(slot)), c = gesture.corner!;
-        const ax = c.includes('w') ? old.x + old.width : old.x, ay = c.includes('n') ? old.y + old.height : old.y;
-        const box = { ...old };
-        if (/[we]/.test(c)) { box.x = Math.min(ax, p.x); box.width = Math.abs(p.x - ax); }
-        if (/[ns]/.test(c)) { box.y = Math.min(ay, p.y); box.height = Math.abs(p.y - ay); }
-        if (gesture.original.tool === 'text' && !/[we]/.test(c)) box.width = old.width * box.height / Math.max(.001, old.height);
-        replace(slot, resizeDrawing(gesture.original, box, aspect(slot)));
+      else if (gesture.mode === 'move' && gesture.original) {
+        const moved = moveDrawing(gesture.original, p.x - gesture.start.x, p.y - gesture.start.y);
+        if (gesture.liveText && text) {
+          text.drawing.points = moved.points;
+          syncLiveTextBox();
+          gesture.previous = p;
+          return;
+        }
+        replace(slot, moved);
+      } else if (gesture.mode === 'resize' && gesture.original) {
+        const old = gesture.originalBox ?? drawingBounds(gesture.original, aspect(slot)), c = gesture.corner!;
+        if (gesture.original.tool === 'text') {
+          const ax = c.includes('w') ? old.x + old.width : old.x, ay = c.includes('n') ? old.y + old.height : old.y;
+          const oldW = Math.max(.005, old.width), oldH = Math.max(.005, old.height);
+          const nextW = Math.max(oldW * .25, c.includes('w') ? ax - p.x : p.x - ax);
+          const nextH = Math.max(oldH * .25, c.includes('n') ? ay - p.y : p.y - ay);
+          const rawScale = Math.max(nextW / oldW, nextH / oldH);
+          const baseFont = gesture.original.fontSize ?? 1 / 42;
+          const nextFont = Math.max(.008, Math.min(.35, baseFont * rawScale));
+          const actualScale = nextFont / baseFont;
+          const originX = c.includes('w') ? ax - oldW * actualScale : gesture.original.points[0].x;
+          const originY = c.includes('n') ? ay - oldH * actualScale : gesture.original.points[0].y;
+          const resized: Drawing = { ...gesture.original, fontSize: nextFont, points: [{ x: originX, y: originY }] };
+          if (gesture.liveText && text) {
+            text.drawing.fontSize = nextFont;
+            text.drawing.points = resized.points;
+            syncLiveTextBox();
+            selectionStyle();
+            gesture.previous = p;
+            return;
+          }
+          replace(slot, resized);
+        } else {
+          const ax = c.includes('w') ? old.x + old.width : old.x, ay = c.includes('n') ? old.y + old.height : old.y;
+          const box = { ...old };
+          if (/[we]/.test(c)) { box.x = Math.min(ax, p.x); box.width = Math.abs(p.x - ax); }
+          if (/[ns]/.test(c)) { box.y = Math.min(ay, p.y); box.height = Math.abs(p.y - ay); }
+          replace(slot, resizeDrawing(gesture.original, box, aspect(slot)));
+        }
       } else if (d) { if (d.tool === 'pen') { if (d.points.length < 4000) d.points.push(p); } else d.points[1] = p; }
       gesture.previous = p; redraw();
     };
@@ -299,14 +433,20 @@ export function installDrawingEditor(session: ReviewSession, sources: Record<Slo
         lastTap = { id: selectedId!, slot, time: performance.now(), x: e.clientX, y: e.clientY };
         gesture = undefined; svg.releasePointerCapture(e.pointerId); redraw(); return;
       }
+      if (gesture.liveText && text) {
+        gesture = undefined; svg.releasePointerCapture(e.pointerId);
+        if (text.drawing.text?.trim()) persist();
+        syncLiveTextBox();
+        selectionStyle();
+        text.div.focus();
+        return;
+      }
       const d = selected(), r = annotationFrameRect(svg);
       if (gesture.mode === 'draw' && d && d.tool !== 'pen' && d.tool !== 'text' && Math.hypot((d.points[1].x-d.points[0].x)*r.width, (d.points[1].y-d.points[0].y)*r.height) < 3) {
         for (const group of drafts.get(slot)!.groups) group.drawings = group.drawings.filter(shape => shape !== d);
         selectedId = undefined;
       }
-      const resumeText = gesture.resumeText;
       history(gesture.before); gesture = undefined; svg.releasePointerCapture(e.pointerId); persist(); redraw();
-      if (resumeText && selected()?.tool === 'text') startText(slot, selected()!);
     };
     svg.onpointercancel = cancelGesture;
     svg.onlostpointercapture = cancelGesture;
@@ -318,7 +458,7 @@ export function installDrawingEditor(session: ReviewSession, sources: Record<Slo
     grip.onpointermove = event => { bar.style.left = `${left + event.clientX - x}px`; bar.style.top = `${top + event.clientY - y}px`; positionBar(); };
     grip.onpointerup = event => { grip.releasePointerCapture(event.pointerId); grip.onpointermove = null; };
   };
-  window.addEventListener('resize', () => { positionBar(); if (active && !text) redraw(); }, { signal: life.signal });
+  window.addEventListener('resize', () => { positionBar(); if (active) redraw(); }, { signal: life.signal });
   document.addEventListener('keydown', e => {
     if (!active || (e.target as Element)?.closest?.('.viewport-options-panel, [popover]:popover-open') || e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || (e.target as HTMLElement)?.isContentEditable) return;
     if (matchesShortcut(e, 'close')) { e.preventDefault(); e.stopImmediatePropagation(); close(); }
@@ -341,6 +481,7 @@ export function installDrawingEditor(session: ReviewSession, sources: Record<Slo
     if (active && !saving && !closing && observedMarks && marksSignature !== observedMarks) {
       // A panel or Agent edit is authoritative; stale draft objects must not
       // recreate a deleted mark or overwrite an external update on the next gesture.
+      text?.observer?.disconnect();
       text = undefined; gesture = undefined; drafts.clear(); undo.length = redo.length = 0; selectedId = undefined;
       for (const track of state.tracks) ensure(track.slot);
       redraw();

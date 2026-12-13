@@ -194,8 +194,22 @@ let pendingTimelineUs: number | null = null;
 let timelineRequest = 0;
 $('timeline').addEventListener('input', () => { pendingTimelineUs = Number($<HTMLInputElement>('timeline').value); }, { signal: uiEvents.signal });
 $('timeline').addEventListener('pointerdown', () => { timelineDragging = true; }, { signal: uiEvents.signal });
-window.addEventListener('pointerup', () => { timelineDragging = false; }, { signal: uiEvents.signal });
-window.addEventListener('pointercancel', () => { timelineDragging = false; pendingTimelineUs = null; renderProgress(session.getState().positionUs, session.getState().durationUs); }, { signal: uiEvents.signal });
+const releaseTimelineFocus = () => {
+  const timeline = $('timeline');
+  if (document.activeElement === timeline) timeline.blur();
+};
+window.addEventListener('pointerup', () => {
+  if (!timelineDragging) return;
+  timelineDragging = false;
+  releaseTimelineFocus();
+}, { signal: uiEvents.signal });
+window.addEventListener('pointercancel', () => {
+  if (!timelineDragging) return;
+  timelineDragging = false;
+  pendingTimelineUs = null;
+  releaseTimelineFocus();
+  renderProgress(session.getState().positionUs, session.getState().durationUs);
+}, { signal: uiEvents.signal });
 function renderProgress(positionUs: number, durationUs: number) {
   const timeline = $<HTMLInputElement>('timeline');
   timeline.max = String(Math.max(1, durationUs - 1));
@@ -568,6 +582,7 @@ $('previous').onclick = () => { if (!session.getState().busy) void act(() => ses
 $('next').onclick = () => { if (!session.getState().busy) void act(() => session.step(1), 'step.next'); };
 $<HTMLInputElement>('timeline').onchange = async e => {
   const ptsUs = Number((e.target as HTMLInputElement).value), request = ++timelineRequest;
+  if (!document.documentElement.hasAttribute('data-keyboard-navigation')) releaseTimelineFocus();
   pendingTimelineUs = ptsUs;
   try { await act(async () => { try { await session.seek(ptsUs); } catch (error) { if (!(error instanceof Error && error.name === 'AbortError')) throw error; } }, 'seek.timeline', { ptsUs }); }
   finally {
@@ -624,7 +639,14 @@ document.addEventListener('keydown', e => {
   const path = e.composedPath();
   // The focused playback timeline shares the transport's frame shortcuts.
   if (path.some(node => node instanceof HTMLElement &&
-    (node.isContentEditable || node.matches(localKeys) && !(frameStep && node.id === 'timeline')))) return;
+    (node.isContentEditable || node.matches(localKeys) && !(frameStep && node.id === 'timeline')))) {
+    // Never let native <input type="range"> micro-step the playback timeline by 1 µs on arrow keys.
+    if (e.target instanceof HTMLInputElement && e.target.id === 'timeline' &&
+        ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.code) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+    }
+    return;
+  }
   if (document.querySelector('.popup-menu:popover-open, .header-actions[popover]:popover-open')) return;
   if (!session.getState().tracks.length || e.ctrlKey || e.metaKey || e.altKey) return;
   const button = path.find(node => node instanceof HTMLButtonElement);
