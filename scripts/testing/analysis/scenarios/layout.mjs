@@ -416,7 +416,7 @@ const { page, artifact, engine, limitsDir, overlayOnly, errors, requests, rows, 
             `switching modes with both fold states unchanged animates the legend height: ${JSON.stringify(resize)}`);
           await setMode('none');
         }
-        assert.deepEqual(await page.locator('#bitstream-mode button').allTextContents(), ['块划分','预测类型','QP 热图','树深度','编码大小']);
+        assert.deepEqual(await page.locator('#bitstream-mode button').allTextContents(), ['块划分','预测类型','QP 热图','树深度','编码大小','质量劣化']);
         assert.ok(await page.locator('#bitstream-mode [data-mode="depth"]').isDisabled(), 'AVC macroblocks have no tree depth');
         await setMode('modes');
         assert.deepEqual(await page.locator('#bitstream-prediction-key span').allTextContents(), ['帧内','帧间','跳过']);

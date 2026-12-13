@@ -205,7 +205,7 @@ const { page, artifact, phase, checkpoint, limitsDir, requests, rows, call, stab
       const choices = ['bitrate', 'size', 'nalu-size', 'nalu-types', 'references'];
       await selectDiagrams(page, choices);
       assert.equal(await page.locator('#analysis-diagrams [aria-pressed="true"]').count(), 5);
-      assert.equal(await page.locator('#analysis-diagrams button').count(), 5);
+      assert.equal(await page.locator('#analysis-diagrams button').count(), 6);
       assert.equal(await page.locator('#analysis-diagram-menu').count(), 0, 'view toggles no longer open a dropdown');
       assert.equal(await page.locator('[data-seg="bitrate"], [data-seg="size"]').count(), 0);
       assert.equal(await page.locator('.bitstream-diagrams canvas').count(), 3);
