@@ -1,8 +1,9 @@
 import type { AnalysisBlock, BlockDepth, ReadonlyAnalysisResult } from '../../../../shared/analysis/bitstream/contract.ts';
 import { failureInfo, type AnalysisReasonCode } from '../../../../shared/analysis/bitstream/failure.ts';
+import type { BlockTemporalHint, QualitySeverity } from '../../../../shared/analysis/bitstream/quality.ts';
 import type { Slot } from '../../../../shared/review/model.ts';
 import { msg, t } from '../../../i18n.ts';
-import { bitstreamReasonText } from '../../bitstream-reasons.ts';
+import { bitstreamReasonText, qualitySeverityText } from '../../bitstream-reasons.ts';
 import { installChoiceMenu } from '../../choice-menu.ts';
 import { bitBandLabel, blockColor, summarizeBlocks } from './block-display.ts';
 import type { BlockFilter, Dimension } from './block-display.ts';
@@ -32,7 +33,7 @@ export function installFrameInspector(drawer: HTMLElement, refresh: () => void, 
   const title = drawer.querySelector<HTMLElement>('[data-frame]')!, readings = drawer.querySelector<HTMLElement>('[data-readings]')!;
   const bins = drawer.querySelector<HTMLElement>('[data-bins]')!, download = drawer.querySelector<HTMLButtonElement>('[data-export]')!;
   const exportStatus = drawer.querySelector<HTMLElement>('[data-export-status]')!;
-  let frame: ReadonlyAnalysisResult | null = null, summary: ReturnType<typeof summarizeBlocks> | null = null;
+  let frame: ReadonlyAnalysisResult | null = null, temporalHint: BlockTemporalHint | null = null, summary: ReturnType<typeof summarizeBlocks> | null = null;
   let filter: BlockFilter | null = null, drawn = '', trackSignature = '', slot: Slot | undefined;
   let selectedSlot: Slot | undefined, unit: 'pixels' | 'count' = 'pixels';
   let shown = false;
@@ -53,7 +54,7 @@ export function installFrameInspector(drawer: HTMLElement, refresh: () => void, 
     shown = open;
     if (!open) {
       trackMenu.close(); weightMenu.close();
-      frame = null; summary = null; drawn = ''; exportJob = exportFailure = undefined;
+      frame = null; temporalHint = null; summary = null; drawn = ''; exportJob = exportFailure = undefined;
     }
   }
   bins.onclick = event => {
@@ -101,12 +102,23 @@ export function installFrameInspector(drawer: HTMLElement, refresh: () => void, 
     const link = document.createElement('a'); link.href = url; link.download = `VoidPlayer-${report.slot}-AU${metadata.picture.au}.json`;
     link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
+  function metricLabels(dim: Dimension) {
+    if (dim === 'quality') {
+      return [
+        t(msg('bitstream.qualityScore', '主观评分')),
+        'MOS',
+        t(msg('bitstream.qualityDegradedArea', '劣化面积')),
+        t(msg('bitstream.qualityWorstBlock', '最差块')),
+      ];
+    }
+    return [t(msg('bitstream.blockCount', '块数')), t(msg('bitstream.minQp', '最低 QP')),
+      t(msg('bitstream.meanQp', '平均 QP')), t(msg('bitstream.maxQp', '最高 QP'))];
+  }
   function localize() {
     const trackLabel = t(msg('bitstream.inspectTrack', '检查轨道'));
     drawer.querySelector('[data-track-label]')!.textContent = trackLabel;
     track.setAttribute('aria-label', trackLabel);
-    const metricNames = [t(msg('bitstream.blockCount', '块数')), t(msg('bitstream.minQp', '最低 QP')),
-      t(msg('bitstream.meanQp', '平均 QP')), t(msg('bitstream.maxQp', '最高 QP'))];
+    const metricNames = metricLabels(dimension);
     readings.querySelectorAll('dt').forEach((node, index) => { node.textContent = metricNames[index]; });
     unavailable.textContent = t(msg('bitstream.fieldUnavailable', '此轨当前帧没有该模式的数据'));
     weight.setAttribute('aria-label', t(msg('bitstream.weightBy', '统计口径')));
@@ -114,7 +126,14 @@ export function installFrameInspector(drawer: HTMLElement, refresh: () => void, 
     renderExportStatus();
     drawn = '';
   }
-  function render(slots: Slot[], preferred: Slot, playing: boolean, cached: (slot: Slot) => ReadonlyAnalysisResult | null, status: (slot: Slot) => string) {
+  function render(
+    slots: Slot[],
+    preferred: Slot,
+    playing: boolean,
+    cached: (slot: Slot) => ReadonlyAnalysisResult | null,
+    status: (slot: Slot) => string,
+    temporal?: (slot: Slot, frame: ReadonlyAnalysisResult) => BlockTemporalHint | null,
+  ) {
     if (!shown) {
       if (filter && (playing || !slots.includes(filter.slot) || cached(filter.slot) !== filter.picture)) clearFilter();
       return;
@@ -128,17 +147,20 @@ export function installFrameInspector(drawer: HTMLElement, refresh: () => void, 
     selectedSlot = active;
     const hit = active && !playing ? cached(active) : null;
     const next = hit?.confidence === 'exact' ? hit : null;
+    const nextTemporal = active && next && temporal ? temporal(active, next) : null;
     if (filter && (filter.slot !== active || filter.picture !== next)) clearFilter();
     if (slot !== active || next !== frame) {
-      frame = next; slot = active; summary = frame ? summarizeBlocks(frame) : null; drawn = '';
+      frame = next; temporalHint = nextTemporal; slot = active; summary = frame ? summarizeBlocks(frame, nextTemporal) : null; drawn = '';
       exportJob = exportFailure = undefined;
+    } else if (nextTemporal !== temporalHint) {
+      temporalHint = nextTemporal; summary = frame ? summarizeBlocks(frame, nextTemporal) : null; drawn = '';
     }
     const ready = !!frame && !!summary;
     track.parentElement!.hidden = !slots.length;
     trackMenu.sync(active ?? '', active ?? '', !!active);
     const hasBins = !!summary?.distributions[dimension].length;
     weightMenu.sync(unit, weightChoices().find(choice => choice.value === unit)!.label, hasBins);
-    readings.hidden = !ready || dimension !== 'qp' || !hasBins;
+    readings.hidden = !ready || (dimension !== 'qp' && dimension !== 'quality') || !hasBins;
     unavailable.hidden = !ready || hasBins;
     renderExportStatus();
     drawer.querySelector<HTMLElement>('.bitstream-export')!.hidden = !ready;
@@ -151,19 +173,47 @@ export function installFrameInspector(drawer: HTMLElement, refresh: () => void, 
     const refs = frame.references;
     title.textContent = [`AU ${frame.picture.au}`, refs?.frameType, refs && `POC ${refs.poc}`].filter(Boolean).join(' · ');
     const field = dimension;
-    const signatureBins = [field, unit, document.documentElement.lang].join('/');
+    const signatureBins = [field, unit, filter?.key ?? '', document.documentElement.lang].join('/');
     if (drawn === signatureBins) return;
     drawn = signatureBins;
     const number = new Intl.NumberFormat(document.documentElement.lang, {maximumFractionDigits: 2});
-    const values = [summary.blockCount, summary.qp.min, summary.qp.mean, summary.qp.max];
-    readings.querySelectorAll('dd').forEach((node, index) => {
-      const value = values[index]; node.textContent = value === null ? '—' : number.format(value);
-    });
+    const labels = metricLabels(field);
+    readings.querySelectorAll('dt').forEach((node, index) => { node.textContent = labels[index]; });
+    if (field === 'quality') {
+      const q = summary.quality, th = summary.temporal;
+      const displayScore = th ? th.streamingScore : q.score;
+      const displayMos = th ? th.streamingMos : q.mos;
+      const formatted = q.state === 'ready' ? [
+        displayScore !== null ? displayScore.toFixed(1) : '—',
+        displayMos !== null ? displayMos.toFixed(2) : '—',
+        q.degradedAreaRatio !== null ? `${(q.degradedAreaRatio * 100).toFixed(1)}%` : '—',
+        q.worstBlock ? q.worstBlock.degradation.toFixed(1) : '—',
+      ] : ['—', '—', '—', '—'];
+      readings.querySelectorAll('dd').forEach((node, index) => { node.textContent = formatted[index]; });
+    } else {
+      const values = [summary.blockCount, summary.qp.min, summary.qp.mean, summary.qp.max];
+      readings.querySelectorAll('dd').forEach((node, index) => {
+        const value = values[index]; node.textContent = value === null ? '—' : number.format(value);
+      });
+    }
     drawer.querySelector('[data-total]')!.textContent = t(msg('bitstream.totalBlocks', '{count} 块'), {count: number.format(summary.blockCount)});
     const total = unit === 'count' ? summary.blockCount : summary.codedPixels;
-    bins.replaceChildren(...summary.distributions[field].map(bin => {
+    const rawBins = summary.distributions[field];
+    const displayBins = [...rawBins];
+    if (field === 'quality') {
+      const degradedCount = rawBins.filter(b => b.key === 'severe' || b.key === 'moderate').reduce((s, b) => s + b.count, 0);
+      const degradedPixels = rawBins.filter(b => b.key === 'severe' || b.key === 'moderate').reduce((s, b) => s + b.pixels, 0);
+      if (summary.pumpingBlocks.count > 0) displayBins.unshift({ key: 'pumping', count: summary.pumpingBlocks.count, pixels: summary.pumpingBlocks.pixels });
+      if (degradedCount > 0) displayBins.unshift({ key: 'degraded', count: degradedCount, pixels: degradedPixels });
+    }
+    bins.replaceChildren(...displayBins.map(bin => {
       const button = document.createElement('button'); button.type = 'button'; button.dataset.key = bin.key;
-      const name = field === 'modes' ? predictionLabel(bin.key as AnalysisBlock['mode']) : field === 'bits' ? bitBandLabel(bin.key) : bin.key;
+      const name = field === 'modes' ? predictionLabel(bin.key as AnalysisBlock['mode'])
+        : field === 'bits' ? bitBandLabel(bin.key)
+        : field === 'quality' ? bin.key === 'degraded' ? t(msg('bitstream.qualityDegradedOnly', '仅看劣化块'))
+          : bin.key === 'pumping' ? t(msg('bitstream.qualityCausePumping', '呼吸效应'))
+          : qualitySeverityText(bin.key as QualitySeverity)
+        : bin.key;
       const label = document.createElement('span'); label.textContent = name;
       const meter = document.createElement('span'); meter.className = 'bitstream-meter'; meter.setAttribute('aria-hidden', 'true');
       const bar = document.createElement('i'), percent = 100 * bin[unit] / total;
@@ -178,5 +228,11 @@ export function installFrameInspector(drawer: HTMLElement, refresh: () => void, 
   function setDimension(next: Dimension) {
     if (dimension !== next) { clearFilter(); dimension = next; drawn = ''; }
   }
-  return { render, localize, setDimension, setVisible, clearFilter };
+  function selectSlot(next: Slot) {
+    if (selectedSlot !== next) { selectedSlot = next; clearFilter(); drawn = ''; }
+  }
+  function setFilter(next: BlockFilter | null) {
+    filter = next; drawn = ''; highlight(filter);
+  }
+  return { render, localize, setDimension, setVisible, clearFilter, selectSlot, setFilter };
 }

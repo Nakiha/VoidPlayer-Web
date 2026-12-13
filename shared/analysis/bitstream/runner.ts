@@ -9,6 +9,7 @@ import {hevcGeometry} from '../../media/codecs/hevc-geometry.ts';
 import { makeDemandPlan } from './demand.ts';
 import type { DemandPlan } from './demand.ts';
 import { blockEncoding, blockStride, analysisIndexIdentity, isProduct, validateOutput, validateRecords, PRODUCT_LIMIT, PRODUCT_SCHEMA, metadataBudgetBytes } from './products.ts';
+import { analyzePictureQuality } from './quality.ts';
 import type { AnalysisOutput, AnalysisProduct, AnalysisSummary, FrameMetadata } from './products.ts';
 import {isAnnexB} from '../../media/codecs/nal-framing.ts';
 import { hasBlockBitsExtension, validateAnalysisCore } from './core-abi.ts';
@@ -372,6 +373,7 @@ async function runPictureAttempt(
             qp: {...frame.qp, mean: null}, capabilities: {blocks:'unsupported',qp:'unsupported',modes:'unsupported',motion:'unsupported'} };
           blockCount = 0;
         }
+        frame.quality = analyzePictureQuality(frame, blockCount, blockAt);
         if (target.product) {
           const summary: AnalysisSummary = { ...frame, product:'summary', productSchema:PRODUCT_SCHEMA, encoding:'summary-json-v1', indexIdentity:analysisIndexIdentity(target.indexIdentity), validatedBlockCount:blockCount };
           options.reserve?.(au, () => metadataBudgetBytes(summary) + 40 + (target.product === 'blocks' ? blockCount * stride : 0));
@@ -603,7 +605,8 @@ function reusableResult(hit: AnalysisOutput, codec: AnalysisResult['codec'], bui
     return (isProduct(hit) ? hit.product === target.product && JSON.stringify(hit.indexIdentity) === JSON.stringify(analysisIndexIdentity(target.indexIdentity)) : target.product === undefined) && hit.confidence === 'exact' && hit.codec === codec && hit.buildId === buildId &&
       hit.recipe === ANALYSIS_RECIPE && hit.analyzerVersion === ANALYZER_VERSION &&
       pictureId(hit.picture) === pictureId(picture) && hit.sourcePtsUs === pts &&
-      hit.capabilities.blocks === 'ready' && hit.capabilities.modes === 'ready';
+      hit.capabilities.blocks === 'ready' && hit.capabilities.modes === 'ready' &&
+      hit.quality !== undefined;
   } catch { return false; }
 }
 

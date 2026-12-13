@@ -56,11 +56,14 @@ Content-Type: application/json
 | GET/HEAD | `/index-query` | 已有缓存的概览或包记录查询；不扫描、不建索引，详见[媒体查询](media-query.md) |
 | GET | `/thumbnail-status` | 指定版本及 recipe 的缩略图存在状态 |
 | GET/HEAD/POST | `/thumbnail` | 读取或上传 JPEG；上传 Action 为 `thumbnail`，带 epoch/尺寸/PTS |
-| GET | `/bitstream-analysis/capabilities` | 深度码流分析能力和限制 |
+| GET | `/bitstream-analysis/capabilities` | 深度码流分析能力和限制（含无参主观质量算法与端点） |
 | POST | `/bitstream-analysis/requests` | 创建分析请求；Action 为 `bitstream-analysis` |
 | GET | `/bitstream-analysis/chunks/HASH` | 读取分析结果块 |
+| GET/HEAD | `/bitstream-analysis/quality` | 只读查询已落盘的流式无参主观质量汇总、最差帧或分页逐帧指标（不启动任务） |
+| POST/DELETE | `/bitstream-analysis/quality` | 显式触发或取消服务端流式无参主观质量分析（支持 `wait` 同步等待与去重）；Action 为 `bitstream-analysis` |
+| GET/HEAD/POST | `/bitstream-analysis/quality/blocks` | 查询已缓存（GET）或按需计算（POST）单帧劣化块坐标、严重度与原因明细；POST Action 为 `bitstream-analysis` |
 
-`GET/HEAD /api/media/query-schema` 描述缓存查询字段。`GET/DELETE /api/bitstream-analysis/requests/REQUEST` 观察分析请求或释放请求租约；DELETE 使用 `bitstream-analysis` Action。
+`GET/HEAD /api/media/query-schema` 描述缓存查询字段。`GET/DELETE /api/bitstream-analysis/requests/REQUEST` 观察分析请求或释放请求租约；`GET/HEAD/DELETE /api/bitstream-analysis/quality-jobs/JOB` 观察或取消服务端流式质量任务；DELETE 使用 `bitstream-analysis` Action。
 
 ### 用户、URI 分享与片源版本标注
 

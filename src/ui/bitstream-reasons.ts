@@ -1,5 +1,24 @@
 import { t, msg } from "../i18n.ts";
 import type { AnalysisReasonCode } from "../../shared/analysis/bitstream/failure.ts";
+import type { QualityCause, QualitySeverity } from '../../shared/analysis/bitstream/quality.ts';
+export function qualitySeverityText(severity: QualitySeverity): string {
+  switch (severity) {
+    case 'severe': return t(msg('bitstream.qualitySevere', '严重劣化'));
+    case 'moderate': return t(msg('bitstream.qualityModerate', '中度劣化'));
+    case 'mild': return t(msg('bitstream.qualityMild', '轻度劣化'));
+    case 'good': return t(msg('bitstream.qualityGood', '良好'));
+  }
+}
+export function qualityCauseText(cause: QualityCause): string {
+  switch (cause) {
+    case 'quantization': return t(msg('bitstream.qualityCauseQuantization', '重度量化'));
+    case 'blocking': return t(msg('bitstream.qualityCauseBlocking', '块效应'));
+    case 'blur': return t(msg('bitstream.qualityCauseBlur', '细节模糊'));
+    case 'starvation': return t(msg('bitstream.qualityCauseStarvation', '码率不足'));
+    case 'pumping': return t(msg('bitstream.qualityCausePumping', '呼吸效应'));
+    case 'none': return t(msg('bitstream.qualityGood', '良好'));
+  }
+}
 export function bitstreamReasonText(code: AnalysisReasonCode): string {
   switch (code) {
     case "unsupported-container":

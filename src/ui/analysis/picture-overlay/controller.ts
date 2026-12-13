@@ -11,7 +11,9 @@ import type { PresentationGeometry } from "../../../presentation/presentation-su
 import type { ReviewSession } from "../../../session.ts";
 import type { Slot } from "../../../../shared/review/model.ts";
 import { t, msg } from "../../../i18n.ts";
-import { blockColor, blockKey } from './block-display.ts';
+import { analyzeBlockQuality } from '../../../../shared/analysis/bitstream/quality.ts';
+import type { BlockTemporalHint } from '../../../../shared/analysis/bitstream/quality.ts';
+import { blockColor, blockKey, blockKeyInFrame, blockQualityFill, matchesBlockFilter } from './block-display.ts';
 import type { BlockFilter, FillMode } from './block-display.ts';
 type Point = { x: number; y: number };
 
@@ -49,6 +51,7 @@ export function createAnalysisOverlay(
     fill: FillMode;
     boundaries: boolean;
     labels: boolean;
+    temporal: BlockTemporalHint | null;
   } | null = null;
   let hitCells: { result: ReadonlyAnalysisResult; columns: number; cells: Uint32Array } | null = null;
   const metrics = {
@@ -89,11 +92,14 @@ export function createAnalysisOverlay(
     const g = geometry,
       rect = presentationRect(g);
     const signature = JSON.stringify([g, token.geometry, labels ? document.documentElement.lang : ""]);
+    const temporal = fill === 'quality' || (filter?.picture === result && filter.dimension === 'quality')
+      ? session.bitstreamQualityTemporal(slot, result.picture) : null;
     if (
       lastDraw?.result === result &&
       lastDraw.geometry === signature &&
       lastDraw.fill === fill && lastDraw.filter === filter &&
-      lastDraw.boundaries === boundaries && lastDraw.labels === labels
+      lastDraw.boundaries === boundaries && lastDraw.labels === labels &&
+      lastDraw.temporal === temporal
     ) {
       metrics.skippedDraws++;
       canvas.dataset.commit = String(token.commit);
@@ -141,28 +147,37 @@ export function createAnalysisOverlay(
     ctx.beginPath();
     const colors = new Map<string, string>();
     const highlight = filter?.picture === result ? filter : null;
+    const qualityMap = fill === 'quality' || highlight?.dimension === 'quality' ? analyzeBlockQuality(result, temporal) : null;
+    let blockIndex = 0;
     for (const b of result.blocks) {
+      const idx = blockIndex++;
       const a = codedToViewport(b.x, b.y, token, g),
         z = codedToViewport(b.x + b.width, b.y + b.height, token, g),
         x = Math.min(a.x, z.x),
         y = Math.min(a.y, z.y),
         w = Math.abs(z.x - a.x),
         h = Math.abs(z.y - a.y);
-      const key = fill === 'none' ? null : blockKey(b, fill);
-      const match = highlight && blockKey(b, highlight.dimension) === highlight.key;
+      const key = fill === 'none' ? null : blockKeyInFrame(result, idx, b, fill, temporal);
+      const match = highlight && matchesBlockFilter(result, idx, b, highlight, temporal);
       if (match) {
         ctx.fillStyle = 'rgb(255,224,76)';
         ctx.fillRect(x, y, w, h);
       } else if (!highlight && key !== null && fill !== 'none') {
-        let color = colors.get(key);
-        if (!color) { color = blockColor(fill, key); colors.set(key, color); }
-        ctx.fillStyle = color;
-        ctx.fillRect(x, y, w, h);
+        if (fill === 'quality' && qualityMap?.summary.state === 'ready') {
+          ctx.fillStyle = blockQualityFill(qualityMap.degradation[idx]);
+          ctx.fillRect(x, y, w, h);
+        } else {
+          let color = colors.get(key);
+          if (!color) { color = blockColor(fill, key); colors.set(key, color); }
+          ctx.fillStyle = color;
+          ctx.fillRect(x, y, w, h);
+        }
       }
       if (boundaries) ctx.rect(x, y, w, h);
       if (labels && h >= 18) {
         const text = fill === 'none' ? blockKey(b, 'sizes') : fill === 'modes' ? modeLabels[b.mode] :
-          fill === 'bits' && b.bits !== undefined ? `${b.bits} bit` : key;
+          fill === 'bits' && b.bits !== undefined ? `${b.bits} bit` :
+          fill === 'quality' && qualityMap?.summary.state === 'ready' ? String(Math.round(qualityMap.degradation[idx])) : key;
         if (text) {
           let textWidth = textWidths.get(text);
           if (textWidth === undefined) { textWidth = ctx.measureText(text).width; textWidths.set(text, textWidth); }
@@ -191,7 +206,9 @@ export function createAnalysisOverlay(
     canvas.dataset.commit = String(token.commit);
     canvas.dataset.blocks = String(result.blocks.length);
     canvas.dataset.labels = String(textLabels.length);
-    lastDraw = { result, geometry: signature, fill, boundaries, labels, filter };
+    canvas.dataset.fill = fill;
+    canvas.dataset.filter = highlight ? `${highlight.dimension}:${highlight.key}` : '';
+    lastDraw = { result, geometry: signature, fill, boundaries, labels, filter, temporal };
     metrics.draws++;
     if (metrics.drawTimesMs.length >= 2048) metrics.drawTimesMs.shift();
     metrics.drawTimesMs.push(performance.now() - started);
@@ -219,7 +236,7 @@ export function createAnalysisOverlay(
     }
     const cell = hitCells.cells[Math.floor(p.y / 4) * hitCells.columns + Math.floor(p.x / 4)];
     const block = result.blocks[cell - 1];
-    return block ? { block, coded: p } : null;
+    return block ? { block, index: cell - 1, coded: p } : null;
   }
   function imageCenter() {
     return geometry ? { x: geometry.width / 2 + geometry.offsetX, y: geometry.height / 2 + geometry.offsetY } : null;

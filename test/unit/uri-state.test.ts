@@ -92,7 +92,7 @@ test('binary codecs preserve complete layouts, comparison deltas, pan basis and 
     sources: { tab: 'recent', query: '中文 😀 \ud800', root: 'qa', directory: 'a/b', search: '中文 😀 \ud800', all: true },
     analysisView: { view: { start: -Number.MAX_SAFE_INTEGER, end: Number.MAX_SAFE_INTEGER }, axis: 'dts', windowUs: 1000000,
       layoutMode: 'rows', showBitrate: false, showSize: true, follow: false, selected: ['H', 'B'], numAxis: 'dts',
-      loadMetrics: ['qp', 'bitrate'], diagrams: ['nalu-types', 'size'], diagram: 'references' } };
+      loadMetrics: ['qp', 'bitrate'], diagrams: ['nalu-types', 'size', 'quality'], diagram: 'references' } };
   if (value.comparison?.version === 2) {
     value.comparison.colorOutput.target = 'hdr'; value.comparison.outputColorSpace = 'display-p3';
     value.comparison.colorOutput.preview.hlgSystemGamma = 1.35;

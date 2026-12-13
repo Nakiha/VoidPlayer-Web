@@ -363,6 +363,10 @@ export class ReviewSession {
     return this.bitstream.queryChart(slot, this.tracks.get(slot), this.getPresentedFrame(slot), startUs, endUs, pixelWidth, axis);
   }
   cachedBitstreamAnalysis(slot:Slot,presented?:PresentedFrameToken){const token=presented??this.getPresentedFrame(slot);return token?this.bitstream.queries?.cached(token)??null:null;}
+  bitstreamQualityTemporal(slot: Slot, picture?: import('../shared/analysis/bitstream/contract.ts').SourcePictureKey | null) {
+    const key = picture ?? this.getPresentedFrame(slot)?.picture;
+    return key ? this.bitstream.queries?.qualityTemporalAt(key.sourceVersion, key.au) ?? null : null;
+  }
   requestBitstreamAnalysis(slot: Slot, signal?: AbortSignal): Promise<import('../shared/analysis/bitstream/contract.ts').AnalysisResult>;
   requestBitstreamAnalysis(slot: Slot, signal: AbortSignal | undefined, product: import('../shared/analysis/bitstream/predictions.ts').PredictionProduct):
     Promise<import('../shared/analysis/bitstream/products.ts').AnalysisPredictions>;

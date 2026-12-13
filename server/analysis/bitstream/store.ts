@@ -31,6 +31,7 @@ async function readBoundedFile(file:string,max:number,jsonLimit?:number):Promise
     if((await handle.read(new Uint8Array(1),0,1,offset)).bytesRead)throw Error('Analysis file grew during read');return bytes;
   }finally{await handle.close();}
 }
+const QUALITY_REPORT_MAX_BYTES = 16 * 1024 * 1024;
 /** Each picture is one independently committed chunk. No incomplete chunk is visible. */
 export interface StreamChunkRef { id: string; cursor: number; gop: AnalysisGop; au?:number; bytes?:number; cached?:boolean; batchEnd?:number; product?:'summary'|'blocks'; encoding?:string; picture?:import("../../../shared/analysis/bitstream/contract.ts").SourcePictureKey }
 export class AnalysisStore {
@@ -77,6 +78,45 @@ export class AnalysisStore {
     }
   }
   productFile(id: string) { return this.filename(id) + '.product'; }
+  qualityReportFile(id: string) { return this.filename(id) + '.quality'; }
+  async getQualityReport<T>(id: string): Promise<T | null> {
+    const file = this.qualityReportFile(id), s = await stat(file).catch(() => null);
+    if (!s) return null;
+    if (s.size > QUALITY_REPORT_MAX_BYTES) { await unlink(file).catch(() => {}); return null; }
+    try {
+      const bytes = await readBoundedFile(file, QUALITY_REPORT_MAX_BYTES);
+      const envelope = JSON.parse(new TextDecoder().decode(bytes)) as { payload?: unknown; checksum?: unknown };
+      if (typeof envelope.payload !== 'string' || digest(envelope.payload) !== envelope.checksum) {
+        throw new Error('Quality report checksum mismatch');
+      }
+      const parsed = JSON.parse(envelope.payload) as T;
+      await utimes(file, new Date(), new Date());
+      return parsed;
+    } catch {
+      await unlink(file).catch(() => {});
+      return null;
+    }
+  }
+  putQualityReport(id: string, report: object, protectedFiles = new Set<string>()) {
+    return this.write(async () => {
+      const payload = JSON.stringify(report);
+      const envelope = JSON.stringify({ checksum: digest(payload), payload });
+      const bytes = Buffer.byteLength(envelope);
+      if (bytes > QUALITY_REPORT_MAX_BYTES || bytes > this.quota) {
+        throw new AnalysisFailure('resource-limit', 'Quality report cache quota exceeded');
+      }
+      await mkdir(this.directory, { recursive: true });
+      const target = this.qualityReportFile(id);
+      await this.reserve(bytes, target, protectedFiles);
+      const temp = target + '.' + randomUUID() + '.tmp';
+      try {
+        await writeFile(temp, envelope, { flag: 'wx' });
+        await rename(temp, target);
+      } finally {
+        await unlink(temp).catch(() => {});
+      }
+    });
+  }
   async getOutput(id: string, au?:number, snapshot?: { id?: string; members?: AnalysisSummary[] }): Promise<AnalysisOutput | null> {
     if (snapshot?.id === id) return snapshot.members?.find(member => member.picture.au === au) ?? null;
     if (snapshot) { snapshot.id = undefined; snapshot.members = undefined; }
@@ -170,7 +210,7 @@ export class AnalysisStore {
   ) {
     const files = [] as { file: string; bytes: number; mtime: number }[];
     for (const name of await readdir(this.directory)) {
-      if (!/^[a-f0-9]{64}\.json(?:\.manifest|\.page|\.product)?$/.test(name)) continue;
+      if (!/^[a-f0-9]{64}\.json(?:\.manifest|\.page|\.product|\.quality)?$/.test(name)) continue;
       const file = path.join(this.directory, name),
         s = await stat(file).catch(() => null);
       if (!s || file === target) continue;

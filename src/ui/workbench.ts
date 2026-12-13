@@ -68,6 +68,7 @@ export function installWorkbench(session: ReviewSession, act: Action, addMark: (
   installSourceActivity(session, lifecyle.signal, slot => { void act(() => sources.locateTrack(slot as Slot), 'ui.locate-track-source', { slot }); });
   const analysis = installLazyAnalysisPanel(session, act, { signal: lifecyle.signal, isOpen: () => view.panels.analysis,
     selectedSlot: () => view.selected,
+    inspectQualityOverlay: (slot, options) => bitstream.inspectQuality(slot, options),
   });
 
   function select(slot: Slot) {

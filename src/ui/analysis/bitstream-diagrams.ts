@@ -1,17 +1,52 @@
 import type { ReviewSession } from '../../session.ts';
 import type { Slot } from '../../../shared/review/model.ts';
 import { AXIS_H, drawTimeAxis, drawHitRect, drawHitPoint, plotGeometry, formatAxis as formatTime } from './canvas.ts';
-import { chartBarWidth, referenceNodeRadius, representativeIntervalUs, chartFrameHoverStart } from './geometry.ts';
+import {
+  chartBarWidth, referenceNodeRadius, representativeIntervalUs, chartFrameHoverStart,
+  computeQualityYBounds, qualityAxisTicks, type QualityYBounds,
+} from './geometry.ts';
 import { panTimeRange, zoomTimeRange } from '../../../shared/analysis/metadata/projection.ts';
 import { diagramTime, naluName } from '../../../shared/analysis/bitstream/diagrams.ts';
 import type { DiagramPicture, DiagramBucket } from '../../../shared/analysis/bitstream/diagrams.ts';
+import { scoreToMos } from '../../../shared/analysis/bitstream/quality.ts';
+import { qualityCauseText } from '../bitstream-reasons.ts';
+import { icon } from '../icons.ts';
 import { t, msg } from '../../i18n.ts';
 import { MIN_ANALYSIS_SPAN_US, type AnalysisAction, type AnalysisViewport, type ChartHover } from './shared.ts';
 import { analysisDetailTable, analysisMetricValue, analysisTrackBadge, installFloatingAnalysisCard } from './card.ts';
 import { installChartNavigation } from './chart-navigation.ts';
 import { installFilterGestures } from './filter-gestures.ts';
 import { selectNaluType, discoverNaluTypes, resetNaluFilter, type NaluFilter } from './nalu-filter.ts';
-export type BitstreamDiagram = 'nalu-size' | 'nalu-types' | 'references';
+export type BitstreamDiagram = 'quality' | 'nalu-size' | 'nalu-types' | 'references';
+const qualityScoreOf = (picture: DiagramPicture) => picture.streamingQuality?.score ?? picture.quality?.score ?? null;
+const qualityMosOf = (picture: DiagramPicture) => picture.streamingQuality?.mos ?? picture.quality?.mos ?? null;
+const bucketQualityMean = (bucket: DiagramBucket) => (bucket.streamingQualitySum ?? bucket.qualitySum ?? 0) / bucket.qualityCount!;
+const bucketQualityMin = (bucket: DiagramBucket) => bucket.streamingQualityMin ?? bucket.qualityMin!;
+const qualityScoreColor = (score: number) => score >= 78 ? '#3ec480' : score >= 58 ? '#e5b82e' : score >= 38 ? '#f08228' : '#e5404b';
+const PUMPING_COLOR = '#a855f7';
+function appendQualityScore(cell: HTMLElement, score: number, mos: number) {
+  cell.className = 'metric-value analysis-quality-score';
+  cell.textContent = score.toFixed(1);
+  const suffix = document.createElement('span');
+  suffix.className = 'analysis-card-unit analysis-quality-mos';
+  suffix.textContent = `MOS ${mos.toFixed(2)}`;
+  cell.append(suffix);
+  cell.title = `${score.toFixed(1)} · MOS ${mos.toFixed(2)}`;
+}
+function appendQualityFactors(body: HTMLTableSectionElement, items: readonly { label: string; value: number; kind?: 'pumping' }[]) {
+  const tr = body.insertRow(); tr.className = 'analysis-quality-factors';
+  const td = tr.insertCell(); td.colSpan = 2;
+  const grid = document.createElement('div'); grid.className = 'analysis-quality-factor-grid';
+  grid.style.setProperty('--quality-factors', String(items.length));
+  for (const item of items) {
+    const cell = document.createElement('div'); cell.className = 'analysis-quality-factor';
+    if (item.kind === 'pumping' ? item.value >= 20 : item.value >= 30) cell.dataset.high = item.kind === 'pumping' ? 'pumping' : 'true';
+    const label = document.createElement('span'); label.textContent = item.label;
+    const value = document.createElement('strong'); value.textContent = item.value.toFixed(1);
+    cell.append(label, value); grid.append(cell);
+  }
+  td.append(grid);
+}
 const palette = ['#6aaeff', '#f0b429', '#5bc9b3', '#bca0f8', '#ef839f', '#d4bd82', '#67c8ec', '#a8cd75'];
 const typeColor = (type: number) => palette[type % palette.length];
 function drawContainerBar(ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number, color: string, ink: string) {
@@ -24,12 +59,13 @@ function drawContainerBar(ctx: CanvasRenderingContext2D, x: number, y: number, w
 const seconds = (us: number) => `${(us / 1e6).toFixed(3)}s`;
 type CardPresentation = { size: boolean; types: boolean; header?: boolean };
 type Point = { x: number; y: number; picture?: DiagramPicture; bucket?: DiagramBucket };
-export function installBitstreamDiagrams(host: HTMLElement, session: ReviewSession, act: AnalysisAction, signal: AbortSignal, viewport: AnalysisViewport, options: { filter: NaluFilter; filterChanged(): void; hover(value: ChartHover | null, clientX?: number, clientY?: number): void; pinned(): boolean; layoutChanged?(): void; rendered?(): void; slotColor?(): string; avoid?(): DOMRect | undefined; inspection(): { status: string; pending: boolean; percent: number; state: string; name: string } }) {
-  host.innerHTML = `<div class="bitstream-diagram-head"><div class="bitstream-diagram-navigation"><strong></strong><output></output></div><div class="bitstream-diagram-legend"></div></div><div class="bitstream-diagram-plot"><canvas tabindex="0" role="img" ></canvas><div class="bitstream-diagram-empty"><div class="bitstream-empty-copy"><strong role="status"></strong><span></span></div><button type="button" class="bitstream-empty-action"></button></div></div><output class="bitstream-diagram-detail" aria-live="polite"></output>`;
+export function installBitstreamDiagrams(host: HTMLElement, session: ReviewSession, act: AnalysisAction, signal: AbortSignal, viewport: AnalysisViewport, options: { filter: NaluFilter; filterChanged(): void; hover(value: ChartHover | null, clientX?: number, clientY?: number): void; pinned(): boolean; layoutChanged?(): void; rendered?(): void; slotColor?(): string; avoid?(): DOMRect | undefined; inspectOverlay?(slot: Slot, options?: { filterDegraded?: boolean }): void; inspection(): { status: string; pending: boolean; percent: number; state: string; name: string } }) {
+  host.innerHTML = `<div class="bitstream-diagram-head"><div class="bitstream-diagram-navigation"><strong></strong><output></output></div><div class="bitstream-diagram-legend"></div><div class="bitstream-diagram-actions" hidden></div></div><div class="bitstream-diagram-plot"><canvas tabindex="0" role="img" ></canvas><div class="bitstream-diagram-empty"><div class="bitstream-empty-copy"><strong role="status"></strong><span></span></div><button type="button" class="bitstream-empty-action"></button></div></div><output class="bitstream-diagram-detail" aria-live="polite"></output>`;
   const canvas = host.querySelector('canvas')!, ctx = canvas.getContext('2d')!;
   const plot = host.querySelector<HTMLElement>('.bitstream-diagram-plot')!;
   const label = host.querySelector('output')!, detail = host.querySelector<HTMLOutputElement>('.bitstream-diagram-detail')!;
   const empty = host.querySelector<HTMLElement>('.bitstream-diagram-empty')!, legend = host.querySelector<HTMLElement>('.bitstream-diagram-legend')!;
+  const actions = host.querySelector<HTMLElement>('.bitstream-diagram-actions')!;
   const emptyTitle = empty.querySelector('strong')!, emptyDescription = empty.querySelector('span')!, emptyAction = empty.querySelector('button')!;
   const headerCard = installFloatingAnalysisCard(canvas, signal, () => host.getBoundingClientRect(), true, options.avoid);
   headerCard.element.classList.add('analysis-view-card', 'analysis-container-card');
@@ -87,6 +123,8 @@ export function installBitstreamDiagrams(host: HTMLElement, session: ReviewSessi
   let data: ReturnType<ReviewSession['queryBitstreamChart']> = null;
   let chosenAu: number | undefined, chosenBucket: number | undefined, points: Point[] = [];
   let raf = 0, lastSignature = '', geometry = { left: 65, right: 66 };
+  let overlayLinked = false;
+  let localQualityRange: QualityYBounds | null = null, sharedQualityBounds: QualityYBounds | null = null;
   const { hiddenTypes } = options.filter;
   let sharedHover: ChartHover | null = null;
   let pointerRaf = 0, pendingPointer: PointerEvent | null = null;
@@ -105,11 +143,31 @@ export function installBitstreamDiagrams(host: HTMLElement, session: ReviewSessi
   function pointDetail(point: Point): string {
     if (point.picture) {
       const picture = point.picture, r = picture.references;
+      if (mode === 'quality') {
+        const score = qualityScoreOf(picture), mos = qualityMosOf(picture);
+        const q = picture.quality;
+        const scoreText = score !== null && mos !== null
+          ? `${t(msg('analysis.qualityScoreShort', '主观分'))} ${score.toFixed(1)} · MOS ${mos.toFixed(2)}`
+          : t(msg('analysis.qualityUnsupportedShort', '质量不可用'));
+        const areaText = q?.degradedAreaRatio != null ? ` · ${t(msg('analysis.qualityDegradedArea', '劣化面积'))} ${(q.degradedAreaRatio * 100).toFixed(1)}%` : '';
+        const worstText = q?.worstBlock ? ` · ${t(msg('analysis.qualityWorstBlock', '最差块'))} (${q.worstBlock.x},${q.worstBlock.y}) ${q.worstBlock.degradation.toFixed(1)} ${qualityCauseText(q.worstBlock.cause)}` : '';
+        return `AU ${picture.picture.au} · ${axisLabel()} ${seconds(pictureTime(picture))}${r ? ` · ${r.frameType}` : ''} · ${scoreText}${areaText}${worstText}`;
+      }
       const nalText = filteredNalus(picture).map(n => `${naluName(picture.codec, n.type)} ${n.size.toLocaleString()} B`).join(' · ');
       const refText = r?.state === 'ready' ? r.edges.map(e => `L${e.list}→AU ${e.au}`).join(' · ') || '—' : t(msg('analysis.referenceMissing', '参考记录不可用'));
       return `AU ${picture.picture.au} · ${axisLabel()} ${seconds(pictureTime(picture))} · ${r?.frameType ?? '—'}${r ? ` · POC ${r.poc}` : ''} · ${mode === 'references' ? refText : nalText}`;
     }
     const b = point.bucket!;
+    if (mode === 'quality') {
+      const mean = b.qualityCount ? (b.qualitySum ?? 0) / b.qualityCount : null;
+      const min = b.qualityMin ?? null;
+      const summary = mean !== null && min !== null
+        ? `${t(msg('analysis.qualityMeanShort', '均分'))} ${mean.toFixed(1)} · ${t(msg('analysis.qualityMinShort', '最低'))} ${min.toFixed(1)} · ${t(msg('analysis.qualityDegradedArea', '劣化面积'))} ≤${((b.degradedAreaMax ?? 0) * 100).toFixed(1)}%`
+        : t(msg('analysis.qualityUnsupportedShort', '质量不可用'));
+      return t(msg('analysis.diagramBucketDetail', '{start}–{end} · {count} 帧 · {values}'), {
+        start: formatTime(sessionTime(b.startUs)), end: formatTime(sessionTime(b.endUs)), count: b.pictures, values: summary,
+      });
+    }
     const totals = data!.types.filter(type => !hiddenTypes.has(type) && b.naluCounts[type]).map(type => `${naluName(data!.codec!, type)} ${b.naluCounts[type]} · ${b.naluBytes[type].toLocaleString()} B`).join(' · ');
     return t(msg('analysis.diagramBucketDetail', '{start}–{end} · {count} 帧 · {values}'), {
       start: formatTime(sessionTime(b.startUs)), end: formatTime(sessionTime(b.endUs)), count: b.pictures,
@@ -124,8 +182,8 @@ export function installBitstreamDiagrams(host: HTMLElement, session: ReviewSessi
   function pointTable(point: Point, presentation: CardPresentation) {
     const time = (point.picture ? formatTime(sessionTime(pictureTime(point.picture))) : `${formatTime(sessionTime(point.bucket!.startUs))}–${formatTime(sessionTime(point.bucket!.endUs))}`) + ` · ${axisLabel()}`;
     const { table, body, row } = analysisDetailTable({
-      kind: mode === 'references' ? 'references' : 'nalu', aggregated: !!point.bucket,
-      valueColumns: mode === 'references' ? 1 : Number(presentation.size) + Number(presentation.types),
+      kind: mode === 'references' ? 'references' : mode === 'quality' ? 'quality' : 'nalu', aggregated: !!point.bucket,
+      valueColumns: mode === 'references' || mode === 'quality' ? 1 : Number(presentation.size) + Number(presentation.types),
       header: presentation.header === false ? undefined : { time, slot },
     });
     if (point.picture) {
@@ -136,12 +194,75 @@ export function installBitstreamDiagrams(host: HTMLElement, session: ReviewSessi
         depth.textContent = layerLabel(p); depth.title = layerTitle(p); depth.dataset.layerSource = p.referenceLayer?.source ?? 'unknown';
         frame.cells[1].append(depth);
         for (const list of [0, 1] as const) row(`L${list}`, r?.state === 'ready' ? r.edges.filter(e => e.list === list).map(e => `#${e.au + 1}`).join(', ') || '—' : t(msg('analysis.referenceMissing', '参考记录不可用'))).dataset.list = String(list);
+      } else if (mode === 'quality') {
+        const q = p.quality, sq = p.streamingQuality;
+        const score = qualityScoreOf(p), mos = qualityMosOf(p);
+        if (q?.state === 'ready' && score !== null && mos !== null && q.factors) {
+          const scoreRow = row(t(msg('analysis.qualityScoreShort', '主观分')), '', qualityScoreColor(score));
+          appendQualityScore(scoreRow.cells[1], score, mos);
+          if (sq && sq.temporalPenalty > 0) {
+            const dropRow = row(t(msg('analysis.qualitySpatialAndDrop', '单帧 / 跌落')), '');
+            analysisMetricValue(dropRow.cells[1], q.score!.toFixed(1), `−${sq.temporalDrop.toFixed(1)}`);
+          }
+          const areaRow = row(t(msg('analysis.qualityDegradedArea', '劣化面积')), '');
+          analysisMetricValue(areaRow.cells[1], `${((q.degradedAreaRatio ?? 0) * 100).toFixed(1)}%`,
+            (q.severeAreaRatio ?? 0) > 0 ? `${t(msg('bitstream.qualitySevereShort', '严重'))} ${((q.severeAreaRatio ?? 0) * 100).toFixed(1)}%` : undefined);
+          if (sq && sq.pumpingAreaRatio > 0) {
+            const pumpAreaRow = row(t(msg('analysis.qualityPumpingArea', '呼吸面积')), '');
+            analysisMetricValue(pumpAreaRow.cells[1], `${(sq.pumpingAreaRatio * 100).toFixed(1)}%`);
+          }
+          if (q.worstBlock) {
+            const w = q.worstBlock;
+            const worstRow = row(t(msg('analysis.qualityWorstBlock', '最差块')), '');
+            worstRow.classList.add('analysis-quality-worst');
+            analysisMetricValue(worstRow.cells[1], `(${w.x},${w.y}) ${w.width}×${w.height}`, `${w.degradation.toFixed(1)} ${qualityCauseText(w.cause)}`);
+          }
+          appendQualityFactors(body, [
+            { label: t(msg('analysis.qualityFactorQuantization', '量化')), value: q.factors.quantization },
+            { label: t(msg('analysis.qualityFactorBlocking', '块效应')), value: q.factors.blocking },
+            { label: t(msg('analysis.qualityFactorBlur', '模糊')), value: q.factors.blur },
+            { label: t(msg('analysis.qualityFactorPumping', '呼吸')), value: sq?.pumping ?? 0, kind: 'pumping' },
+          ]);
+        } else {
+          row(t(msg('analysis.subjectiveQuality', '主观质量')), t(msg('analysis.qualityUnsupportedShort', '质量不可用')));
+        }
       }
     } else {
-      row(t(msg('analysis.bucketFrames', '汇总帧数')), String(point.bucket!.pictures)).className = 'analysis-card-frame';
-      if (mode === 'references') for (const type of ['I', 'P', 'B'] as const) row(type, String(point.bucket!.frames[type]));
+      const b = point.bucket!;
+      row(t(msg('analysis.bucketFrames', '汇总帧数')), String(b.pictures)).className = 'analysis-card-frame';
+      if (mode === 'references') for (const type of ['I', 'P', 'B'] as const) row(type, String(b.frames[type]));
+      else if (mode === 'quality') {
+        if (b.qualityCount && b.qualityMin !== undefined) {
+          const mean = bucketQualityMean(b), min = bucketQualityMin(b);
+          const meanRow = row(t(msg('analysis.qualityMeanShort', '均分')), '', qualityScoreColor(mean));
+          appendQualityScore(meanRow.cells[1], mean, scoreToMos(mean));
+          const minRow = row(t(msg('analysis.qualityMinShort', '最低')), '', qualityScoreColor(min));
+          appendQualityScore(minRow.cells[1], min, scoreToMos(min));
+          const areaRow = row(t(msg('analysis.qualityMaxDegradedArea', '峰值劣化面积')), '');
+          analysisMetricValue(areaRow.cells[1], `${((b.degradedAreaMax ?? 0) * 100).toFixed(1)}%`,
+            (b.severeAreaMax ?? 0) > 0 ? `${t(msg('bitstream.qualitySevereShort', '严重'))} ${((b.severeAreaMax ?? 0) * 100).toFixed(1)}%` : undefined);
+          if ((b.pumpingAreaMax ?? 0) > 0) {
+            const pumpAreaRow = row(t(msg('analysis.qualityMaxPumpingArea', '峰值呼吸面积')), '');
+            analysisMetricValue(pumpAreaRow.cells[1], `${((b.pumpingAreaMax ?? 0) * 100).toFixed(1)}%`);
+          }
+          if (b.qualityFactorsSum) {
+            const f = b.qualityFactorsSum, n = b.qualityCount;
+            const factorList: { label: string; value: number; kind?: 'pumping' }[] = [
+              { label: t(msg('analysis.qualityFactorQuantization', '量化')), value: f.quantization / n },
+              { label: t(msg('analysis.qualityFactorBlocking', '块效应')), value: f.blocking / n },
+              { label: t(msg('analysis.qualityFactorBlur', '模糊')), value: f.blur / n },
+            ];
+            if (b.pumpingMax !== undefined) {
+              factorList.push({ label: t(msg('analysis.qualityFactorPumping', '呼吸')), value: b.pumpingMax, kind: 'pumping' });
+            }
+            appendQualityFactors(body, factorList);
+          }
+        } else {
+          row(t(msg('analysis.subjectiveQuality', '主观质量')), t(msg('analysis.qualityUnsupportedShort', '质量不可用')));
+        }
+      }
     }
-    if (mode !== 'references') {
+    if (mode === 'nalu-size' || mode === 'nalu-types') {
       const counts = Array<number>(64).fill(0), bytes = Array<number>(64).fill(0);
       if (point.picture) for (const n of filteredNalus(point.picture)) { counts[n.type]++; bytes[n.type] += n.size; }
       else for (const type of data!.types) if (!hiddenTypes.has(type)) { counts[type] = point.bucket!.naluCounts[type]; bytes[type] = point.bucket!.naluBytes[type]; }
@@ -183,7 +304,7 @@ export function installBitstreamDiagrams(host: HTMLElement, session: ReviewSessi
     data = base && queryEnd > queryStart ? queryStart === base.startUs && queryEnd === base.endUs ? base : session.queryBitstreamChart(slot!, queryStart, queryEnd, Math.max(32, Math.min(4096, Math.round(span))), viewport.axis())
       : base ? { ...base, pictures: [], buckets: [], aggregated: false, detailMissing: false } : null;
     const pictures = data?.pictures ?? [], buckets = data?.buckets ?? [];
-    const headers = mode === 'references' ? [] : data?.containerHeaders ?? [];
+    const headers = mode === 'references' || mode === 'quality' ? [] : data?.containerHeaders ?? [];
 
     const inferred = pictures.some(p => p.referenceLayer?.source === 'inferred');
     layerBadge.hidden = mode !== 'references' || !pictures.some(p => p.referenceLayer);
@@ -197,6 +318,8 @@ export function installBitstreamDiagrams(host: HTMLElement, session: ReviewSessi
     const shownHeaderTypes = headerTypes.filter(type => !hiddenTypes.has(type));
     const typeRows = mode === 'nalu-types' ? new Set([...(data?.types ?? []).filter(type => !hiddenTypes.has(type)), ...(column.timeUs >= startUs && column.timeUs <= endUs ? shownHeaderTypes : [])]).size : 0;
     const referencePictures = mode === 'references' ? pictures.filter(p => p.references?.state === 'ready') : [];
+    const qualityPictures = mode === 'quality' ? pictures.filter(p => p.quality?.state === 'ready' && p.quality.score !== null) : [];
+    const qualityBuckets = mode === 'quality' ? buckets.filter(b => (b.qualityCount ?? 0) > 0 && b.qualityMin !== undefined) : [];
     const referenceDepth = Math.max(0, ...referencePictures.map(p => p.referenceLayer?.level ?? 0));
     const frameCellWidth = representativeIntervalUs(pictures.map(p => pictureTime(p))) / (endUs - startUs) * span;
     const desiredNodeRadius = referenceNodeRadius(frameCellWidth);
@@ -212,64 +335,160 @@ export function installBitstreamDiagrams(host: HTMLElement, session: ReviewSessi
     canvas.dataset.aggregated = String(data?.aggregated ?? false);
     canvas.dataset.nalus = String(pictures.reduce((sum, p) => sum + p.nalus.length, 0) + buckets.reduce((sum, b) => sum + b.naluCounts.reduce((s, n) => s + n, 0), 0));
     canvas.dataset.references = String(pictures.reduce((sum, p) => sum + (p.references?.state === 'ready' ? p.references.edges.length : 0), 0) + buckets.reduce((sum, b) => sum + b.references, 0));
+    canvas.dataset.qualityPictures = String(qualityPictures.length + qualityBuckets.reduce((sum, b) => sum + (b.qualityCount ?? 0), 0));
     canvas.dataset.viewStart = String((startUs - domain.start) / duration); canvas.dataset.viewEnd = String((endUs - domain.start) / duration);
     canvas.dataset.axis = viewport.axis();
     canvas.dataset.axisStart = String(startUs); canvas.dataset.axisEnd = String(endUs);
     // The leading blank cell is display space, not an extra media time range.
     label.textContent = data ? `${slot} · ${formatTime(Math.max(startUs, Math.min(0, data.domain.start)))}–${formatTime(endUs)}` : slot ?? '—';
-    const usable = mode === 'references' ? referencePictures : pictures;
-    const hasRecords = usable.length > 0 || (mode !== 'references' ? buckets.length > 0 : buckets.some(b => b.frames.I + b.frames.P + b.frames.B > 0));
-    empty.hidden = hasRecords; canvas.hidden = !data?.count; legend.hidden = !hasRecords;
+    const usable = mode === 'references' ? referencePictures : mode === 'quality' ? qualityPictures : pictures;
+    const hasRecords = mode === 'quality' ? qualityPictures.length > 0 || qualityBuckets.length > 0
+      : usable.length > 0 || (mode !== 'references' ? buckets.length > 0 : buckets.some(b => b.frames.I + b.frames.P + b.frames.B > 0));
+    empty.hidden = hasRecords; canvas.hidden = !data?.count; legend.hidden = !hasRecords; actions.hidden = mode !== 'quality' || !hasRecords;
     const inspection = options.inspection();
     const noResults = !base?.count;
     emptyTitle.textContent = !slot ? t(msg('analysis.diagramNoTrack', '先载入一条视频轨道'))
       : noResults ? inspection.state !== 'idle' ? inspection.status : t(msg('analysis.streamNotStarted','{slot} 尚未检查'), { slot })
       : mode === 'references' && (pictures.length || buckets.length) ? t(msg('analysis.diagramReferencesUnsupported', '这些帧没有可用的参考记录，需要支持参考列表的分析内核'))
+      : mode === 'quality' && (pictures.length || buckets.length) ? t(msg('analysis.diagramQualityUnsupported', '这些帧的 QP 不可用，无法计算无参主观质量'))
       : t(msg('analysis.diagramUnanalyzed', '此范围尚未收到检查结果'));
-    emptyDescription.textContent = noResults ? inspection.pending ? t(msg('analysis.streamLiveHint','结果会随分析进度逐步显示')) : t(msg('analysis.streamEmptyHint','正在准备分析，NALU 和帧参考结果会自动显示')) : inspection.status;
+    emptyDescription.textContent = noResults ? inspection.pending ? t(msg('analysis.streamLiveHint','结果会随分析进度逐步显示'))
+      : mode === 'quality' ? t(msg('analysis.qualityEmptyHint', '正在准备分析，流式无参主观质量曲线会自动显示'))
+      : t(msg('analysis.streamEmptyHint','正在准备分析，NALU 和帧参考结果会自动显示')) : inspection.status;
     emptyDescription.title = inspection.name;
-    emptyAction.hidden = noResults || inspection.pending || !slot || (mode === 'references' && !!(pictures.length || buckets.length));
+    emptyAction.hidden = noResults || inspection.pending || !slot || ((mode === 'references' || mode === 'quality') && !!(pictures.length || buckets.length));
     emptyAction.textContent = t(msg('analysis.fullRange','完整范围'));
     emptyAction.onclick = resetView;
     const emptyState = String(!hasRecords);
     if (host.dataset.empty !== emptyState) { host.dataset.empty = emptyState; options.layoutChanged?.(); }
-    if (!hasRecords) { ctx.clearRect(0, 0, canvas.width, canvas.height); points = []; legend.replaceChildren(); lastSignature = ''; detail.textContent = ''; return; }
+    if (!hasRecords) {
+      localQualityRange = null;
+      ctx.clearRect(0, 0, canvas.width, canvas.height); points = []; legend.replaceChildren(); actions.replaceChildren(); lastSignature = ''; detail.textContent = ''; return;
+    }
     const text = style.getPropertyValue('--text-secondary').trim() || '#aaa', grid = style.getPropertyValue('--analysis-grid').trim() || '#80808030';
     const hitOutline = style.getPropertyValue('--text').trim() || text;
+    const trackColor = options.slotColor?.() || '#6aaeff';
     const referenceColors = [style.getPropertyValue('--analysis-reference-l0').trim() || '#d75d18', style.getPropertyValue('--analysis-reference-l1').trim() || '#14813b'];
+    let qualityMean: number | null = null, qualityMin: number | null = null, qualityMax: number | null = null, qualityPumpingMax = 0;
+    if (mode === 'quality') {
+      if (qualityBuckets.length) {
+        let sum = 0, count = 0;
+        for (const b of qualityBuckets) {
+          const bMean = bucketQualityMean(b), bMin = bucketQualityMin(b);
+          sum += b.streamingQualitySum ?? b.qualitySum ?? 0; count += b.qualityCount ?? 0;
+          qualityMin = qualityMin === null ? bMin : Math.min(qualityMin, bMin);
+          qualityMax = qualityMax === null ? bMean : Math.max(qualityMax, bMean);
+          if ((b.pumpingMax ?? 0) > qualityPumpingMax) qualityPumpingMax = b.pumpingMax!;
+        }
+        qualityMean = count ? sum / count : null;
+      } else if (qualityPictures.length) {
+        let sum = 0;
+        for (const p of qualityPictures) {
+          const s = qualityScoreOf(p)!, sp = p.quality!.score!;
+          sum += s;
+          qualityMin = qualityMin === null ? Math.min(s, sp) : Math.min(qualityMin, s, sp);
+          qualityMax = qualityMax === null ? Math.max(s, sp) : Math.max(qualityMax, s, sp);
+          const pump = p.streamingQuality?.pumping ?? 0;
+          if (pump > qualityPumpingMax) qualityPumpingMax = pump;
+        }
+        qualityMean = sum / qualityPictures.length;
+      }
+      localQualityRange = qualityMin !== null && qualityMax !== null ? { min: qualityMin, max: qualityMax } : null;
+      canvas.dataset.qualityMean = qualityMean === null ? '' : qualityMean.toFixed(1);
+      canvas.dataset.qualityMin = qualityMin === null ? '' : qualityMin.toFixed(1);
+      canvas.dataset.qualityPumpingMax = qualityPumpingMax.toFixed(1);
+    } else {
+      localQualityRange = null;
+    }
     const legendItems: { label: string; color: string; type?: number; origin?: 'container' | 'mixed'; boxes?: string }[] = [];
     if (mode === 'references') {
       legendItems.push({ label: 'I', color: '#f0b429' }, { label: 'P', color: '#6aaeff' }, { label: 'B', color: '#bca0f8' });
       if (!buckets.length) legendItems.push({ label: 'L0', color: referenceColors[0] }, { label: 'L1', color: referenceColors[1] });
-    } else {
+    } else if (mode !== 'quality') {
       const types = [...new Set([...data!.types, ...headerTypes])].sort((a, b) => a - b), codec = data!.codec!;
       for (const type of types) legendItems.push({ label: naluName(codec, type), color: typeColor(type), type,
         origin: headerTypes.includes(type) ? data!.types.includes(type) ? 'mixed' : 'container' : undefined,
         boxes: headerTypes.includes(type) ? [...new Set(headers.filter(header => header.nalus.some(n => n.type === type)).map(header => header.box))].join(' / ') : undefined });
     }
-    const signature = JSON.stringify([mode, legendItems]);
+    const qualityHeaderKey = mode === 'quality'
+      ? [qualityMean?.toFixed(1) ?? '', qualityMin?.toFixed(1) ?? '', qualityPumpingMax >= 20 ? qualityPumpingMax.toFixed(1) : '', trackColor, overlayLinked, !!options.inspectOverlay, qualityBuckets.length > 0]
+      : null;
+    const signature = JSON.stringify([mode, legendItems, qualityHeaderKey]);
     if (signature !== lastSignature) {
-      lastSignature = signature; legend.replaceChildren();
-      if (mode !== 'references') { const all = document.createElement('button'); all.type = 'button'; all.dataset.filter = 'all'; all.textContent = t(msg('analysis.naluFilterAll', '全部')); legend.append(all); }
-      for (const item of legendItems) {
-        const entry = document.createElement(item.type === undefined ? 'span' : 'button'), dot = document.createElement('i');
-        if (entry instanceof HTMLButtonElement) { entry.type = 'button'; entry.dataset.naluType = String(item.type); }
-        if (mode === 'references' && /^L[01]$/.test(item.label)) entry.dataset.referenceList = item.label.slice(1);
-        dot.style.backgroundColor = item.color;
-        if (entry.dataset.referenceList === '1') { dot.style.backgroundColor = 'transparent'; dot.style.borderTop = `2px dashed ${item.color}`; }
-        entry.append(dot, document.createTextNode(item.label));
-        const filterHint = item.type === undefined ? '' : t(msg('analysis.naluSoloHint', '点击切换筛选；右键或长按单选，再次操作恢复全部'));
-        if (filterHint) entry.title = filterHint;
-        if (item.origin) {
-          entry.dataset.origin = item.origin; dot.className = 'container-nalu-swatch';
-          entry.setAttribute('aria-label', item.label);
-          entry.title = `${t(msg('analysis.containerOrigin', '来自容器头部'))} · ${item.boxes}${item.origin === 'mixed' ? ` · ${t(msg('analysis.containerMixedHint', '也出现在逐帧 NALU 中'))}` : ''} · ${filterHint}`;
-          entry.setAttribute('aria-description', entry.title);
+      lastSignature = signature; legend.replaceChildren(); actions.replaceChildren();
+      if (mode === 'quality') {
+        if (qualityMean !== null && qualityMin !== null) {
+          const makeStat = (labelText: string, valueText: string, swatch?: { kind: 'mean' | 'min' | 'pumping'; color: string }, state?: 'warn' | 'pumping') => {
+            const item = document.createElement('span'); item.className = 'bitstream-quality-stat';
+            if (state === 'warn') item.dataset.warn = 'true';
+            else if (state === 'pumping') item.dataset.pumping = 'true';
+            if (swatch) {
+              const mark = document.createElement('i');
+              mark.className = swatch.kind === 'mean' ? 'quality-mean-swatch' : swatch.kind === 'min' ? 'quality-min-swatch' : 'quality-pumping-swatch';
+              if (swatch.kind === 'min') mark.style.borderTopColor = swatch.color;
+              else mark.style.backgroundColor = swatch.color;
+              item.append(mark);
+            }
+            item.append(document.createTextNode(labelText));
+            const val = document.createElement('b'); val.textContent = valueText;
+            item.append(val);
+            return item;
+          };
+          const minWarn = qualityMin < 60;
+          legend.append(
+            makeStat(t(msg('analysis.qualityMeanShort', '均分')), qualityMean.toFixed(1), { kind: 'mean', color: trackColor }),
+            makeStat(t(msg('analysis.qualityMinShort', '最低')), qualityMin.toFixed(1), { kind: 'min', color: minWarn ? qualityScoreColor(qualityMin) : trackColor }, minWarn ? 'warn' : undefined),
+            makeStat('MOS', scoreToMos(qualityMean).toFixed(2)),
+          );
+          if (qualityPumpingMax >= 20) {
+            legend.append(makeStat(t(msg('analysis.qualityFactorPumping', '呼吸')), qualityPumpingMax.toFixed(1), { kind: 'pumping', color: PUMPING_COLOR }, 'pumping'));
+          }
         }
-        legend.append(entry);
+        const worstButton = document.createElement('button');
+        worstButton.type = 'button'; worstButton.className = 'bitstream-quality-action'; worstButton.dataset.qualityAction = 'worst';
+        worstButton.innerHTML = `${icon(qualityBuckets.length ? 'zoomIn' : 'center')}<span></span>`;
+        worstButton.querySelector('span')!.textContent = qualityBuckets.length
+          ? t(msg('analysis.qualityWorstRangeShort', '最差区间'))
+          : t(msg('analysis.qualityWorstFrameShort', '最差帧'));
+        worstButton.title = qualityBuckets.length
+          ? t(msg('analysis.qualityZoomWorstHint', '放大到最低主观质量所在时间段'))
+          : t(msg('analysis.qualityLocateWorstHint', '跳转到当前视图主观质量最低帧并在分析遮罩定位劣化块'));
+        actions.append(worstButton);
+        if (options.inspectOverlay) {
+          const linkButton = document.createElement('button');
+          linkButton.type = 'button'; linkButton.className = 'bitstream-quality-action'; linkButton.dataset.qualityAction = 'overlay-link';
+          linkButton.setAttribute('aria-pressed', String(overlayLinked));
+          linkButton.innerHTML = `${icon('analysisOverlay')}<span></span>`;
+          linkButton.querySelector('span')!.textContent = t(msg('analysis.qualityOverlayLinkShort', '遮罩联动'));
+          linkButton.title = t(msg('analysis.qualityOverlayLinkHint', '开启后点击质量曲线任意帧即在分析遮罩中定位劣化块'));
+          actions.append(linkButton);
+        }
+      } else {
+        if (mode === 'nalu-size' || mode === 'nalu-types') { const all = document.createElement('button'); all.type = 'button'; all.dataset.filter = 'all'; all.textContent = t(msg('analysis.naluFilterAll', '全部')); legend.append(all); }
+        for (const item of legendItems) {
+          const entry = document.createElement(item.type === undefined ? 'span' : 'button'), dot = document.createElement('i');
+          if (entry instanceof HTMLButtonElement) { entry.type = 'button'; entry.dataset.naluType = String(item.type); }
+          if (mode === 'references' && /^L[01]$/.test(item.label)) entry.dataset.referenceList = item.label.slice(1);
+          dot.style.backgroundColor = item.color;
+          if (entry.dataset.referenceList === '1') { dot.style.backgroundColor = 'transparent'; dot.style.borderTop = `2px dashed ${item.color}`; }
+          entry.append(dot, document.createTextNode(item.label));
+          const filterHint = item.type === undefined ? '' : t(msg('analysis.naluSoloHint', '点击切换筛选；右键或长按单选，再次操作恢复全部'));
+          if (filterHint) entry.title = filterHint;
+          if (item.origin) {
+            entry.dataset.origin = item.origin; dot.className = 'container-nalu-swatch';
+            entry.setAttribute('aria-label', item.label);
+            entry.title = `${t(msg('analysis.containerOrigin', '来自容器头部'))} · ${item.boxes}${item.origin === 'mixed' ? ` · ${t(msg('analysis.containerMixedHint', '也出现在逐帧 NALU 中'))}` : ''} · ${filterHint}`;
+            entry.setAttribute('aria-description', entry.title);
+          }
+          legend.append(entry);
+        }
       }
     }
-    for (const button of legend.querySelectorAll<HTMLButtonElement>('button')) button.setAttribute('aria-pressed', String(button.dataset.filter === 'all' ? !hiddenTypes.size : !hiddenTypes.has(Number(button.dataset.naluType))));
+    for (const button of legend.querySelectorAll<HTMLButtonElement>('button[data-filter], button[data-nalu-type]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.filter === 'all' ? !hiddenTypes.size : !hiddenTypes.has(Number(button.dataset.naluType))));
+    }
+    const overlayLinkButton = actions.querySelector<HTMLButtonElement>('button[data-quality-action="overlay-link"]');
+    if (overlayLinkButton) overlayLinkButton.setAttribute('aria-pressed', String(overlayLinked));
     // All charts prepare their legends and minimum heights before any canvas
     // measures the shared flex layout. Never paint a provisional plot height.
     if (prepareOnly) return;
@@ -283,7 +502,175 @@ export function installBitstreamDiagrams(host: HTMLElement, session: ReviewSessi
     const clipPlot = () => { ctx.save(); ctx.beginPath(); ctx.rect(left, 0, span, bottom + 5); ctx.clip(); };
     points = []; canvas.dataset.renderedNalus = '0'; canvas.dataset.renderedBytes = '0';
     canvas.dataset.nodeRadius = '';
-    if (mode === 'references') {
+    if (mode === 'quality') {
+      const bounds = sharedQualityBounds ?? (localQualityRange ? computeQualityYBounds(localQualityRange.min, localQualityRange.max) : { min: 0, max: 100 });
+      canvas.dataset.yMin = String(bounds.min); canvas.dataset.yMax = String(bounds.max);
+      const ySpan = Math.max(1, bounds.max - bounds.min);
+      const yOf = (score: number) => bottom - Math.max(0, Math.min(1, (score - bounds.min) / ySpan)) * (bottom - top);
+      const ticks = qualityAxisTicks(bounds, bottom - top);
+      ctx.save();
+      ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+      for (const tick of ticks) {
+        const yy = Math.round(yOf(tick)) + 0.5;
+        ctx.strokeStyle = grid; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(left, yy); ctx.lineTo(right, yy); ctx.stroke();
+        ctx.fillStyle = text;
+        const labelY = Math.max(top + 5, Math.min(bottom - 4, yy));
+        ctx.fillText(String(tick), left - 8, labelY);
+      }
+      if (ticks.length === 2) {
+        const midY = Math.round((top + bottom) / 2) + 0.5;
+        ctx.strokeStyle = grid; ctx.globalAlpha = 0.6;
+        ctx.beginPath(); ctx.moveTo(left, midY); ctx.lineTo(right, midY); ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+      for (const threshold of [60, 40]) {
+        if (threshold <= bounds.min + 2 || threshold >= bounds.max - 2) continue;
+        const yy = Math.round(yOf(threshold)) + 0.5;
+        ctx.strokeStyle = qualityScoreColor(threshold - 1); ctx.globalAlpha = 0.28; ctx.setLineDash([3, 3]);
+        ctx.beginPath(); ctx.moveTo(left, yy); ctx.lineTo(right, yy); ctx.stroke();
+      }
+      ctx.restore();
+      clipPlot();
+      if (qualityBuckets.length) {
+        const plotted = qualityBuckets.map(b => {
+          const x = xOf((b.startUs + b.endUs) / 2);
+          const mean = bucketQualityMean(b);
+          const min = bucketQualityMin(b);
+          const width = Math.max(2, (b.endUs - b.startUs) / Math.max(1, endUs - startUs) * span);
+          return { bucket: b, x, width, mean, min, pumping: b.pumpingMax ?? 0, yMean: yOf(mean), yMin: yOf(min) };
+        });
+        for (const pt of plotted) points.push({ x: pt.x, y: pt.yMean, bucket: pt.bucket });
+        for (const pt of plotted) {
+          if (pt.pumping < 20) continue;
+          const barW = chartBarWidth(pt.width, 2);
+          const barH = Math.max(3, Math.min(12, Math.round(pt.pumping / 100 * Math.min(14, (bottom - top) * 0.25))));
+          ctx.fillStyle = PUMPING_COLOR; ctx.globalAlpha = 0.45;
+          ctx.fillRect(pt.x - barW / 2, bottom - barH, barW, barH);
+        }
+        ctx.globalAlpha = 1;
+        if (plotted.length >= 2) {
+          ctx.fillStyle = trackColor; ctx.globalAlpha = 0.14;
+          ctx.beginPath();
+          ctx.moveTo(plotted[0].x, plotted[0].yMean);
+          for (let i = 1; i < plotted.length; i++) ctx.lineTo(plotted[i].x, plotted[i].yMean);
+          for (let i = plotted.length - 1; i >= 0; i--) ctx.lineTo(plotted[i].x, plotted[i].yMin);
+          ctx.closePath(); ctx.fill(); ctx.globalAlpha = 1;
+          for (const pt of plotted) {
+            if (pt.min >= 60) continue;
+            const wBar = chartBarWidth(pt.width, 2);
+            ctx.fillStyle = qualityScoreColor(pt.min); ctx.globalAlpha = 0.2;
+            ctx.fillRect(pt.x - wBar / 2, pt.yMean, wBar, Math.max(2, pt.yMin - pt.yMean));
+          }
+          ctx.globalAlpha = 1;
+          ctx.save();
+          ctx.lineWidth = 1.1; ctx.setLineDash([3, 2]);
+          for (let i = 1; i < plotted.length; i++) {
+            const a = plotted[i - 1], b = plotted[i];
+            const dip = Math.min(a.min, b.min) < 60;
+            ctx.strokeStyle = dip ? qualityScoreColor(Math.min(a.min, b.min)) : trackColor;
+            ctx.globalAlpha = dip ? 0.72 : 0.45;
+            ctx.beginPath(); ctx.moveTo(a.x, a.yMin); ctx.lineTo(b.x, b.yMin); ctx.stroke();
+          }
+          ctx.restore();
+          ctx.save();
+          ctx.strokeStyle = trackColor; ctx.lineWidth = 1.75; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+          ctx.beginPath();
+          plotted.forEach((pt, i) => { if (i === 0) ctx.moveTo(pt.x, pt.yMean); else ctx.lineTo(pt.x, pt.yMean); });
+          ctx.stroke(); ctx.restore();
+          let lastBucketDipX = -Infinity;
+          for (let i = 0; i < plotted.length; i++) {
+            const pt = plotted[i];
+            if (pt.min >= 58) continue;
+            const localMin = (i === 0 || pt.min <= plotted[i - 1].min) && (i === plotted.length - 1 || pt.min <= plotted[i + 1].min);
+            if (!localMin || pt.x - lastBucketDipX < 18) continue;
+            lastBucketDipX = pt.x;
+            ctx.fillStyle = qualityScoreColor(pt.min);
+            ctx.beginPath(); ctx.arc(pt.x, pt.yMin, 2.2, 0, Math.PI * 2); ctx.fill();
+          }
+        } else if (plotted.length === 1) {
+          const pt = plotted[0], wBar = chartBarWidth(pt.width, 4);
+          ctx.fillStyle = trackColor; ctx.globalAlpha = 0.18;
+          ctx.fillRect(pt.x - wBar / 2, pt.yMean, wBar, Math.max(2, pt.yMin - pt.yMean));
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = trackColor; ctx.beginPath(); ctx.arc(pt.x, pt.yMean, 3, 0, Math.PI * 2); ctx.fill();
+        }
+        const hitBucket = chosenBucket !== undefined ? plotted.find(pt => pt.bucket.startUs === chosenBucket) : undefined;
+        if (hitBucket) {
+          const wBand = Math.max(6, hitBucket.width);
+          ctx.fillStyle = trackColor; ctx.globalAlpha = 0.1;
+          ctx.fillRect(hitBucket.x - wBand / 2, top, wBand, bottom - top);
+          ctx.strokeStyle = trackColor; ctx.globalAlpha = 0.7; ctx.lineWidth = 1.5;
+          ctx.beginPath(); ctx.moveTo(hitBucket.x, hitBucket.yMean); ctx.lineTo(hitBucket.x, hitBucket.yMin); ctx.stroke();
+          ctx.globalAlpha = 1;
+          if (Math.abs(hitBucket.yMin - hitBucket.yMean) >= 3) drawHitPoint(ctx, hitBucket.x, hitBucket.yMin, 2.5, qualityScoreColor(hitBucket.min), hitOutline);
+          drawHitPoint(ctx, hitBucket.x, hitBucket.yMean, 3.5, trackColor, hitOutline);
+        }
+      } else {
+        const plotted = qualityPictures.map(p => ({
+          picture: p, x: xOf(pictureTime(p)), y: yOf(qualityScoreOf(p)!),
+          spatialY: yOf(p.quality!.score!), score: qualityScoreOf(p)!,
+          pumping: p.streamingQuality?.pumping ?? 0,
+        }));
+        const avgStepPx = plotted.length > 1 ? (plotted[plotted.length - 1].x - plotted[0].x) / (plotted.length - 1) : span;
+        for (const pt of plotted) {
+          if (pt.pumping < 20) continue;
+          const barW = Math.max(2, Math.min(6, avgStepPx * 0.65));
+          const barH = Math.max(3, Math.min(12, Math.round(pt.pumping / 100 * Math.min(14, (bottom - top) * 0.25))));
+          ctx.fillStyle = PUMPING_COLOR; ctx.globalAlpha = 0.48;
+          ctx.fillRect(pt.x - barW / 2, bottom - barH, barW, barH);
+        }
+        ctx.globalAlpha = 1;
+        if (plotted.length > 1) {
+          ctx.fillStyle = trackColor; ctx.globalAlpha = 0.12;
+          ctx.beginPath();
+          ctx.moveTo(plotted[0].x, bottom);
+          for (const pt of plotted) ctx.lineTo(pt.x, pt.y);
+          ctx.lineTo(plotted[plotted.length - 1].x, bottom);
+          ctx.closePath(); ctx.fill(); ctx.globalAlpha = 1;
+
+          if (plotted.some(pt => Math.abs(pt.spatialY - pt.y) >= 1.5)) {
+            ctx.save();
+            ctx.strokeStyle = text; ctx.globalAlpha = 0.38; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
+            ctx.beginPath();
+            plotted.forEach((pt, index) => { if (index === 0) ctx.moveTo(pt.x, pt.spatialY); else ctx.lineTo(pt.x, pt.spatialY); });
+            ctx.stroke(); ctx.restore();
+          }
+          ctx.save();
+          ctx.strokeStyle = trackColor; ctx.lineWidth = 1.75; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+          ctx.beginPath();
+          plotted.forEach((pt, index) => { if (index === 0) ctx.moveTo(pt.x, pt.y); else ctx.lineTo(pt.x, pt.y); });
+          ctx.stroke(); ctx.restore();
+        }
+        const dotRadius = avgStepPx >= 10 ? 2.6 : 2;
+        let lastDipMarkX = -Infinity;
+        for (let i = 0; i < plotted.length; i++) {
+          const pt = plotted[i];
+          points.push({ picture: pt.picture, x: pt.x, y: pt.y });
+          const color = qualityScoreColor(pt.score);
+          const picked = pt.picture.picture.au === chosenAu;
+          if (!sharedHover && pt.picture.picture.au === data?.anchorAu) {
+            ctx.strokeStyle = text; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(pt.x, top - 3); ctx.lineTo(pt.x, bottom + 4); ctx.stroke();
+          }
+          if (picked) {
+            drawHitPoint(ctx, pt.x, pt.y, 3.6, color, hitOutline);
+            continue;
+          }
+          const degraded = pt.score < 58 || (pt.picture.quality?.degradedAreaRatio ?? 0) >= 0.15;
+          if (degraded) {
+            const isLocalDip = (i === 0 || pt.score <= plotted[i - 1].score) && (i === plotted.length - 1 || pt.score <= plotted[i + 1].score);
+            if (avgStepPx >= 7 || (isLocalDip && pt.x - lastDipMarkX >= 8)) {
+              lastDipMarkX = pt.x;
+              ctx.fillStyle = color; ctx.beginPath(); ctx.arc(pt.x, pt.y, dotRadius + 0.3, 0, Math.PI * 2); ctx.fill();
+            }
+          } else if (plotted.length <= 48 && avgStepPx >= 10) {
+            ctx.fillStyle = trackColor; ctx.beginPath(); ctx.arc(pt.x, pt.y, 2, 0, Math.PI * 2); ctx.fill();
+          }
+        }
+      }
+      ctx.restore();
+      canvas.setAttribute('aria-label', t(msg('analysis.qualityCanvas', '流式无参主观质量图，纵轴 0–100 评分，点击帧定位并可在分析遮罩查看劣化块；方向键选择，回车查看')));
+    } else if (mode === 'references') {
       if (buckets.length) {
         for (const [row, type] of (['I', 'P', 'B'] as const).entries()) {
           const yy = top + (row + .5) * (bottom - top) / 3;
@@ -395,7 +782,9 @@ export function installBitstreamDiagrams(host: HTMLElement, session: ReviewSessi
     drawTimeAxis(ctx, { width: w, height: h, viewStart: startUs, viewEnd: endUs, showTimeAxis, colors: { grid, axisText: text, text, key: '', delta: '', unknown: '' } });
     const picked = points.find(p => chosenAu !== undefined ? p.picture?.picture.au === chosenAu : chosenBucket !== undefined && p.bucket?.startUs === chosenBucket);
     detail.textContent = picked ? pointDetail(picked) : data?.detailMissing ? t(msg('analysis.diagramDetailEvicted', '当前范围保留了汇总；重新检查可恢复逐帧细节'))
-      : buckets.length ? mode === 'references' ? t(msg('analysis.referenceOverview', '整片帧类型分布 · 放大查看参考金字塔与 L0 / L1 连线')) : t(msg('analysis.naluOverview', '汇总：每个时间段按选中类型显示平均帧大小与类型分布 · 放大查看逐帧细节'))
+      : buckets.length ? mode === 'quality' ? t(msg('analysis.qualityOverview', '汇总：浅色带表示最低分至均分，点击区间或“最差区间”放大查看逐帧质量与劣化块'))
+        : mode === 'references' ? t(msg('analysis.referenceOverview', '整片帧类型分布 · 放大查看参考金字塔与 L0 / L1 连线')) : t(msg('analysis.naluOverview', '汇总：每个时间段按选中类型显示平均帧大小与类型分布 · 放大查看逐帧细节'))
+      : mode === 'quality' ? t(msg('analysis.qualityLegend', '流式无参主观分 (0–100，含时域跌落惩罚) · 点击“最差帧”或开启“遮罩联动”查看劣化块'))
       : mode === 'references' ? t(msg('analysis.referenceLegend', 'L0 实线 · L1 长虚线 · 点线指向视图外参考帧；活动参考列表不表示每个块都使用该参考帧')) : t(msg('analysis.naluLegend', '横轴为时间 · 大小不含长度前缀 · 点击图例筛选，点击帧定位'));
     detail.title = detail.textContent;
     options.rendered?.();
@@ -405,12 +794,56 @@ export function installBitstreamDiagrams(host: HTMLElement, session: ReviewSessi
     selectNaluType(options.filter,button.dataset.filter==='all'?null:Number(button.dataset.naluType),solo,types);
     clearHover(); drawSoon(); options?.filterChanged();
   };
-  installFilterGestures(legend, signal, (button, solo) => { if (mode !== 'references') applyFilter(button, solo); });
+  installFilterGestures(legend, signal, (button, solo) => { if (mode === 'nalu-size' || mode === 'nalu-types') applyFilter(button, solo); });
+  actions.addEventListener('click', event => {
+    if (mode !== 'quality' || !slot || !data) return;
+    const button = (event.target as Element).closest<HTMLButtonElement>('button[data-quality-action]');
+    if (!button) return;
+    const action = button.dataset.qualityAction;
+    if (action === 'overlay-link') {
+      overlayLinked = !overlayLinked;
+      button.setAttribute('aria-pressed', String(overlayLinked));
+      if (overlayLinked) {
+        session.pause();
+        options.inspectOverlay?.(slot, { filterDegraded: true });
+      }
+      return;
+    }
+    if (action === 'worst') {
+      const qBuckets = data.buckets.filter(b => (b.qualityCount ?? 0) > 0 && b.qualityMin !== undefined);
+      if (qBuckets.length) {
+        const worst = qBuckets.reduce((best, b) => bucketQualityMin(b) < bucketQualityMin(best) ? b : best);
+        viewport.set(sessionTime(worst.startUs), sessionTime(worst.endUs));
+        chosenAu = chosenBucket = undefined; drawSoon();
+        return;
+      }
+      const qPics = data.pictures.filter(p => p.quality?.state === 'ready' && qualityScoreOf(p) !== null);
+      if (!qPics.length) return;
+      const worst = qPics.reduce((best, p) => {
+        const score = qualityScoreOf(p)!, bestScore = qualityScoreOf(best)!;
+        if (score !== bestScore) return score < bestScore ? p : best;
+        return (p.quality!.degradedAreaRatio ?? 0) > (best.quality!.degradedAreaRatio ?? 0) ? p : best;
+      });
+      const targetSlot = slot;
+      void act(async () => {
+        session.pause();
+        await session.seek(Math.max(0, sessionTime(worst.sourcePtsUs)));
+        options.inspectOverlay?.(targetSlot, { filterDegraded: true });
+      }, 'analysis.qualityInspectWorst', { slot: targetSlot, au: worst.picture.au });
+    }
+  }, { signal });
   const hit = (event: PointerEvent) => { const rect = canvas.getBoundingClientRect(), x = event.clientX - rect.left, y = event.clientY - rect.top; if (!inPlot(x)) return null; return points.reduce<Point | null>((best, p) => !best || (mode === 'references' ? Math.hypot(p.x - x, p.y - y) < Math.hypot(best.x - x, best.y - y) : Math.abs(p.x - x) < Math.abs(best.x - x)) ? p : best, null); };
   const activate = (point: Point) => {
     if (!data) return;
-    if (point.picture) void act(() => session.seek(Math.max(0, sessionTime(point.picture!.sourcePtsUs))), 'analysis.diagramSeek', { slot, au: point.picture.picture.au });
-    else if (point.bucket) {
+    if (point.picture) {
+      const targetSlot = slot;
+      const linkOverlay = mode === 'quality' && overlayLinked && !!targetSlot;
+      void act(async () => {
+        if (linkOverlay) session.pause();
+        await session.seek(Math.max(0, sessionTime(point.picture!.sourcePtsUs)));
+        if (linkOverlay) options.inspectOverlay?.(targetSlot, { filterDegraded: true });
+      }, 'analysis.diagramSeek', { slot, au: point.picture.picture.au });
+    } else if (point.bucket) {
       viewport.set(sessionTime(point.bucket.startUs), sessionTime(point.bucket.endUs));
       chosenAu = chosenBucket = undefined; drawSoon();
     }
@@ -489,6 +922,8 @@ export function installBitstreamDiagrams(host: HTMLElement, session: ReviewSessi
   }
   return { hideCard: clearHover,
     prepareLayout() { draw(true); },
+    qualityRange: () => localQualityRange,
+    setQualityDomain(bounds: QualityYBounds | null) { sharedQualityBounds = bounds; },
     render() { if (raf) cancelAnimationFrame(raf); raf = 0; draw(); },
     highlight(value: ChartHover | null) {
       sharedHover = value;
@@ -508,23 +943,30 @@ export function installBitstreamDiagrams(host: HTMLElement, session: ReviewSessi
           const row = element.tBodies[0].insertRow(1), label = document.createElement('th'); label.textContent = 'PTS';
           row.append(label); row.insertCell().textContent = formatTime(sessionTime(point.picture.sourcePtsUs));
         }
-        return { element, exact: !!point.picture, timeUs: point.picture ? sessionTime(pictureTime(point.picture)) : undefined };
+        return {
+          element, exact: !!point.picture,
+          timeUs: point.picture ? sessionTime(pictureTime(point.picture)) : undefined,
+          timeRange: point.bucket ? { startUs: sessionTime(point.bucket.startUs), endUs: sessionTime(point.bucket.endUs) } : undefined,
+        };
       }
       const message = document.createElement('p');
-      message.textContent = t(mode === 'references' ? msg('analysis.referenceMissing', '参考记录不可用') : msg('analysis.hoverDetailMissing', '此时间没有逐帧检查记录'));
+      message.textContent = t(mode === 'references' ? msg('analysis.referenceMissing', '参考记录不可用')
+        : mode === 'quality' ? msg('analysis.qualityMissing', '此时间没有逐帧主观质量记录')
+        : msg('analysis.hoverDetailMissing', '此时间没有逐帧检查记录'));
       const element = document.createElement('div');
       const heading = document.createElement('div'); heading.className = 'analysis-card-track';
       heading.append(analysisTrackBadge(slot));
       if (presentation.header !== false) element.append(heading);
       element.append(message);
-      return { element, exact: false, timeUs: undefined };
+      return { element, exact: false, timeUs: undefined, timeRange: undefined };
     }, refresh(nextMode: BitstreamDiagram, nextSlot?: Slot, primary = true) {
     if (slot !== nextSlot) { clearHover(); if (slot !== undefined) resetNaluFilter(options.filter); identity = ''; chosenAu = chosenBucket = undefined; detail.textContent = ''; }
     else if (mode !== nextMode) { clearHover(); chosenAu = chosenBucket = undefined; detail.textContent = ''; }
     mode = nextMode; slot = nextSlot; canvas.id = `bitstream-diagram-${mode}${primary ? '' : `-${slot}`}`; canvas.dataset.slot = slot ?? '';
     trackBadge.replaceChildren();
     if (slot) { const dot = document.createElement('i'); dot.className = 'dot'; dot.style.background = options.slotColor?.() ?? '#888'; trackBadge.append(dot, document.createTextNode(slot)); trackBadge.title = options.inspection().name; }
-    label.dataset.label = mode; label.title = nextMode === 'references' ? t(msg('analysis.referencePyramid','帧参考金字塔')) : t(nextMode === 'nalu-size' ? msg('analysis.naluSize','NALU 大小') : msg('analysis.naluTypes','NALU 类型'));
+    label.dataset.label = mode; label.title = nextMode === 'quality' ? t(msg('analysis.subjectiveQuality', '主观质量'))
+      : nextMode === 'references' ? t(msg('analysis.referencePyramid','帧参考金字塔')) : t(nextMode === 'nalu-size' ? msg('analysis.naluSize','NALU 大小') : msg('analysis.naluTypes','NALU 类型'));
     host.querySelector('strong')!.textContent = mode === 'nalu-size' && host.closest('.bitstream-nalu-group') ? 'NALU' : label.title;
     drawSoon();
   } };

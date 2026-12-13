@@ -27,7 +27,7 @@ function flags(value: unknown, max: number): number {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > max) invalid();
   return value;
 }
-const diagrams = ['bitrate', 'size', 'nalu-size', 'nalu-types', 'references'] as const;
+const diagrams = ['bitrate', 'size', 'nalu-size', 'nalu-types', 'references', 'quality'] as const;
 const legacyDiagrams = ['overview', 'nalu', 'nalu-size', 'nalu-types', 'references'] as const;
 function writeLayout(w: Writer, l: WorkspaceLayout) {
   const p = l.panels, a = l.analysisView, s = l.sources;
@@ -80,7 +80,7 @@ function readLayout(r: Reader) {
     const selected = Array.from({ length: flags(r.byte(), 8) }, () => SLOTS[flags(r.byte(), 7)]);
     const view = a & 64 ? { start: r.value(), end: r.value() } : null;
     const loadMetrics = a & 128 ? Array.from({ length: flags(r.byte(), 2) }, () => flags(r.byte(), 1) ? 'qp' : 'bitrate') : undefined;
-    const selectedDiagrams = a & 256 ? Array.from({ length: flags(r.byte(), 5) }, () => diagrams[flags(r.byte(), 4)]) : undefined;
+    const selectedDiagrams = a & 256 ? Array.from({ length: flags(r.byte(), diagrams.length) }, () => diagrams[flags(r.byte(), diagrams.length - 1)]) : undefined;
     const diagram = a & 512 ? legacyDiagrams[flags(r.byte(), 4)] : undefined;
     layout.analysisView = { axis: a & 1 ? 'dts' : 'pts', layoutMode: a & 2 ? 'rows' : 'merged', showBitrate: !!(a & 4),
       showSize: !!(a & 8), follow: !!(a & 16), numAxis: a & 32 ? 'dts' : 'pts', windowUs, selected, view,

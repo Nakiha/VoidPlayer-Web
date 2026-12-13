@@ -95,7 +95,7 @@ export function installAnalysisHoverCards(deps: AnalysisHoverCardsDeps) {
         card.position(pointerX ?? canvas.getBoundingClientRect().left + fracToPx(timeUs));
     });
   }
-  type CardGroup = 'overview' | `nalu:${Slot}` | `references:${Slot}`;
+  type CardGroup = 'overview' | `quality:${Slot}` | `nalu:${Slot}` | `references:${Slot}`;
   const individualLayer = document.createElement('div'); individualLayer.className = 'analysis-float-layer analysis-individual-layer';
   individualLayer.setAttribute('aria-hidden', 'true'); document.body.append(individualLayer);
   signal.addEventListener('abort', () => individualLayer.remove(), { once: true });
@@ -110,7 +110,8 @@ export function installAnalysisHoverCards(deps: AnalysisHoverCardsDeps) {
       const plotHeight = model ? computeLayout(model).axisY : rect.height;
       return new DOMRect(rect.left, rect.top, rect.width, plotHeight);
     }
-    const [kind, slot] = group.split(':') as ['nalu' | 'references', Slot];
+    const [kind, slot] = group.split(':') as ['quality' | 'nalu' | 'references', Slot];
+    if (kind === 'quality') return deepFor('quality', slot)?.host.getBoundingClientRect();
     if (kind === 'nalu') return (naluGroup(slot) ?? deepFor('nalu-size', slot)?.host ?? deepFor('nalu-types', slot)?.host)?.getBoundingClientRect();
     return deepFor('references', slot)?.host.getBoundingClientRect();
   }
@@ -243,7 +244,7 @@ export function installAnalysisHoverCards(deps: AnalysisHoverCardsDeps) {
     cardEl.hidden = true;
     if (overviewVisible()) { overviewCard.render(snapshot, null); overviewCard.element.dataset.hoverTime = String(hover.timeUs); }
     for (const { mode, slot, host, panel } of detailPanels()) {
-      const kind = mode === 'references' ? 'references' : 'nalu';
+      const kind = mode === 'quality' ? 'quality' : mode === 'references' ? 'references' : 'nalu';
       const group: CardGroup = `${kind}:${slot}`;
       let floating = individualCards.get(group);
       if (!floating) {
@@ -271,16 +272,18 @@ export function installAnalysisHoverCards(deps: AnalysisHoverCardsDeps) {
     const overview = overviewCard.element.querySelector<HTMLTableElement>('.analysis-overview-grid')!;
     cardEl.replaceChildren(); cardEl.hidden = false;
     const modes: BitstreamDiagram[] = [];
+    if (activeDiagrams.has('quality')) modes.push('quality');
     if (activeDiagrams.has('nalu-size')) modes.push('nalu-size'); else if (activeDiagrams.has('nalu-types')) modes.push('nalu-types');
     if (activeDiagrams.has('references')) modes.push('references');
-    const widths = [...(overviewVisible() ? [180] : []), ...modes.map(mode => mode === 'references' ? 240 : 250)];
+    const widths = [...(overviewVisible() ? [180] : []), ...modes.map(mode => mode === 'quality' ? 268 : mode === 'references' ? 240 : 250)];
     for (const [index, track] of snapshot.tracks.entries()) {
       const row = document.createElement('article'); row.className = 'analysis-track-details'; row.dataset.slot = track.slot;
       const heading = document.createElement('div'); heading.className = 'analysis-card-track';
       const badge = analysisTrackBadge(track.slot);
       const name = document.createElement('span'); name.textContent = currentTracks.find(entry => entry.slot === track.slot)?.name ?? ''; name.className = 'analysis-card-track-name';
       const time = document.createElement('span'); time.className = 'analysis-card-track-time';
-      let hitTimeUs = track.reference?.axisUs;
+      let hitTimeUs = overviewVisible() ? track.reference?.axisUs : undefined;
+      let hitTimeRange: { startUs: number; endUs: number } | undefined;
       heading.append(badge, name, time); row.append(heading);
       const grid = document.createElement('div'); grid.className = 'analysis-combined-grid'; row.append(grid);
       if (overviewVisible()) {
@@ -299,14 +302,24 @@ export function installAnalysisHoverCards(deps: AnalysisHoverCardsDeps) {
       for (const mode of modes) {
         const entry = deepFor(mode, track.slot); if (!entry) continue;
         const part = document.createElement('section'); part.className = 'analysis-card-section'; part.dataset.diagram = mode; part.dataset.slot = track.slot;
-        const title = document.createElement('strong'); title.textContent = mode === 'references' ? t(msg('analysis.referenceSection', '帧参考')) : 'NALU';
-        const { element: contents, timeUs } = entry.panel.details(trackHover(track.slot, hover, snapshot), {
+        const title = document.createElement('strong');
+        title.textContent = mode === 'quality' ? t(msg('analysis.subjectiveQuality', '主观质量'))
+          : mode === 'references' ? t(msg('analysis.referenceSection', '帧参考')) : 'NALU';
+        const { element: contents, timeUs, timeRange } = entry.panel.details(trackHover(track.slot, hover, snapshot), {
           size: activeDiagrams.has('nalu-size'), types: activeDiagrams.has('nalu-types'), header: false,
         });
         if (timeUs !== undefined) hitTimeUs = timeUs;
+        if (timeRange) hitTimeRange = timeRange;
         part.append(title, contents); grid.append(part);
       }
-      showTrackTime(time, track.slot, hitTimeUs, snapshot.axis);
+      if (hitTimeUs === undefined && hitTimeRange) {
+        time.dataset.hitTime = '';
+        time.dataset.hitRange = `${hitTimeRange.startUs}:${hitTimeRange.endUs}`;
+        time.classList.add('is-range');
+        time.textContent = `${formatAxis(hitTimeRange.startUs)}–${formatAxis(hitTimeRange.endUs)} ${snapshot.axis.toUpperCase()}`;
+      } else {
+        showTrackTime(time, track.slot, hitTimeUs, snapshot.axis);
+      }
       cardEl.append(row);
     }
     cardEl.style.setProperty('--combined-card-width', `${widths.reduce((sum, width) => sum + width, 0) + Math.max(0, widths.length - 1) * 14 + 24}px`);

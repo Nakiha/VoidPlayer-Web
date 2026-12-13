@@ -1039,3 +1039,103 @@ test('canonical blocks single and stream reuse one record across restart without
   await scheduler.close();
  }}finally{await f.close();await rm(media,{recursive:true,force:true});}
 });
+
+test('automation HTTP API triggers, persists and queries streaming NR quality reports and degraded blocks across restart', async () => {
+  const f = await fixture(resolve('fixtures/video'), 'ci_h264_smoke.mp4');
+  let server = createMediaServer({ roots: [], library: f.library, onLog() {} });
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+  const startBase = () => `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  try {
+    let base = startBase();
+    const qUrl = `${base}/api/media/${f.entry.id}/bitstream-analysis/quality?v=${f.entry.version}`;
+    const bUrl = `${base}/api/media/${f.entry.id}/bitstream-analysis/quality/blocks?v=${f.entry.version}`;
+    const headers = { origin: base, 'content-type': 'application/json', 'x-voidplayer-action': 'bitstream-analysis' };
+
+    const caps = await (await fetch(`${base}/api/media/${f.entry.id}/bitstream-analysis/capabilities?v=${f.entry.version}`)).json();
+    assert.equal(caps.quality.algorithm, 'bitstream-nr-v2');
+    assert.ok(caps.quality.causes.includes('pumping'));
+    assert.equal(caps.quality.endpoints.quality, `/api/media/${f.entry.id}/bitstream-analysis/quality?v=${f.entry.version}`);
+
+    const before = await (await fetch(qUrl)).json();
+    assert.equal(before.status, 'not-analyzed');
+    assert.equal(before.report, null);
+    const blocksBefore = await (await fetch(`${bUrl}&au=0`)).json();
+    assert.equal(blocksBefore.status, 'not-analyzed');
+
+    assert.equal((await fetch(qUrl, { method: 'POST', headers: { ...headers, origin: 'http://other.invalid' }, body: '{}' })).status, 403);
+    assert.equal((await fetch(qUrl, { method: 'POST', headers: { origin: base, 'content-type': 'application/json' }, body: '{}' })).status, 403);
+
+    const triggered = await fetch(qUrl, { method: 'POST', headers, body: JSON.stringify({ wait: true, waitMs: 25000, worstLimit: 5 }) });
+    assert.equal(triggered.status, 200, await triggered.clone().text());
+    const created = await triggered.json();
+    assert.equal(created.status, 'ready');
+    assert.equal(created.cacheHit, false);
+    assert.equal(created.report.algorithm, 'bitstream-nr-v2');
+    assert.equal(created.report.version, 2);
+    assert.equal(created.report.coverage.complete, true);
+    assert.ok(created.report.coverage.scoredPictures > 0);
+    assert.ok(created.report.summary.score.streamingMean >= 0 && created.report.summary.score.streamingMean <= 100);
+    assert.ok(created.report.summary.mos.streamingMean >= 1 && created.report.summary.mos.streamingMean <= 5);
+    assert.ok(typeof created.report.summary.temporal.pumpingMean === 'number' && typeof created.report.summary.temporal.pumpingMax === 'number');
+    assert.ok(created.report.worstFrames.length > 0 && created.report.worstFrames.length <= 5);
+
+    assert.ok(created.jobId);
+    const jobRes = await fetch(`${base}/api/bitstream-analysis/quality-jobs/${created.jobId}`);
+    assert.equal(jobRes.status, 200);
+    assert.equal((await jobRes.json()).status, 'ready');
+
+    const framesRes = await (await fetch(`${qUrl}&view=frames&sort=score&limit=5`)).json();
+    assert.equal(framesRes.status, 'ready');
+    assert.equal(framesRes.frames.length, Math.min(5, framesRes.totalFrames));
+    for (let i = 1; i < framesRes.frames.length; i++) {
+      assert.ok(framesRes.frames[i - 1].streamingScore <= framesRes.frames[i].streamingScore, 'sort=score returns worst frames first');
+    }
+    const worstFrame = created.report.worstFrames[0];
+    assert.equal(framesRes.frames[0].au, worstFrame.au);
+
+    const pumpingSorted = await (await fetch(`${qUrl}&view=frames&sort=pumping&limit=5`)).json();
+    assert.equal(pumpingSorted.status, 'ready');
+    for (let i = 1; i < pumpingSorted.frames.length; i++) {
+      assert.ok(pumpingSorted.frames[i - 1].pumping >= pumpingSorted.frames[i].pumping, 'sort=pumping returns highest breathing frames first');
+    }
+
+    const blockPost = await fetch(bUrl, { method: 'POST', headers, body: JSON.stringify({ au: worstFrame.au, limit: 20 }) });
+    assert.equal(blockPost.status, 200, await blockPost.clone().text());
+    const blockPayload = await blockPost.json();
+    assert.equal(blockPayload.status, 'ready');
+    assert.equal(blockPayload.quality.score, worstFrame.score, 'per-block query matches streaming report spatial score identically');
+    assert.ok(blockPayload.temporal && typeof blockPayload.temporal.pumping === 'number');
+    assert.ok(blockPayload.pumpingBlocks && typeof blockPayload.pumpingBlocks.count === 'number');
+    assert.ok(blockPayload.blocks.length > 0 && blockPayload.blocks.length <= 20);
+    for (let i = 1; i < blockPayload.blocks.length; i++) {
+      assert.ok(blockPayload.blocks[i - 1].degradation >= blockPayload.blocks[i].degradation, 'blocks sorted worst degradation first');
+    }
+
+    await new Promise<void>(r => server.close(() => r()));
+    server = createMediaServer({ roots: [], library: f.library, onLog() {} });
+    await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+    base = startBase();
+    const restartedQ = `${base}/api/media/${f.entry.id}/bitstream-analysis/quality?v=${f.entry.version}`;
+    const restartedB = `${base}/api/media/${f.entry.id}/bitstream-analysis/quality/blocks?v=${f.entry.version}`;
+    const afterRestart = await (await fetch(restartedQ)).json();
+    assert.equal(afterRestart.status, 'ready');
+    assert.equal(afterRestart.cacheHit, true);
+    assert.deepEqual(afterRestart.report.summary, created.report.summary);
+
+    const postRestart = await fetch(restartedQ, {
+      method: 'POST',
+      headers: { origin: base, 'content-type': 'application/json', 'x-voidplayer-action': 'bitstream-analysis' },
+      body: '{}',
+    });
+    assert.equal(postRestart.status, 200);
+    assert.equal((await postRestart.json()).cacheHit, true);
+
+    const blocksAfterRestart = await (await fetch(`${restartedB}&au=${worstFrame.au}&limit=10`)).json();
+    assert.equal(blocksAfterRestart.status, 'ready');
+    assert.equal(blocksAfterRestart.cacheHit, true);
+    assert.equal(blocksAfterRestart.quality.score, worstFrame.score);
+  } finally {
+    await new Promise<void>(r => server.close(() => r()));
+    await f.close();
+  }
+});

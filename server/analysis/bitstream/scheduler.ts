@@ -26,6 +26,7 @@ import type {
   AnalysisStreamTarget,
 } from "../../../shared/analysis/bitstream/contract.ts";
 import { libraryAnalysisIndex } from "./index.ts";
+import { QualityService } from './quality-service.ts';
 import { AnalysisStore } from "./store.ts";
 import {
   AnalysisFailure,
@@ -138,6 +139,7 @@ export class AnalysisScheduler {
   }
   private submissions: Promise<unknown> = Promise.resolve();
   readonly store: AnalysisStore;
+  readonly quality: QualityService;
   private library: MediaLibraryIndex;
   private coreDir: string;
   private now: () => number;
@@ -156,6 +158,7 @@ export class AnalysisScheduler {
     this.now = now;
     this.leaseMs = leaseMs;
     this.store = new AnalysisStore(directory, undefined, () => this.protectedFiles());
+    this.quality = new QualityService(library, this);
   }
   async buildIdentity() {
     return (await this.resolveCore(this.decoder)).buildId;
@@ -285,7 +288,8 @@ export class AnalysisScheduler {
       ["cancelled", "error", "unsupported", "limited"].includes(work.state)
     ) {
       const chunks = "startUs" in target ? await this.store.manifest(id) : null;
-      const cached = "startUs" in target || "mode" in target ? null : await this.store.getOutput(id,"picture" in target ? target.picture?.au : undefined);
+      const rawCached = "startUs" in target || "mode" in target ? null : await this.store.getOutput(id,"picture" in target ? target.picture?.au : undefined);
+      const cached = rawCached && (rawCached.quality !== undefined || isProduct(rawCached)) ? rawCached : null;
       if (
         cached &&
         (cached.buildId !== buildId ||
@@ -759,6 +763,7 @@ export class AnalysisScheduler {
   }
   async close() {
     this.closed = true;
+    await this.quality.close();
     clearInterval(this.timer);
     for (const entry of this.waitingReads.splice(0)) {
       entry.signal.removeEventListener('abort', entry.abort);

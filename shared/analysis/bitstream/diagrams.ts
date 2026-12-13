@@ -7,12 +7,23 @@ import type { ContainerHeader, NaluRecord } from '../../media/codecs/configurati
 export { readContainerHeader, readNalus, type ContainerHeader, type NaluRecord } from '../../media/codecs/configuration-nalus.ts';
 import type { AnalysisAxis } from '../metadata/types.ts';
 import type { AnalysisResult, SourcePictureKey } from './contract.ts';
+import { computeStreamingQuality } from './quality.ts';
+import type { BlockTemporalHint, PictureQualitySummary, QualityFactors } from './quality.ts';
 export interface PictureReferences {
   kind: 'active-lists'; state: 'ready' | 'unsupported'; poc: number;
   frameType: 'I' | 'P' | 'B'; edges: { au: number; list: 0 | 1 }[];
 }
-export type DiagramPicture = Pick<AnalysisResult, 'picture' | 'sourcePtsUs' | 'sourceDtsUs' | 'derivedDtsUs' | 'codec' | 'gop'> & {
+export interface DiagramStreamingQuality {
+  score: number;
+  mos: number;
+  temporalDrop: number;
+  temporalPenalty: number;
+  pumping: number;
+  pumpingAreaRatio: number;
+}
+export type DiagramPicture = Pick<AnalysisResult, 'picture' | 'sourcePtsUs' | 'sourceDtsUs' | 'derivedDtsUs' | 'codec' | 'gop' | 'quality'> & {
   qpMean?: number | null; nalus: NaluRecord[]; references?: PictureReferences; referenceLayer?: ReferenceLayer;
+  streamingQuality?: DiagramStreamingQuality;
 };
 export interface ReferenceLayer { level: number; source: 'temporal-id' | 'inferred'; provisional?: boolean }
 
@@ -89,28 +100,51 @@ export function referenceLayers(pictures: readonly DiagramPicture[]): Map<number
 export {validateContainerHeader,validateDiagram} from './diagram-validation.ts';
 export interface DiagramBucket {
   startUs: number; endUs: number; pictures: number; naluBytes: number[]; naluCounts: number[];
-  qpSum?: number; qpCount?: number; maxPictureBytes: number; frames: { I: number; P: number; B: number }; references: number;
+  qpSum?: number; qpCount?: number;
+  qualitySum?: number; qualityCount?: number; qualityMin?: number; qualityUnsupported?: number;
+  streamingQualitySum?: number; streamingQualityMin?: number;
+  pumpingSum?: number; pumpingMax?: number; pumpingAreaMax?: number;
+  degradedAreaMax?: number; severeAreaMax?: number;
+  qualityFactorsSum?: QualityFactors;
+  maxPictureBytes: number; frames: { I: number; P: number; B: number }; references: number;
 }
 interface DiagramAxisSummary {
-  width: number; count: number; seen: Uint8Array; qpSeen: Uint8Array; bins: Map<number, DiagramBucket>;
+  width: number; count: number; seen: Uint8Array; qpSeen: Uint8Array; qualitySeen: Uint8Array; bins: Map<number, DiagramBucket>;
   min: number; max: number;
 }
 interface DiagramSummary {
   codec: AnalysisResult['codec']; axes: Record<AnalysisAxis, DiagramAxisSummary>;
   containerHeaders: Map<number, ContainerHeader>;
 }
-const emptyAxisSummary = (): DiagramAxisSummary => ({ width: 1000, count: 0, seen: new Uint8Array(250001), qpSeen: new Uint8Array(250001), bins: new Map(), min: Infinity, max: -Infinity });
+const emptyAxisSummary = (): DiagramAxisSummary => ({ width: 1000, count: 0, seen: new Uint8Array(250001), qpSeen: new Uint8Array(250001), qualitySeen: new Uint8Array(250001), bins: new Map(), min: Infinity, max: -Infinity });
 export const diagramTime = (picture: DiagramPicture, axis: AnalysisAxis): number | null => axis === 'pts' ? picture.sourcePtsUs : picture.sourceDtsUs ?? picture.derivedDtsUs ?? null;
 const emptyBucket = (startUs: number, endUs: number): DiagramBucket => ({ startUs, endUs, pictures: 0,
-  naluBytes: Array(64).fill(0), naluCounts: Array(64).fill(0), qpSum: 0, qpCount: 0, maxPictureBytes: 0, frames: { I: 0, P: 0, B: 0 }, references: 0 });
+  naluBytes: Array(64).fill(0), naluCounts: Array(64).fill(0), qpSum: 0, qpCount: 0,
+  qualitySum: 0, qualityCount: 0, qualityMin: undefined, qualityUnsupported: 0,
+  degradedAreaMax: 0, severeAreaMax: 0,
+  qualityFactorsSum: { quantization: 0, blocking: 0, blur: 0, hotspot: 0 },
+  maxPictureBytes: 0, frames: { I: 0, P: 0, B: 0 }, references: 0 });
 function mergeBucket(target: DiagramBucket, input: DiagramBucket) {
   target.pictures += input.pictures; target.maxPictureBytes = Math.max(target.maxPictureBytes, input.maxPictureBytes);
   target.references += input.references;
   target.qpSum = (target.qpSum ?? 0) + (input.qpSum ?? 0); target.qpCount = (target.qpCount ?? 0) + (input.qpCount ?? 0);
+  target.qualitySum = (target.qualitySum ?? 0) + (input.qualitySum ?? 0);
+  target.qualityCount = (target.qualityCount ?? 0) + (input.qualityCount ?? 0);
+  target.qualityUnsupported = (target.qualityUnsupported ?? 0) + (input.qualityUnsupported ?? 0);
+  if (input.qualityMin !== undefined) target.qualityMin = target.qualityMin === undefined ? input.qualityMin : Math.min(target.qualityMin, input.qualityMin);
+  target.degradedAreaMax = Math.max(target.degradedAreaMax ?? 0, input.degradedAreaMax ?? 0);
+  target.severeAreaMax = Math.max(target.severeAreaMax ?? 0, input.severeAreaMax ?? 0);
+  if (input.qualityFactorsSum) {
+    const dest = target.qualityFactorsSum ?? (target.qualityFactorsSum = { quantization: 0, blocking: 0, blur: 0, hotspot: 0 });
+    dest.quantization += input.qualityFactorsSum.quantization;
+    dest.blocking += input.qualityFactorsSum.blocking;
+    dest.blur += input.qualityFactorsSum.blur;
+    dest.hotspot += input.qualityFactorsSum.hotspot;
+  }
   for (const type of ['I', 'P', 'B'] as const) target.frames[type] += input.frames[type];
   for (let i = 0; i < 64; i++) { target.naluBytes[i] += input.naluBytes[i]; target.naluCounts[i] += input.naluCounts[i]; }
 }
-function diagramProjection(value:DiagramPicture):DiagramPicture { return {picture:value.picture,sourcePtsUs:value.sourcePtsUs,sourceDtsUs:value.sourceDtsUs,...(value.derivedDtsUs===undefined?{}:{derivedDtsUs:value.derivedDtsUs}),codec:value.codec,gop:value.gop,qpMean:value.qpMean,nalus:value.nalus,references:value.references,...('referenceLayer' in value?{referenceLayer:value.referenceLayer}:{})}; }
+function diagramProjection(value:DiagramPicture):DiagramPicture { return {picture:value.picture,sourcePtsUs:value.sourcePtsUs,sourceDtsUs:value.sourceDtsUs,...(value.derivedDtsUs===undefined?{}:{derivedDtsUs:value.derivedDtsUs}),codec:value.codec,gop:value.gop,qpMean:value.qpMean,nalus:value.nalus,references:value.references,...(value.quality===undefined?{}:{quality:value.quality}),...(value.streamingQuality===undefined?{}:{streamingQuality:value.streamingQuality}),...('referenceLayer' in value?{referenceLayer:value.referenceLayer}:{})}; }
 /** Retain lightweight chart records independently of the block LRU. Entries
  * are source/config/AU owned; bounded queries never clone a whole film. */
 export class DiagramStore {
@@ -125,20 +159,40 @@ export class DiagramStore {
   revision = 0;
   private bounds = new Map<string, { min: number; max: number }>();
   private layersDirty = new Set<string>();
+  private qualityTemporals = new Map<string, Map<number, BlockTemporalHint>>();
   private ensureLayers(source: string) {
     if (!this.layersDirty.has(source)) return;
     const entries = this.sources.get(source);
     if (entries) {
-      const layers = referenceLayers([...entries.values()].map(entry => entry.value));
+      const values = [...entries.values()].map(entry => entry.value);
+      const layers = referenceLayers(values);
       for (const [au, entry] of entries) entry.value.referenceLayer = layers.get(au);
+      const { byAu } = computeStreamingQuality(values);
+      const hints = new Map<number, BlockTemporalHint>();
+      for (const [au, entry] of entries) {
+        const sq = byAu.get(au);
+        entry.value.streamingQuality = sq ? {
+          score: sq.streamingScore, mos: sq.streamingMos,
+          temporalDrop: sq.temporalDrop, temporalPenalty: sq.temporalPenalty,
+          pumping: sq.pumping, pumpingAreaRatio: sq.pumpingAreaRatio,
+        } : undefined;
+        if (sq?.temporalHint) hints.set(au, sq.temporalHint);
+      }
+      this.qualityTemporals.set(source, hints);
+    } else {
+      this.qualityTemporals.delete(source);
     }
     this.layersDirty.delete(source);
   }
-  summaryAt(source:string,au:number) { const value=this.sources.get(source)?.get(au)?.value; if(value?.product!=='summary')return null;const {qpMean,referenceLayer,...summary}=value;return structuredClone(summary) as AnalysisSummary; }
+  qualityTemporalAt(source: string, au: number): BlockTemporalHint | null {
+    this.ensureLayers(source);
+    return this.qualityTemporals.get(source)?.get(au) ?? null;
+  }
+  summaryAt(source:string,au:number) { const value=this.sources.get(source)?.get(au)?.value; if(value?.product!=='summary')return null;const {qpMean,referenceLayer,streamingQuality,...summary}=value;return structuredClone(summary) as AnalysisSummary; }
   getSummary(picture: SourcePictureKey, buildId: string, indexIdentity: ProductIndexIdentity | null) {
     const entry = this.sources.get(picture.sourceVersion)?.get(picture.au);
     if (!entry || entry.value.product !== 'summary' || entry.id !== productKey(picture,buildId,indexIdentity,'summary')) return null;
-    const {qpMean, referenceLayer, ...value} = entry.value;
+    const {qpMean, referenceLayer, streamingQuality, ...value} = entry.value;
     return structuredClone(value) as AnalysisSummary;
   }
   put(result: AnalysisResult) { this.putSummary(summaryOf(result)); }
@@ -150,9 +204,9 @@ export class DiagramStore {
     const oldIdentity = this.identities.get(sourceKey);
     if (oldIdentity && oldIdentity !== identity) {
       for (const entry of this.sources.get(sourceKey)?.values() ?? []) { this.bytes -= entry.bytes; this.fifo.delete(entry.id); }
-      this.sources.delete(sourceKey); this.summaries.delete(sourceKey); this.bounds.delete(sourceKey); this.layersDirty.delete(sourceKey);
+      this.sources.delete(sourceKey); this.summaries.delete(sourceKey); this.bounds.delete(sourceKey); this.layersDirty.delete(sourceKey); this.qualityTemporals.delete(sourceKey);
     }
-    if(!this.identities.has(sourceKey) && this.identities.size>=8){const oldSource=this.identities.keys().next().value!;for(const entry of this.sources.get(oldSource)?.values() ?? []){this.bytes-=entry.bytes;this.fifo.delete(entry.id);}this.sources.delete(oldSource);this.summaries.delete(oldSource);this.bounds.delete(oldSource);this.layersDirty.delete(oldSource);this.identities.delete(oldSource);}
+    if(!this.identities.has(sourceKey) && this.identities.size>=8){const oldSource=this.identities.keys().next().value!;for(const entry of this.sources.get(oldSource)?.values() ?? []){this.bytes-=entry.bytes;this.fifo.delete(entry.id);}this.sources.delete(oldSource);this.summaries.delete(oldSource);this.bounds.delete(oldSource);this.layersDirty.delete(oldSource);this.qualityTemporals.delete(oldSource);this.identities.delete(oldSource);}
     this.identities.set(sourceKey,identity);
     if (!result.nalus) return;
     validateDiagram(result as DiagramPicture);
@@ -171,7 +225,7 @@ export class DiagramStore {
       const [key, old] = this.fifo.entries().next().value!;
       this.sources.get(old.source)?.delete(old.au); this.bounds.delete(old.source); this.fifo.delete(key); this.bytes -= old.bytes;
       this.layersDirty.add(old.source);
-      if (!this.sources.get(old.source)?.size) { this.sources.delete(old.source); this.layersDirty.delete(old.source); }
+      if (!this.sources.get(old.source)?.size) { this.sources.delete(old.source); this.layersDirty.delete(old.source); this.qualityTemporals.delete(old.source); }
     }
     entries = this.sources.get(source) ?? new Map(); this.sources.set(source, entries);
     const bounds = this.bounds.get(source); if (bounds) { bounds.min = Math.min(bounds.min, au); bounds.max = Math.max(bounds.max, au); }
@@ -198,10 +252,14 @@ export class DiagramStore {
     // rechecking or cache hits; its compressed NAL records do not change.
     const mask = 1 << (au % 8), index = Math.floor(au / 8);
     if (summary.seen[index] & mask) {
-      // A later exact result may fill QP missing from an earlier partial record.
-      if (value.qpMean != null && !(summary.qpSeen[index] & mask)) {
-        const bucket=summary.bins.get(Math.floor(time/summary.width));
-        if(bucket) {bucket.qpSum=(bucket.qpSum ?? 0)+value.qpMean;bucket.qpCount=(bucket.qpCount ?? 0)+1;summary.qpSeen[index]|=mask;}
+      const bucket = summary.bins.get(Math.floor(time / summary.width));
+      // A later exact result may fill QP or quality missing from an earlier partial record.
+      if (bucket && value.qpMean != null && !(summary.qpSeen[index] & mask)) {
+        bucket.qpSum = (bucket.qpSum ?? 0) + value.qpMean; bucket.qpCount = (bucket.qpCount ?? 0) + 1; summary.qpSeen[index] |= mask;
+      }
+      if (bucket && value.quality?.state === 'ready' && value.quality.score !== null && !(summary.qualitySeen[index] & mask)) {
+        this.accumulateBucketQuality(bucket, value.quality);
+        summary.qualitySeen[index] |= mask;
       }
       return;
     }
@@ -212,6 +270,12 @@ export class DiagramStore {
     if (!bucket) { bucket = emptyBucket(key * summary.width, (key + 1) * summary.width); summary.bins.set(key, bucket); }
     bucket.pictures++;
     if (value.qpMean != null) { summary.qpSeen[index]|=mask; bucket.qpSum = (bucket.qpSum ?? 0) + value.qpMean; bucket.qpCount = (bucket.qpCount ?? 0) + 1; }
+    if (value.quality?.state === 'ready' && value.quality.score !== null) {
+      summary.qualitySeen[index] |= mask;
+      this.accumulateBucketQuality(bucket, value.quality);
+    } else if (value.quality?.state === 'unsupported') {
+      bucket.qualityUnsupported = (bucket.qualityUnsupported ?? 0) + 1;
+    }
     let bytes = 0;
     for (const n of value.nalus) { bucket.naluBytes[n.type] += n.size; bucket.naluCounts[n.type]++; bytes += n.size; }
     bucket.maxPictureBytes = Math.max(bucket.maxPictureBytes, bytes);
@@ -226,6 +290,21 @@ export class DiagramStore {
         mergeBucket(merged, bin);
       }
       summary.bins = bins;
+    }
+  }
+  private accumulateBucketQuality(bucket: DiagramBucket, quality: PictureQualitySummary) {
+    if (quality.state !== 'ready' || quality.score === null) return;
+    bucket.qualitySum = (bucket.qualitySum ?? 0) + quality.score;
+    bucket.qualityCount = (bucket.qualityCount ?? 0) + 1;
+    bucket.qualityMin = bucket.qualityMin === undefined ? quality.score : Math.min(bucket.qualityMin, quality.score);
+    bucket.degradedAreaMax = Math.max(bucket.degradedAreaMax ?? 0, quality.degradedAreaRatio ?? 0);
+    bucket.severeAreaMax = Math.max(bucket.severeAreaMax ?? 0, quality.severeAreaRatio ?? 0);
+    if (quality.factors) {
+      const dest = bucket.qualityFactorsSum ?? (bucket.qualityFactorsSum = { quantization: 0, blocking: 0, blur: 0, hotspot: 0 });
+      dest.quantization += quality.factors.quantization;
+      dest.blocking += quality.factors.blocking;
+      dest.blur += quality.factors.blur;
+      dest.hotspot += quality.factors.hotspot;
     }
   }
   queryChart(source: string, startUs: number, endUs: number, pixelWidth = 512, axis: AnalysisAxis = 'pts') {
@@ -276,6 +355,24 @@ export class DiagramStore {
       if (!merged) { merged = emptyBucket(key * width, (key + 1) * width); output.set(key, merged); }
       mergeBucket(merged, bin);
     }
+    if (count > 0 && !base.detailMissing) {
+      const entries = this.sources.get(source);
+      if (entries) {
+        for (const entry of entries.values()) {
+          const sq = entry.value.streamingQuality;
+          if (!sq) continue;
+          const time = diagramTime(entry.value, axis);
+          if (time == null) continue;
+          const bucket = output.get(Math.floor(time / width));
+          if (!bucket) continue;
+          bucket.streamingQualitySum = (bucket.streamingQualitySum ?? 0) + sq.score;
+          bucket.streamingQualityMin = bucket.streamingQualityMin === undefined ? sq.score : Math.min(bucket.streamingQualityMin, sq.score);
+          bucket.pumpingSum = (bucket.pumpingSum ?? 0) + sq.pumping;
+          bucket.pumpingMax = Math.max(bucket.pumpingMax ?? 0, sq.pumping);
+          bucket.pumpingAreaMax = Math.max(bucket.pumpingAreaMax ?? 0, sq.pumpingAreaRatio);
+        }
+      }
+    }
     base.buckets = [...output.values()].sort((a, b) => a.startUs - b.startUs); base.aggregated = !!count;
     return structuredClone(base);
   }
@@ -300,7 +397,7 @@ export class DiagramStore {
     for (let au = start; au < start + Math.max(1, Math.min(256, limit)); au++) { const entry = entries.get(au); if (entry) { if (pictures.length && queryBytes + entry.bytes > 2 * 1024 * 1024) break; queryBytes += entry.bytes; pictures.push(diagramProjection(entry.value)); } }
     return structuredClone({ revision: this.revision, count: entries.size, startAu: min, endAu: max + 1, pictures, anchor: anchor ? diagramProjection(anchor) : null });
   }
-  clear() { this.identities.clear(); this.summaries.clear(); this.sources.clear(); this.bounds.clear(); this.layersDirty.clear(); this.fifo.clear(); this.bytes = 0; this.revision++; }
+  clear() { this.identities.clear(); this.summaries.clear(); this.sources.clear(); this.bounds.clear(); this.layersDirty.clear(); this.qualityTemporals.clear(); this.fifo.clear(); this.bytes = 0; this.revision++; }
 }
 const names: Record<string, Record<number, string>> = {
   h264: { 1: 'SLICE', 5: 'IDR', 6: 'SEI', 7: 'SPS', 8: 'PPS', 9: 'AUD', 10: 'EOS', 11: 'EOB', 12: 'FILLER' },

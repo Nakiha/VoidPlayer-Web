@@ -17,7 +17,7 @@ import type { ReviewSession } from '../../session.ts';
 import type { AnalysisDiagram, AnalysisCapability } from '../../../shared/analysis/metadata/types.ts';
 import { BITRATE_WINDOW_OPTIONS_US, DEFAULT_BITRATE_WINDOW_US } from '../../../shared/analysis/metadata/statistics.ts';
 import type { DirectTarget, InspectionState } from '../../../shared/analysis/metadata/inspection.ts';
-import { pickGlyph, paddedChartDomain, containerChartColumn, chartFrameHoverStart } from './geometry.ts';
+import { pickGlyph, paddedChartDomain, containerChartColumn, chartFrameHoverStart, computeQualityYBounds } from './geometry.ts';
 import type { AnalysisGlyph } from './geometry.ts';
 import { installChoiceMenu } from '../choice-menu.ts';
 import { analysisDiagramIcon } from './diagram-icons.ts';
@@ -52,6 +52,7 @@ export interface AnalysisHooks {
   signal: AbortSignal;
   isOpen: () => boolean;
   selectedSlot?: () => Slot;
+  inspectQualityOverlay?: (slot: Slot, options?: { filterDegraded?: boolean }) => void;
 }
 
 import { MIN_ANALYSIS_SPAN_US as MIN_SPAN_US } from './shared.ts';
@@ -212,6 +213,16 @@ export function installAnalysisPanel(session: ReviewSession, act: Action, hooks:
       const primary = selectedTracks()[0]?.slot;
       for (const { mode, slot, panel } of deepPanels.values()) panel.refresh(mode, slot, primary === slot);
       for (const { panel } of deepPanels.values()) panel.prepareLayout();
+      let qMin = Infinity, qMax = -Infinity;
+      for (const { mode, panel } of deepPanels.values()) {
+        if (mode !== 'quality') continue;
+        const range = panel.qualityRange();
+        if (range) { qMin = Math.min(qMin, range.min); qMax = Math.max(qMax, range.max); }
+      }
+      const sharedQualityDomain = qMin <= qMax ? computeQualityYBounds(qMin, qMax) : null;
+      for (const { mode, panel } of deepPanels.values()) {
+        if (mode === 'quality') panel.setQualityDomain(sharedQualityDomain);
+      }
       syncNaluMinimum();
       for (const { panel } of deepPanels.values()) panel.render();
     }
@@ -220,6 +231,7 @@ export function installAnalysisPanel(session: ReviewSession, act: Action, hooks:
   const diagramLabels = () => [
     { value: 'bitrate', label: t(prefs.axis === 'pts' ? msg('analysis.presentationLoad', '展示负载率') : msg('analysis.bitrate', '码率')) },
     { value: 'size', label: t(msg('analysis.frameSize', '帧大小')) },
+    { value: 'quality', label: t(msg('analysis.subjectiveQuality', '主观质量')) },
     { value: 'nalu-size', label: t(msg('analysis.naluSize','NALU 大小')) },
     { value: 'nalu-types', label: t(msg('analysis.naluTypes','NALU 类型')) },
     { value: 'references', label: t(msg('analysis.referencePyramid','帧参考金字塔')) },
@@ -281,7 +293,7 @@ export function installAnalysisPanel(session: ReviewSession, act: Action, hooks:
       const previousFilter = filters.get(track.slot);
       if (previousFilter) { if (previousFilter.identity !== identity) resetNaluFilter(previousFilter); previousFilter.identity = identity; }
       else filters.set(track.slot, { identity, hiddenTypes: new Set() });
-      for (const mode of ['nalu-size', 'nalu-types', 'references'] as const) {
+      for (const mode of ['quality', 'nalu-size', 'nalu-types', 'references'] as const) {
         if (!diagrams.has(mode)) continue;
         const key = deepKey(mode, track.slot); wanted.add(key);
         if (deepPanels.has(key)) continue;
@@ -291,7 +303,8 @@ export function installAnalysisPanel(session: ReviewSession, act: Action, hooks:
           axis: () => prefs.axis, range: () => viewRange(), domain: () => domainBounds(), containerColumn: () => containerColumn(), set: (start, end) => setView(start, end),
         }, { filter: filters.get(slot)!, filterChanged: () => { clearSharedHover(); refreshDeep(); }, hover: hoverDeep,
           pinned: () => inspection.state.pinned != null, layoutChanged: syncNaluMinimum, rendered: positionIndividualCards,
-          inspection: () => inspectionUi(slot), slotColor: () => slotColors.get(slot) ?? '#888', avoid: rangeEditorBounds });
+          inspection: () => inspectionUi(slot), slotColor: () => slotColors.get(slot) ?? '#888', avoid: rangeEditorBounds,
+          inspectOverlay: hooks.inspectQualityOverlay });
         deepPanels.set(key, { mode, slot, host, abort, panel });
       }
     }
@@ -299,6 +312,10 @@ export function installAnalysisPanel(session: ReviewSession, act: Action, hooks:
     for (const [slot, group] of naluGroups) if (!selected.some(track => track.slot === slot) || !diagrams.has('nalu-size') || !diagrams.has('nalu-types')) { group.remove(); naluGroups.delete(slot); }
     // Group by diagram, then by track; each track retains its own NAL filter.
     let preceding: Element = none;
+    for (const track of selected) {
+      const entry = deepFor('quality', track.slot);
+      if (entry) { if (preceding.nextElementSibling !== entry.host) preceding.after(entry.host); preceding = entry.host; }
+    }
     for (const track of selected) {
       const size = deepFor('nalu-size', track.slot), types = deepFor('nalu-types', track.slot);
       if (size && types) {

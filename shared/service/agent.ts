@@ -14,7 +14,7 @@ export type AgentCapability = {
   guide: string;
 };
 export const AGENT_TASKS = {
-  library: '/agent/library.md', state: '/agent/state.md', annotations: '/agent/annotations.md',
+  library: '/agent/library.md', bitstream: '/agent/bitstream.md', state: '/agent/state.md', annotations: '/agent/annotations.md',
   liveSession: '/agent/live-session.md', errors: '/agent/errors.md',
 } as const;
 
@@ -26,6 +26,7 @@ export function agentManifest(input: { capabilities: ServiceCapabilities; librar
     { id: 'media.cached-info', implemented: true, enabled: true, readiness: 'per-source', requiresBrowser: false, guide: AGENT_TASKS.library },
     { id: 'media.cached-index-query', implemented: true, enabled: true, readiness: 'per-source', requiresBrowser: false, guide: AGENT_TASKS.library },
     { id: 'media.read', implemented: true, enabled: true, readiness: 'per-source', requiresBrowser: false, guide: AGENT_TASKS.library },
+    { id: 'bitstream.analysis', implemented: true, enabled: true, readiness: 'per-source', requiresBrowser: false, guide: AGENT_TASKS.bitstream },
     { id: 'uri-state.decode', implemented: true, enabled: true, readiness: 'ready', requiresBrowser: false, guide: AGENT_TASKS.state },
     { id: 'annotations.write', implemented: true, enabled: c.annotations, readiness: !c.annotations ? 'unavailable' : actor ? 'ready' : 'needs-identity', requiresBrowser: false, guide: AGENT_TASKS.annotations },
     { id: 'annotations.events', implemented: true, enabled: c.annotations, readiness: c.annotations ? 'ready' : 'unavailable', requiresBrowser: false, guide: AGENT_TASKS.annotations },

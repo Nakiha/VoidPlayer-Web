@@ -1272,6 +1272,11 @@
     "source": "先载入一条视频轨道",
     "translation": "Load a video track first."
   },
+  "analysis.diagramQualityUnsupported": {
+    "source": "这些帧的 QP 不可用，无法计算无参主观质量",
+    "translation": "QP is unavailable for these frames, so no-reference subjective quality cannot be computed.",
+    "needsReview": false
+  },
   "analysis.diagramReferencesUnsupported": {
     "source": "这些帧没有可用的参考记录，需要支持参考列表的分析内核",
     "translation": "These pictures have no usable reference records. A core supporting reference lists is required."
@@ -1643,6 +1648,131 @@
     "translation": "No QP results available",
     "needsReview": false
   },
+  "analysis.qualityCanvas": {
+    "source": "流式无参主观质量图，纵轴 0–100 评分，点击帧定位并可在分析遮罩查看劣化块；方向键选择，回车查看",
+    "translation": "Streaming no-reference subjective quality chart (0–100). Click a frame to seek and inspect degraded blocks in the analysis overlay; use arrow keys to select and Enter to jump.",
+    "needsReview": false
+  },
+  "analysis.qualityDegradedArea": {
+    "source": "劣化面积",
+    "translation": "Degraded area",
+    "needsReview": false
+  },
+  "analysis.qualityEmptyHint": {
+    "source": "正在准备分析，流式无参主观质量曲线会自动显示",
+    "translation": "Preparing analysis; the streaming no-reference subjective quality curve will appear automatically.",
+    "needsReview": false
+  },
+  "analysis.qualityFactorBlocking": {
+    "source": "块效应",
+    "translation": "Blocking",
+    "needsReview": false
+  },
+  "analysis.qualityFactorBlur": {
+    "source": "模糊",
+    "translation": "Blur",
+    "needsReview": false
+  },
+  "analysis.qualityFactorPumping": {
+    "source": "呼吸",
+    "translation": "Breathing",
+    "needsReview": false
+  },
+  "analysis.qualityFactorQuantization": {
+    "source": "量化",
+    "translation": "Quant",
+    "needsReview": false
+  },
+  "analysis.qualityLegend": {
+    "source": "流式无参主观分 (0–100，含时域跌落惩罚) · 点击“最差帧”或开启“遮罩联动”查看劣化块",
+    "translation": "Streaming NR subjective score (0–100, with temporal drop penalty) · Use Worst frame or Overlay link to inspect degraded blocks",
+    "needsReview": false
+  },
+  "analysis.qualityLocateWorstHint": {
+    "source": "跳转到当前视图主观质量最低帧并在分析遮罩定位劣化块",
+    "translation": "Seek to the lowest-scoring frame in view and highlight degraded blocks in the analysis overlay",
+    "needsReview": false
+  },
+  "analysis.qualityMaxDegradedArea": {
+    "source": "峰值劣化面积",
+    "translation": "Peak degraded area",
+    "needsReview": false
+  },
+  "analysis.qualityMaxPumpingArea": {
+    "source": "峰值呼吸面积",
+    "translation": "Peak breathing area",
+    "needsReview": false
+  },
+  "analysis.qualityMeanShort": {
+    "source": "均分",
+    "translation": "Mean",
+    "needsReview": false
+  },
+  "analysis.qualityMinShort": {
+    "source": "最低",
+    "translation": "Min",
+    "needsReview": false
+  },
+  "analysis.qualityMissing": {
+    "source": "此时间没有逐帧主观质量记录",
+    "translation": "No per-frame subjective quality record at this time.",
+    "needsReview": false
+  },
+  "analysis.qualityOverlayLinkHint": {
+    "source": "开启后点击质量曲线任意帧即在分析遮罩中定位劣化块",
+    "translation": "When enabled, clicking any frame on the quality curve opens the analysis overlay on its degraded blocks",
+    "needsReview": false
+  },
+  "analysis.qualityOverlayLinkShort": {
+    "source": "遮罩联动",
+    "translation": "Overlay link",
+    "needsReview": false
+  },
+  "analysis.qualityOverview": {
+    "source": "汇总：浅色带表示最低分至均分，点击区间或“最差区间”放大查看逐帧质量与劣化块",
+    "translation": "Overview: shaded band spans min to mean score; click an interval or Worst range to inspect per-frame quality and degraded blocks.",
+    "needsReview": false
+  },
+  "analysis.qualityPumpingArea": {
+    "source": "呼吸面积",
+    "translation": "Breathing area",
+    "needsReview": false
+  },
+  "analysis.qualityScoreShort": {
+    "source": "主观分",
+    "translation": "Score",
+    "needsReview": false
+  },
+  "analysis.qualitySpatialAndDrop": {
+    "source": "单帧 / 跌落",
+    "translation": "Frame / Drop",
+    "needsReview": false
+  },
+  "analysis.qualityUnsupportedShort": {
+    "source": "质量不可用",
+    "translation": "Quality unavailable",
+    "needsReview": false
+  },
+  "analysis.qualityWorstBlock": {
+    "source": "最差块",
+    "translation": "Worst block",
+    "needsReview": false
+  },
+  "analysis.qualityWorstFrameShort": {
+    "source": "最差帧",
+    "translation": "Worst frame",
+    "needsReview": false
+  },
+  "analysis.qualityWorstRangeShort": {
+    "source": "最差区间",
+    "translation": "Worst range",
+    "needsReview": false
+  },
+  "analysis.qualityZoomWorstHint": {
+    "source": "放大到最低主观质量所在时间段",
+    "translation": "Zoom into the interval containing the lowest subjective quality score",
+    "needsReview": false
+  },
   "analysis.queryFailed": {
     "source": "轨道 {slot} 查询失败：{error}",
     "translation": "Track {slot} query failed: {error}"
@@ -1758,6 +1888,11 @@
   "analysis.streamWaiting": {
     "source": "{slot} 等待索引 · 已检查 {count} 帧",
     "translation": "{slot} Waiting for index · {count} frames checked"
+  },
+  "analysis.subjectiveQuality": {
+    "source": "主观质量",
+    "translation": "Subjective quality",
+    "needsReview": false
   },
   "analysis.temporalLayer": {
     "source": "时间层级",
@@ -2133,6 +2268,86 @@
   "bitstream.qtDepth": {
     "source": "QT 深度",
     "translation": "QT depth"
+  },
+  "bitstream.qualityCauseBlocking": {
+    "source": "块效应",
+    "translation": "Blocking",
+    "needsReview": false
+  },
+  "bitstream.qualityCauseBlur": {
+    "source": "细节模糊",
+    "translation": "Blur",
+    "needsReview": false
+  },
+  "bitstream.qualityCausePumping": {
+    "source": "呼吸效应",
+    "translation": "Breathing",
+    "needsReview": false
+  },
+  "bitstream.qualityCauseQuantization": {
+    "source": "重度量化",
+    "translation": "Quantization",
+    "needsReview": false
+  },
+  "bitstream.qualityCauseStarvation": {
+    "source": "码率不足",
+    "translation": "Bit starvation",
+    "needsReview": false
+  },
+  "bitstream.qualityDegradation": {
+    "source": "质量劣化",
+    "translation": "Degradation",
+    "needsReview": false
+  },
+  "bitstream.qualityDegradedArea": {
+    "source": "劣化面积",
+    "translation": "Degraded area",
+    "needsReview": false
+  },
+  "bitstream.qualityDegradedOnly": {
+    "source": "仅看劣化块",
+    "translation": "Degraded blocks",
+    "needsReview": false
+  },
+  "bitstream.qualityGood": {
+    "source": "良好",
+    "translation": "Good",
+    "needsReview": false
+  },
+  "bitstream.qualityHint": {
+    "source": "基于块级 QP、邻域块效应与码率分配的无参主观质量劣化热图",
+    "translation": "No-reference subjective degradation heatmap from block QP, neighbor blocking and bit allocation",
+    "needsReview": false
+  },
+  "bitstream.qualityMild": {
+    "source": "轻度劣化",
+    "translation": "Mild",
+    "needsReview": false
+  },
+  "bitstream.qualityModerate": {
+    "source": "中度劣化",
+    "translation": "Moderate",
+    "needsReview": false
+  },
+  "bitstream.qualityScore": {
+    "source": "主观评分",
+    "translation": "Quality score",
+    "needsReview": false
+  },
+  "bitstream.qualitySevere": {
+    "source": "严重劣化",
+    "translation": "Severe",
+    "needsReview": false
+  },
+  "bitstream.qualitySevereShort": {
+    "source": "严重",
+    "translation": "Severe",
+    "needsReview": false
+  },
+  "bitstream.qualityWorstBlock": {
+    "source": "最差块",
+    "translation": "Worst block",
+    "needsReview": false
   },
   "bitstream.resourceLimit": {
     "source": "分析达到资源上限，请缩短区间或选择更近的起点",

@@ -3026,6 +3026,90 @@ try {
     assert.deepEqual(zoom[1].view, zoom[0].view, 'batching preserves every moving zoom anchor and reversal');
     assert.equal(zoom[1].box, zoom[0].box);
   });
+
+  await check('analysis panel streaming NR quality chart links to overlay block degradation inspection', async page => {
+    let analysisRequests = 0;
+    page.on('request', request => { if (request.url().includes('/bitstream-analysis/')) analysisRequests++; });
+    const media = listing.entries.find(entry => entry.name === 'ci_h264_smoke.mp4');
+    await page.evaluate(id => window.voidPlayer.tools.find(t => t.name === 'load_library_item').execute({ id, slot: 'A' }), media.id);
+    await page.waitForFunction(() => !window.voidPlayer.getState().busy && !document.querySelector('#timeline').disabled);
+    await panels(page, false);
+    await page.locator('#toggle-analysis').click();
+    await page.locator('#analysis-diagrams [data-value="quality"]').waitFor({ state: 'visible' });
+    await settle(page);
+    assert.equal(analysisRequests, 0, 'opening default analysis panel does not start deep bitstream quality analysis');
+
+    await page.locator('#analysis-diagrams [data-value="quality"]').click();
+    await page.waitForFunction(() => Number(document.querySelector('#bitstream-diagram-quality')?.dataset.qualityPictures) > 0, undefined, { timeout: 30000 });
+    const stats = await page.locator('#bitstream-diagram-quality').evaluate(el => ({
+      pictures: Number(el.dataset.qualityPictures),
+      mean: Number(el.dataset.qualityMean),
+      min: Number(el.dataset.qualityMin),
+      yMin: Number(el.dataset.yMin),
+      yMax: Number(el.dataset.yMax),
+    }));
+    assert.ok(stats.pictures > 0 && Number.isFinite(stats.mean) && stats.mean >= 0 && stats.mean <= 100);
+    assert.ok(Number.isFinite(stats.min) && stats.min <= stats.mean);
+    assert.ok(stats.yMin >= 0 && stats.yMax <= 100 && stats.yMax - stats.yMin >= 20, `adaptive quality Y bounds stay valid: ${JSON.stringify(stats)}`);
+    assert.ok(stats.min >= stats.yMin && stats.mean <= stats.yMax, 'adaptive Y bounds contain visible quality scores');
+
+    const headerGeometry = await page.locator('.bitstream-diagrams[data-diagram="quality"] .bitstream-diagram-head').evaluate(head => {
+      const hr = head.getBoundingClientRect();
+      const buttons = [...head.querySelectorAll('.bitstream-diagram-actions button')].map(button => {
+        const br = button.getBoundingClientRect();
+        return { action: button.dataset.qualityAction, left: br.left, right: br.right, width: br.width, headLeft: hr.left, headRight: hr.right };
+      });
+      return { buttons };
+    });
+    assert.equal(headerGeometry.buttons.length, 2, 'quality header exposes both worst and overlay-link actions');
+    for (const button of headerGeometry.buttons) {
+      assert.ok(button.width > 0 && button.left >= button.headLeft - 0.5 && button.right <= button.headRight + 0.5,
+        `quality header action stays unclipped inside header: ${JSON.stringify(button)}`);
+    }
+
+    const qualityCanvas = page.locator('#bitstream-diagram-quality');
+    await qualityCanvas.scrollIntoViewIfNeeded();
+    const qBox = await qualityCanvas.boundingBox();
+    await page.mouse.move(qBox.x + 46 + (qBox.width - 46 - 16) * 0.5, qBox.y + qBox.height * 0.5);
+    await page.locator('.analysis-linked-card [data-kind="quality"]').waitFor({ state: 'visible' });
+    const qualityCardCheck = await page.locator('.analysis-linked-card').evaluate(card => {
+      const time = card.querySelector('.analysis-card-track-time')?.textContent?.trim() ?? '';
+      const labels = [...card.querySelectorAll('[data-kind="quality"] tbody th')].map(th => ({
+        text: th.textContent?.trim() ?? '', scrollWidth: th.scrollWidth, clientWidth: th.clientWidth,
+      }));
+      const factors = card.querySelectorAll('[data-kind="quality"] .analysis-quality-factor').length;
+      return { time, labels, factors };
+    });
+    assert.ok(qualityCardCheck.time && qualityCardCheck.time !== '—', `quality hover card shows concrete time instead of dash: ${qualityCardCheck.time}`);
+    assert.ok(qualityCardCheck.labels.length >= 2 && qualityCardCheck.labels.every(l => l.scrollWidth <= l.clientWidth + 1),
+      `quality hover card labels must not truncate: ${JSON.stringify(qualityCardCheck.labels)}`);
+    assert.ok(qualityCardCheck.factors >= 3, `quality hover card renders structured degradation factor grid: ${qualityCardCheck.factors}`);
+    await page.mouse.move(4, 4);
+
+    const worstButton = page.locator('[data-diagram="quality"] [data-quality-action="worst"]');
+    await worstButton.waitFor({ state: 'visible' });
+    await worstButton.click();
+    await page.locator('#analysis-overlay-panel').waitFor({ state: 'visible' });
+    assert.equal(await page.locator('#bitstream-mode [data-mode="quality"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('#bitstream-inspect-frame').getAttribute('aria-expanded'), 'true');
+    await page.waitForFunction(() => {
+      const overlay = document.querySelector('#bitstream-overlay-A');
+      return overlay && !overlay.hidden && overlay.dataset.fill === 'quality' && Number(overlay.dataset.blocks) > 0;
+    }, undefined, { timeout: 30000 });
+    const binButtons = page.locator('#bitstream-frame-inspector [data-bins] button[data-key]');
+    assert.ok(await binButtons.count() > 0, 'quality frame inspector renders severity distribution bins');
+    const firstKey = await binButtons.first().getAttribute('data-key');
+    const wasPressed = await binButtons.first().getAttribute('aria-pressed') === 'true';
+    await binButtons.first().click();
+    await page.waitForFunction(({ expected }) => document.querySelector('#bitstream-overlay-A')?.dataset.filter === expected,
+      { expected: wasPressed ? '' : `quality:${firstKey}` });
+
+    const stage = page.locator('#stage-A'), box = await stage.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.locator('.bitstream-hit-tooltip:not([hidden]) .bitstream-hit-quality:not([hidden])').waitFor({ state: 'visible' });
+    const hoverQuality = await page.locator('.bitstream-hit-tooltip [data-field="quality"]').textContent();
+    assert.ok(hoverQuality && /\d+\.\d/.test(hoverQuality), `block hover card displays degradation score: ${hoverQuality}`);
+  }, { viewport: { width: 1200, height: 820 } });
   assert.ok(completedChecks > 0, 'Browser filter matched no checks');
   console.log(`Browser regressions passed (${browserName}); status screenshots saved under artifacts/source-activity.`);
 } finally {

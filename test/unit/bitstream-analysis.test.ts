@@ -1188,3 +1188,293 @@ test('VVC SPS wavefront is independent of the PPS tile grid, including implicit 
   inspectPacketPicture('h264', new Uint8Array(), Buffer.from('026580026540', 'hex'), n => { count = n; });
   assert.equal(count, 2, 'two slices in the observed AVC access unit');
 });
+
+test('streaming NR subjective quality captures QP, blocking cliffs, bit starvation, hotspot pooling and temporal drops', async () => {
+  const {
+    QUALITY_ALGORITHM,
+    analyzeBlockQuality,
+    analyzePictureQuality,
+    computeStreamingQuality,
+    queryDegradedBlocks,
+    validatePictureQuality,
+  } = await import('../../shared/analysis/bitstream/quality.ts');
+  const { DiagramStore } = await import('../../shared/analysis/bitstream/diagrams.ts');
+  const { summaryOf } = await import('../../shared/analysis/bitstream/products.ts');
+  const { blockQualityFill, matchesBlockFilter, summarizeBlocks } = await import('../../src/ui/analysis/picture-overlay/block-display.ts');
+
+  const makeGrid = (
+    codec: 'h264' | 'hevc' | 'vvc',
+    cellAt: (col: number, row: number) => { qp: number | null; mode?: 'intra' | 'inter' | 'skip'; bits?: number; depth?: number },
+    withBits = true,
+  ) => {
+    const blocks: AnalysisResult['blocks'] = [];
+    for (let row = 0; row < 4; row++) {
+      for (let col = 0; col < 4; col++) {
+        const spec = cellAt(col, row);
+        blocks.push({
+          x: col * 16, y: row * 16, width: 16, height: 16,
+          qp: spec.qp, mode: spec.mode ?? 'inter',
+          ...(withBits ? { bits: spec.bits ?? 128 } : {}),
+          ...(spec.depth !== undefined ? { depth: spec.depth } : {}),
+        });
+      }
+    }
+    const qpValues = blocks.map(b => b.qp).filter((v): v is number => v !== null);
+    const qpReady = qpValues.length === blocks.length;
+    const frame: AnalysisResult = {
+      ...result(),
+      codec,
+      width: 64,
+      height: 64,
+      capabilities: {
+        blocks: 'ready', qp: qpReady ? 'ready' : 'unsupported', modes: 'ready', motion: 'unsupported',
+        ...(withBits ? { bits: 'ready' as const } : {}),
+      },
+      qp: { component: 'luma', bitDepth: 8, weighting: 'pixel-area', mean: qpReady ? qpValues.reduce((a, b) => a + b, 0) / qpValues.length : null },
+      blocks,
+    };
+    return frame;
+  };
+
+  // 1. QP monotonicity across codecs.
+  for (const codec of ['h264', 'hevc', 'vvc'] as const) {
+    const clean = makeGrid(codec, () => ({ qp: 20, bits: 180 }));
+    const medium = makeGrid(codec, () => ({ qp: 34, bits: 48 }));
+    const heavy = makeGrid(codec, () => ({ qp: 46, bits: 4 }));
+    const qClean = analyzePictureQuality(clean, clean.blocks.length, i => clean.blocks[i]);
+    const qMedium = analyzePictureQuality(medium, medium.blocks.length, i => medium.blocks[i]);
+    const qHeavy = analyzePictureQuality(heavy, heavy.blocks.length, i => heavy.blocks[i]);
+    validatePictureQuality(qClean, 64, 64);
+    validatePictureQuality(qHeavy, 64, 64);
+    assert.equal(qClean.algorithm, QUALITY_ALGORITHM);
+    assert.equal(qClean.state, 'ready');
+    assert.ok(qClean.score! > qMedium.score! && qMedium.score! > qHeavy.score!,
+      `${codec} scores must decrease with QP: ${qClean.score} > ${qMedium.score} > ${qHeavy.score}`);
+    assert.ok(qClean.mos! > qHeavy.mos!);
+    assert.ok(qHeavy.degradedAreaRatio! > qClean.degradedAreaRatio!);
+  }
+
+  // 2. Spatial blocking cliff + local hotspot pooling penalizes concentrated distortion over equal mean QP.
+  const cliffFrame = makeGrid('h264', (col, row) => col === 1 && row === 1
+    ? { qp: 48, mode: 'intra', bits: 0 }
+    : { qp: 20, mode: 'inter', bits: 180 });
+  const uniformMeanQp = Math.round((48 + 15 * 20) / 16);
+  const uniformFrame = makeGrid('h264', () => ({ qp: uniformMeanQp, mode: 'inter', bits: 160 }));
+  const cliffQuality = analyzePictureQuality(cliffFrame, cliffFrame.blocks.length, i => cliffFrame.blocks[i]);
+  const uniformQuality = analyzePictureQuality(uniformFrame, uniformFrame.blocks.length, i => uniformFrame.blocks[i]);
+  assert.ok(cliffQuality.score! < uniformQuality.score!,
+    `localized severe block (${cliffQuality.score}) must score worse than uniform mean QP (${uniformQuality.score})`);
+  assert.equal(cliffQuality.worstBlock?.x, 16);
+  assert.equal(cliffQuality.worstBlock?.y, 16);
+  assert.ok(cliffQuality.factors!.blocking > uniformQuality.factors!.blocking);
+
+  // 3. Fine bit-starved blocks are flagged with starvation/blur and surfaced by queryDegradedBlocks.
+  const starvedFrame: AnalysisResult = {
+    ...makeGrid('hevc', () => ({ qp: 22, bits: 160 })),
+    blocks: [],
+  };
+  for (let row = 0; row < 4; row++) {
+    for (let col = 0; col < 4; col++) {
+      if (col === 0 && row === 0) {
+        for (let sy = 0; sy < 2; sy++) for (let sx = 0; sx < 2; sx++) {
+          starvedFrame.blocks.push({ x: sx * 8, y: sy * 8, width: 8, height: 8, qp: 42, mode: 'inter', bits: 0 });
+        }
+      } else {
+        starvedFrame.blocks.push({ x: col * 16, y: row * 16, width: 16, height: 16, qp: 22, mode: 'inter', bits: 160 });
+      }
+    }
+  }
+  const starvedBlocks = queryDegradedBlocks(starvedFrame, { minSeverity: 'moderate', limit: 10 });
+  assert.ok(starvedBlocks.filteredBlocks >= 4);
+  assert.ok(starvedBlocks.blocks.every(b => b.x < 16 && b.y < 16));
+  assert.ok(['starvation', 'quantization', 'blur', 'blocking'].includes(starvedBlocks.blocks[0].cause));
+
+  // 4. Unsupported QP depth never fabricates a score.
+  const unsupportedFrame = makeGrid('vvc', () => ({ qp: null }), false);
+  const unsupportedQ = analyzePictureQuality(unsupportedFrame, unsupportedFrame.blocks.length, i => unsupportedFrame.blocks[i]);
+  assert.equal(unsupportedQ.state, 'unsupported');
+  assert.equal(unsupportedQ.score, null);
+  assert.equal(unsupportedQ.mos, null);
+  validatePictureQuality(unsupportedQ, 64, 64);
+
+  // 5. Streaming temporal penalty penalizes abrupt drops vs steady baseline.
+  const highQ = analyzePictureQuality(makeGrid('h264', () => ({ qp: 20, bits: 200 })), 16, i => makeGrid('h264', () => ({ qp: 20, bits: 200 })).blocks[i]);
+  const lowQ = analyzePictureQuality(makeGrid('h264', () => ({ qp: 38, bits: 16 })), 16, i => makeGrid('h264', () => ({ qp: 38, bits: 16 })).blocks[i]);
+  const dipStream = computeStreamingQuality([
+    { picture: { au: 0 }, sourcePtsUs: 0, quality: highQ },
+    { picture: { au: 1 }, sourcePtsUs: 33333, quality: highQ },
+    { picture: { au: 2 }, sourcePtsUs: 66667, quality: lowQ },
+  ]);
+  const flatStream = computeStreamingQuality([
+    { picture: { au: 0 }, sourcePtsUs: 0, quality: lowQ },
+    { picture: { au: 1 }, sourcePtsUs: 33333, quality: lowQ },
+    { picture: { au: 2 }, sourcePtsUs: 66667, quality: lowQ },
+  ]);
+  assert.ok(dipStream.byAu.get(2)!.temporalDrop > 10);
+  assert.ok(dipStream.byAu.get(2)!.streamingScore < flatStream.byAu.get(2)!.streamingScore,
+    'sudden temporal quality plunge must depress streaming score below an equal steady frame');
+
+  // 6. DiagramStore retains streaming quality on detailed frames and preserves qualityMin across LRU eviction.
+  const store = new DiagramStore();
+  const frames = [0, 1, 2, 3, 4, 5].map(au => ({
+    ...cliffFrame,
+    picture: { ...cliffFrame.picture, au },
+    sourcePtsUs: au * 40000,
+    nalus: [{ offset: 0, size: 100, type: au === 0 ? 5 : 1, temporalId: 0, layer: 0 }],
+    quality: au === 2 ? lowQ : highQ,
+  }));
+  for (const frame of frames) store.putSummary(summaryOf(frame));
+  const chart = store.queryChart(cliffFrame.picture.sourceVersion, 0, 300000, 400, 'pts');
+  const dipped = chart.pictures.find(p => p.picture.au === 2);
+  assert.ok(dipped?.streamingQuality && dipped.streamingQuality.temporalDrop > 10);
+  const storedSummary = store.summaryAt(cliffFrame.picture.sourceVersion, 2);
+  assert.ok(storedSummary && !('streamingQuality' in storedSummary));
+  assert.deepEqual(storedSummary?.quality, lowQ);
+
+  const evicted = new DiagramStore(3000);
+  for (const frame of frames) evicted.putSummary(summaryOf(frame));
+  const coarse = evicted.queryChart(cliffFrame.picture.sourceVersion, 0, 300000, 400, 'pts');
+  assert.equal(coarse.aggregated, true);
+  assert.equal(coarse.buckets.reduce((sum, b) => sum + (b.qualityCount ?? 0), 0), 6);
+  assert.equal(Math.min(...coarse.buckets.map(b => b.qualityMin ?? Infinity)), lowQ.score);
+
+  // 7. Overlay block-display quality mode summarizes severity tiers worst-first and filters degraded blocks.
+  const blockSummary = summarizeBlocks(cliffFrame);
+  assert.equal(blockSummary.quality.state, 'ready');
+  assert.ok(blockSummary.distributions.quality.length >= 2);
+  assert.equal(blockSummary.distributions.quality[0].key, 'severe');
+  const degradedFilter = { slot: 'A' as const, picture: cliffFrame, dimension: 'quality' as const, key: 'degraded' };
+  const matched = cliffFrame.blocks.filter((b, index) => matchesBlockFilter(cliffFrame, index, b, degradedFilter));
+  assert.equal(matched.length, 1);
+  assert.equal(matched[0].x, 16);
+  assert.equal(matched[0].y, 16);
+  const blockQuality = analyzeBlockQuality(cliffFrame);
+  assert.notEqual(blockQualityFill(blockQuality.degradation[0]), blockQualityFill(blockQuality.degradation[5]));
+
+  // 8. Bit-depth calibration (10-bit precision reduces perceived distortion at equal QpY) and flat-sky skip protection.
+  const makeDepth = (bitDepth: 8 | 10, qp: number, mode: 'intra' | 'inter' | 'skip', bits: number, fine = false) => {
+    const blocks: AnalysisResult['blocks'] = [];
+    if (fine) {
+      for (let y = 0; y < 64; y += 4) for (let x = 0; x < 64; x += 4) blocks.push({ x, y, width: 4, height: 4, qp, mode, bits });
+    } else {
+      for (let y = 0; y < 64; y += 32) for (let x = 0; x < 64; x += 32) blocks.push({ x, y, width: 32, height: 32, qp, mode, bits });
+    }
+    return {
+      ...result(),
+      codec: 'hevc' as const,
+      width: 64,
+      height: 64,
+      capabilities: { blocks: 'ready' as const, qp: 'ready' as const, modes: 'ready' as const, motion: 'unsupported' as const, bits: 'ready' as const },
+      qp: { component: 'luma' as const, bitDepth, weighting: 'pixel-area' as const, mean: qp },
+      blocks,
+    };
+  };
+  const f8 = makeDepth(8, 34, 'inter', 32, false);
+  const f10 = makeDepth(10, 34, 'inter', 32, false);
+  const q8 = analyzePictureQuality(f8, f8.blocks.length, i => f8.blocks[i]);
+  const q10 = analyzePictureQuality(f10, f10.blocks.length, i => f10.blocks[i]);
+  assert.ok(q10.score! > q8.score!, `10-bit (${q10.score}) should score better than 8-bit (${q8.score}) at equal QpY`);
+
+  const flatSkySkip = makeDepth(8, 30, 'skip', 0, false);
+  const complexSkip = makeDepth(8, 30, 'skip', 0, true);
+  const qSky = analyzePictureQuality(flatSkySkip, flatSkySkip.blocks.length, i => flatSkySkip.blocks[i]);
+  const qComplex = analyzePictureQuality(complexSkip, complexSkip.blocks.length, i => complexSkip.blocks[i]);
+  assert.ok(qSky.factors!.blur < qComplex.factors!.blur * 0.45,
+    `flat uniform skip (${qSky.factors!.blur}) must not be penalized like complex smeared texture (${qComplex.factors!.blur})`);
+
+  // 9. Steady Hierarchical-B GOPs are detrended and must not trigger false pumping or heavy temporal drops.
+  const qAnchor = analyzePictureQuality(makeGrid('hevc', () => ({ qp: 24, mode: 'inter', bits: 120 })), 16, i => makeGrid('hevc', () => ({ qp: 24, mode: 'inter', bits: 120 })).blocks[i]);
+  const qHierB = analyzePictureQuality(makeGrid('hevc', () => ({ qp: 29, mode: 'inter', bits: 64 })), 16, i => makeGrid('hevc', () => ({ qp: 29, mode: 'inter', bits: 64 })).blocks[i]);
+  const hierSeq = Array.from({ length: 16 }, (_, au) => {
+    const isAnchor = au % 4 === 0;
+    return {
+      picture: { au }, sourcePtsUs: au * 33333, codec: 'hevc' as const, qp: { bitDepth: 8 },
+      references: { frameType: (au === 0 ? 'I' : isAnchor ? 'P' : 'B') as 'I' | 'P' | 'B' },
+      referenceLayer: { level: isAnchor ? 0 : 1 },
+      quality: isAnchor ? qAnchor : qHierB,
+    };
+  });
+  const hierResult = computeStreamingQuality(hierSeq);
+  assert.ok(hierResult.byAu.get(13)!.temporalPenalty <= 1.0,
+    `settled Hierarchical-B frame must not trigger false temporal penalty: ${hierResult.byAu.get(13)!.temporalPenalty}`);
+  assert.ok(hierResult.summary.temporal!.pumpingMax < 15,
+    `steady Hierarchical-B must not false-trigger pumping: ${hierResult.summary.temporal!.pumpingMax}`);
+
+  // 10. Local 12.5%-area static-wall keyframe breathing is detected and highlighted as cause='pumping' on the exact blocks.
+  const staticCompressedFrame = makeGrid('h264', (col, row) => col === 0 && row < 2
+    ? { qp: 40, mode: 'skip', bits: 0 }
+    : { qp: 22, mode: 'inter', bits: 180 });
+  const keyframeBreathFrame = makeGrid('h264', (col, row) => col === 0 && row < 2
+    ? { qp: 20, mode: 'intra', bits: 240 }
+    : { qp: 22, mode: 'intra', bits: 180 });
+  const qStaticWall = analyzePictureQuality(staticCompressedFrame, staticCompressedFrame.blocks.length, i => staticCompressedFrame.blocks[i]);
+  const qBreathKey = analyzePictureQuality(keyframeBreathFrame, keyframeBreathFrame.blocks.length, i => keyframeBreathFrame.blocks[i]);
+  const breathStream = computeStreamingQuality([
+    { picture: { au: 0 }, sourcePtsUs: 0, codec: 'h264', references: { frameType: 'I' }, quality: qStaticWall },
+    { picture: { au: 1 }, sourcePtsUs: 33333, codec: 'h264', references: { frameType: 'P' }, quality: qStaticWall },
+    { picture: { au: 2 }, sourcePtsUs: 66667, codec: 'h264', references: { frameType: 'P' }, quality: qStaticWall },
+    { picture: { au: 3 }, sourcePtsUs: 100000, codec: 'h264', references: { frameType: 'P' }, quality: qStaticWall },
+    { picture: { au: 4 }, sourcePtsUs: 133333, codec: 'h264', references: { frameType: 'I' }, quality: qBreathKey },
+    { picture: { au: 5 }, sourcePtsUs: 166667, codec: 'h264', references: { frameType: 'P' }, quality: qStaticWall },
+  ]);
+  const keyBreath = breathStream.byAu.get(4)!;
+  assert.ok(keyBreath.pumping >= 25, `local 12.5% wall breathing at keyframe must be detected: pumping=${keyBreath.pumping}`);
+  assert.ok(keyBreath.pumpingAreaRatio > 0 && keyBreath.pumpingAreaRatio <= 0.25);
+  assert.ok(breathStream.summary.temporal!.pumpingFrames >= 1);
+  assert.ok(keyBreath.temporalHint, 'streaming frame exposes tile temporal hint for overlay block highlighting');
+  const pumpingQueried = queryDegradedBlocks(keyframeBreathFrame, { cause: 'pumping', temporal: keyBreath.temporalHint });
+  assert.equal(pumpingQueried.filteredBlocks, 2, 'only the two breathing wall blocks are attributed to pumping');
+  assert.ok(pumpingQueried.blocks.every(b => b.x === 0 && b.y < 32 && b.cause === 'pumping' && b.pumping >= 22));
+  const pumpingFilter = { slot: 'A' as const, picture: keyframeBreathFrame, dimension: 'quality' as const, key: 'pumping' };
+  const overlayMatched = keyframeBreathFrame.blocks.filter((b, idx) =>
+    matchesBlockFilter(keyframeBreathFrame, idx, b, pumpingFilter, keyBreath.temporalHint));
+  assert.equal(overlayMatched.length, 2, 'overlay quality:pumping filter isolates exact breathing blocks');
+
+  // 11. Hard scene cut (completely scrambled spatial complexity layout) suppresses false breathing spikes.
+  const sceneA = makeDepth(8, 36, 'inter', 24, false);
+  const sceneB = makeDepth(8, 22, 'intra', 120, true);
+  const qSceneA = analyzePictureQuality(sceneA, sceneA.blocks.length, i => sceneA.blocks[i]);
+  const qSceneB = analyzePictureQuality(sceneB, sceneB.blocks.length, i => sceneB.blocks[i]);
+  const cutStream = computeStreamingQuality([
+    { picture: { au: 0 }, sourcePtsUs: 0, codec: 'hevc', references: { frameType: 'I' }, quality: qSceneA },
+    { picture: { au: 1 }, sourcePtsUs: 33333, codec: 'hevc', references: { frameType: 'P' }, quality: qSceneA },
+    { picture: { au: 2 }, sourcePtsUs: 66667, codec: 'hevc', references: { frameType: 'P' }, quality: qSceneA },
+    { picture: { au: 3 }, sourcePtsUs: 100000, codec: 'hevc', references: { frameType: 'I' }, quality: qSceneB },
+  ]);
+  assert.ok(cutStream.byAu.get(3)!.pumping < 15,
+    `hard scene cut with completely changed complexity must suppress false pumping: ${cutStream.byAu.get(3)!.pumping}`);
+
+  // 12. Multi-layer RA B-pyramid (GPB L0 anchors + L1..L4 skip-heavy leaves) produces zero false pumping,
+  // while genuine low-frequency anchor CBR/VBV oscillation is still detected.
+  const qRa = [29, 33, 37, 40, 43].map((qp, lv) => {
+    const g = makeGrid('vvc', () => ({ qp, mode: lv === 0 ? 'inter' : 'skip', bits: lv === 0 ? 96 : 0 }));
+    return analyzePictureQuality(g, g.blocks.length, i => g.blocks[i]);
+  });
+  const raPattern = [0, 4, 3, 4, 2, 4, 3, 4, 1, 4, 3, 4, 2, 4, 3, 4];
+  const raSeq = Array.from({ length: 32 }, (_, idx) => {
+    const level = raPattern[idx % raPattern.length];
+    return {
+      picture: { au: idx }, sourcePtsUs: idx * 16667, codec: 'vvc' as const, qp: { bitDepth: 8 },
+      references: { frameType: (idx === 0 ? 'I' : 'B') as 'I' | 'P' | 'B' },
+      referenceLayer: { level },
+      quality: qRa[level],
+    };
+  });
+  const raRes = computeStreamingQuality(raSeq);
+  assert.ok(raRes.summary.temporal!.pumpingMax < 10,
+    `steady 5-layer VVC RA pyramid must not false-trigger pumping: ${raRes.summary.temporal!.pumpingMax}`);
+  assert.ok(raRes.summary.score!.streamingMean > raRes.summary.score!.mean + 5,
+    `skip-heavy leaf B frames should inherit reference anchor quality in continuous streaming score`);
+
+  const qCbrGood = analyzePictureQuality(makeGrid('h264', () => ({ qp: 24, mode: 'inter', bits: 140 })), 16, i => makeGrid('h264', () => ({ qp: 24, mode: 'inter', bits: 140 })).blocks[i]);
+  const qCbrBad = analyzePictureQuality(makeGrid('h264', () => ({ qp: 39, mode: 'inter', bits: 20 })), 16, i => makeGrid('h264', () => ({ qp: 39, mode: 'inter', bits: 20 })).blocks[i]);
+  const cbrSeq = Array.from({ length: 36 }, (_, idx) => ({
+    picture: { au: idx }, sourcePtsUs: idx * 33333, codec: 'h264' as const, qp: { bitDepth: 8 },
+    references: { frameType: (idx === 0 ? 'I' : 'P') as 'I' | 'P' | 'B' },
+    referenceLayer: { level: 0 },
+    quality: Math.floor(idx / 6) % 2 === 0 ? qCbrGood : qCbrBad,
+  }));
+  const cbrRes = computeStreamingQuality(cbrSeq);
+  assert.ok(cbrRes.summary.temporal!.pumpingMax >= 25,
+    `low-frequency anchor CBR oscillation must trigger pumping: ${cbrRes.summary.temporal!.pumpingMax}`);
+});

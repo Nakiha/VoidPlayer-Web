@@ -31,6 +31,15 @@ NALU 类型筛选由各轨道独立持有，大小与类型图共用同一选择
 
 UI 和 Agent 使用 `ReviewSession` 的相同入口：`getPresentedFrame`、`requestBitstreamAnalysis`、`requestBitstreamRange`、`requestBitstreamStream`、状态、缓存查询及取消。Agent 工具对应 `get_presented_frame`、`request_bitstream_analysis`、`request_bitstream_range`、`request_bitstream_stream`、`get_bitstream_analysis_state`、`cancel_bitstream_analysis`，以及只读 `query_bitstream_diagrams`（最多 256 帧、2 MiB 图示元数据）。基础半开区间最长一秒、最多 32 个 picture，供 Agent 和统一会话入口使用；整片检查走独立的连续会话，不把短区间任务串起来。
 
+## 流式无参主观质量（bitstream-nr-v2）
+
+在精确块记录与可用亮度 QP 之上，共享层 `shared/analysis/bitstream/quality.ts` 提供确定性的连续无参主观质量与呼吸效应检测算法 `bitstream-nr-v2`：
+
+- **QStep/位深校准与纹理复杂度建模**：按 AVC/HEVC/VVC 与位深（8/10-bit）折算相对量化步长（Hill 感知映射），并基于 4×4 划分粒度与 4-邻域活动度估算局部空间复杂度；平坦背景跳过块不再被误判为模糊，高复杂度低 bpp / 零残差块准确归因为模糊或码率不足，结合邻域 QP 跃变与划分断层得到单块空间劣化度（0–100）、严重度分级（`good` / `mild` / `moderate` / `severe`）和紧凑的 3 字节/瓦片确定性空间指纹（`tiles`）。
+- **连续时域递推与块级呼吸效应（Pumping）检测**：流式汇总器 `StreamingQualityAccumulator` 按展示时间序（PTS）维护多层参考层级（`L0..L7`，区分 HEVC/VVC GPB 锚点 B 帧与叶节点 B 帧）各自的基线偏移，并对高跳过比例的叶节点 B 帧施加参考锚点继承，消除正常层次化 B 帧金字塔引起的伪锯齿；在每块瓦片上以锚点耦合方式追踪跨帧静态跳过游程、锚点 QP/劣化度 EMA、关键帧刷新脉冲（排除常规 ipratio 波动）与低频码率振荡能量，并通过空间复杂度连续性门控抑制硬切场景误报。单帧摘要随 `AnalysisSummary` 写入缓存（`PRODUCT_SCHEMA = 5`），流式汇总与图表聚合桶统一输出连续 `streamingScore`、`pumping`（前 15% 瓦片热点 + 全局均值，兼顾局部墙面/人脸呼吸与整帧关键帧呼吸）及 `pumpingAreaRatio`。
+- **面板与分析遮罩联动**：码流分析面板的「主观质量」图采用跨轨共享自适应纵轴、连续 `min–mean` 包络带和底部紫色呼吸脉动条，图头展示均分/最低分/MOS 与峰值呼吸指标，提供「最差区间 / 最差帧」和「遮罩联动」按钮；悬浮详情面板展示完整时间范围、对齐的评分与 MOS 以及量化/块效应/模糊/呼吸四项分布。分析遮罩的「质量劣化」模式融合跨帧呼吸图，支持点击「呼吸效应」或「仅看劣化块」直接在画面上高亮定位对应编码块。
+- **服务端自动化接口**：`/api/media/:id/bitstream-analysis/quality?v=VERSION`（`POST` 触发/去重并支持 `wait`、`GET/HEAD` 只读查询落盘汇总或按 `maxScore` / `minDegradedArea` / `minPumping` / `sort=pts|score|degradedArea|pumping` 分页读取逐帧结果、`DELETE` 取消）、`/api/media/:id/bitstream-analysis/quality/blocks?v=VERSION`（`GET` 只读缓存、`POST` 按需计算单帧劣化与呼吸块列表，支持 `cause=pumping`）及 `/api/bitstream-analysis/quality-jobs/:jobId`。报告以校验和 `.json.quality`（`version: 2`, `quality-frames-v2`）持久化在分析缓存目录，与浏览器面板复用同一套逐帧摘要与块缓存。
+
 ## 支持矩阵与身份
 
 可执行矩阵是 `scripts/bitstream-analysis-matrix.json`；浏览器回归逐行执行本地 File / 媒体库和 browser / reference software 播放路径。H.264、HEVC、VVC 的普通 MP4、有限 FLV 和有限自包含 fMP4 使用共享包索引与连续 AU。已准入的 TS、Matroska 和 Annex-B 裸码流由独立 JS 包源进入相同分析协议，具体范围见 [JS 容器与索引](js-container-migration.md)。WebCodecs 可用性由平台决定，实际 decoder 写入报告；VVC 使用 packet WASM。外部 init、直播、混合或多配置分片、时间断裂与无可验证 picture 身份的输入不授权精确分析。

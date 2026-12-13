@@ -66,6 +66,7 @@ export class BitstreamAnalysisService {
   private diagrams = new DiagramStore();
   queryDiagrams(sourceVersion: string, au: number | null, sourcePtsUs: number, startAu?: number, limit?: number) { return this.diagrams.query(sourceVersion, au, sourcePtsUs, startAu, limit); }
   queryChart(sourceVersion: string, startUs: number, endUs: number, pixelWidth: number, axis: import('../../../shared/analysis/metadata/types.ts').AnalysisAxis = 'pts') { return this.diagrams.queryChart(sourceVersion, startUs, endUs, pixelWidth, axis); }
+  qualityTemporalAt(sourceVersion: string, au: number) { return this.diagrams.qualityTemporalAt(sourceVersion, au); }
   chartBounds(sourceVersion: string, axis: import('../../../shared/analysis/metadata/types.ts').AnalysisAxis) { return this.diagrams.chartBounds(sourceVersion, axis); }
   private admission={next:0};
   private contexts=new Map<string,{buildId:string;indexIdentity:ProductIndexIdentity|null;ticket:number}>();

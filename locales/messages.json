@@ -1401,6 +1401,10 @@
     "source": "先载入一条视频轨道",
     "params": {}
   },
+  "analysis.diagramQualityUnsupported": {
+    "source": "这些帧的 QP 不可用，无法计算无参主观质量",
+    "params": {}
+  },
   "analysis.diagramReferencesUnsupported": {
     "source": "这些帧没有可用的参考记录，需要支持参考列表的分析内核",
     "params": {}
@@ -1802,6 +1806,106 @@
     "source": "QP 暂无可用结果",
     "params": {}
   },
+  "analysis.qualityCanvas": {
+    "source": "流式无参主观质量图，纵轴 0–100 评分，点击帧定位并可在分析遮罩查看劣化块；方向键选择，回车查看",
+    "params": {}
+  },
+  "analysis.qualityDegradedArea": {
+    "source": "劣化面积",
+    "params": {}
+  },
+  "analysis.qualityEmptyHint": {
+    "source": "正在准备分析，流式无参主观质量曲线会自动显示",
+    "params": {}
+  },
+  "analysis.qualityFactorBlocking": {
+    "source": "块效应",
+    "params": {}
+  },
+  "analysis.qualityFactorBlur": {
+    "source": "模糊",
+    "params": {}
+  },
+  "analysis.qualityFactorPumping": {
+    "source": "呼吸",
+    "params": {}
+  },
+  "analysis.qualityFactorQuantization": {
+    "source": "量化",
+    "params": {}
+  },
+  "analysis.qualityLegend": {
+    "source": "流式无参主观分 (0–100，含时域跌落惩罚) · 点击“最差帧”或开启“遮罩联动”查看劣化块",
+    "params": {}
+  },
+  "analysis.qualityLocateWorstHint": {
+    "source": "跳转到当前视图主观质量最低帧并在分析遮罩定位劣化块",
+    "params": {}
+  },
+  "analysis.qualityMaxDegradedArea": {
+    "source": "峰值劣化面积",
+    "params": {}
+  },
+  "analysis.qualityMaxPumpingArea": {
+    "source": "峰值呼吸面积",
+    "params": {}
+  },
+  "analysis.qualityMeanShort": {
+    "source": "均分",
+    "params": {}
+  },
+  "analysis.qualityMinShort": {
+    "source": "最低",
+    "params": {}
+  },
+  "analysis.qualityMissing": {
+    "source": "此时间没有逐帧主观质量记录",
+    "params": {}
+  },
+  "analysis.qualityOverlayLinkHint": {
+    "source": "开启后点击质量曲线任意帧即在分析遮罩中定位劣化块",
+    "params": {}
+  },
+  "analysis.qualityOverlayLinkShort": {
+    "source": "遮罩联动",
+    "params": {}
+  },
+  "analysis.qualityOverview": {
+    "source": "汇总：浅色带表示最低分至均分，点击区间或“最差区间”放大查看逐帧质量与劣化块",
+    "params": {}
+  },
+  "analysis.qualityPumpingArea": {
+    "source": "呼吸面积",
+    "params": {}
+  },
+  "analysis.qualityScoreShort": {
+    "source": "主观分",
+    "params": {}
+  },
+  "analysis.qualitySpatialAndDrop": {
+    "source": "单帧 / 跌落",
+    "params": {}
+  },
+  "analysis.qualityUnsupportedShort": {
+    "source": "质量不可用",
+    "params": {}
+  },
+  "analysis.qualityWorstBlock": {
+    "source": "最差块",
+    "params": {}
+  },
+  "analysis.qualityWorstFrameShort": {
+    "source": "最差帧",
+    "params": {}
+  },
+  "analysis.qualityWorstRangeShort": {
+    "source": "最差区间",
+    "params": {}
+  },
+  "analysis.qualityZoomWorstHint": {
+    "source": "放大到最低主观质量所在时间段",
+    "params": {}
+  },
   "analysis.queryFailed": {
     "source": "轨道 {slot} 查询失败：{error}",
     "params": {
@@ -1947,6 +2051,10 @@
       "count": "string | number",
       "slot": "string | number"
     }
+  },
+  "analysis.subjectiveQuality": {
+    "source": "主观质量",
+    "params": {}
   },
   "analysis.temporalLayer": {
     "source": "时间层级",
@@ -2320,6 +2428,70 @@
   },
   "bitstream.qtDepth": {
     "source": "QT 深度",
+    "params": {}
+  },
+  "bitstream.qualityCauseBlocking": {
+    "source": "块效应",
+    "params": {}
+  },
+  "bitstream.qualityCauseBlur": {
+    "source": "细节模糊",
+    "params": {}
+  },
+  "bitstream.qualityCausePumping": {
+    "source": "呼吸效应",
+    "params": {}
+  },
+  "bitstream.qualityCauseQuantization": {
+    "source": "重度量化",
+    "params": {}
+  },
+  "bitstream.qualityCauseStarvation": {
+    "source": "码率不足",
+    "params": {}
+  },
+  "bitstream.qualityDegradation": {
+    "source": "质量劣化",
+    "params": {}
+  },
+  "bitstream.qualityDegradedArea": {
+    "source": "劣化面积",
+    "params": {}
+  },
+  "bitstream.qualityDegradedOnly": {
+    "source": "仅看劣化块",
+    "params": {}
+  },
+  "bitstream.qualityGood": {
+    "source": "良好",
+    "params": {}
+  },
+  "bitstream.qualityHint": {
+    "source": "基于块级 QP、邻域块效应与码率分配的无参主观质量劣化热图",
+    "params": {}
+  },
+  "bitstream.qualityMild": {
+    "source": "轻度劣化",
+    "params": {}
+  },
+  "bitstream.qualityModerate": {
+    "source": "中度劣化",
+    "params": {}
+  },
+  "bitstream.qualityScore": {
+    "source": "主观评分",
+    "params": {}
+  },
+  "bitstream.qualitySevere": {
+    "source": "严重劣化",
+    "params": {}
+  },
+  "bitstream.qualitySevereShort": {
+    "source": "严重",
+    "params": {}
+  },
+  "bitstream.qualityWorstBlock": {
+    "source": "最差块",
     "params": {}
   },
   "bitstream.resourceLimit": {

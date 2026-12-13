@@ -16,13 +16,14 @@ import { installFloatingPanelAvoidance } from './floating-panels.ts';
 import { depthLabel, installFrameInspector, predictionLabel } from './analysis/picture-overlay/frame-inspector.ts';
 import { installBlockHoverCard, type BlockHoverTrack } from './analysis/picture-overlay/hover-card.ts';
 import { readInterFrame, type InterFrame } from './analysis/picture-overlay/inter-prediction.ts';
-import { bitBandColors, blockColor, qpGradient } from './analysis/picture-overlay/block-display.ts';
+import { analyzeBlockQuality, blockQualityAt } from '../../shared/analysis/bitstream/quality.ts';
+import { bitBandColors, blockColor, qpGradient, qualityGradient } from './analysis/picture-overlay/block-display.ts';
 import type { BlockFilter, Dimension, FillMode } from './analysis/picture-overlay/block-display.ts';
 import './bitstream-controls.css';
 
 type State = ReturnType<ReviewSession['getState']>;
-const modes = ['sizes', 'modes', 'qp', 'depth', 'bits'] as const;
-const modeIcons = { sizes: 'analysisOverlay', modes: 'shareNetwork', qp: 'gauge', depth: 'stack', bits: 'storage' } as const;
+const modes = ['sizes', 'modes', 'qp', 'depth', 'bits', 'quality'] as const;
+const modeIcons = { sizes: 'analysisOverlay', modes: 'shareNetwork', qp: 'gauge', depth: 'stack', bits: 'storage', quality: 'diagnostics' } as const;
 type InterRequest = { key: string; controller: AbortController; pending: Promise<InterFrame>; frame?: InterFrame; failed?: boolean };
 type Entry = {
   sourceId: string;
@@ -52,6 +53,7 @@ export function installBitstreamControls(session: ReviewSession, canvases: Recor
   const panel = $('analysis-overlay-panel'), trigger = $('toggle-analysis-overlay');
   let open = false, initialized = false, mode: Dimension = 'sizes', sizeFill = false, boundaries = true, labels = false, opacity = 75;
   let filter: BlockFilter | null = null;
+  let pendingDegradedFilter: { slot: Slot } | null = null;
   let hoverPointer: {slot: Slot; x: number; y: number} | null = null, hoverFrame = 0;
   const stages = new Map(SLOTS.map(slot => [slot, canvases[slot].closest<HTMLElement>('.frame-stage')!]));
   const drawingLayers = new Map(SLOTS.map(slot => [slot, stages.get(slot)!.querySelector('.drawing-layer')!]));
@@ -73,6 +75,7 @@ export function installBitstreamControls(session: ReviewSession, canvases: Recor
       <div id="bitstream-prediction-key" class="bitstream-legend" hidden></div>
       <div id="bitstream-qp-key" class="bitstream-legend" hidden><span></span><i></i><span></span></div>
       <div id="bitstream-bits-key" class="bitstream-legend" hidden><span></span><i></i><span></span></div>
+      <div id="bitstream-quality-key" class="bitstream-legend" hidden><span></span><i></i><span></span></div>
       <div class="bitstream-layer-buttons">
         <button id="bitstream-size-fill" type="button" aria-pressed="false">${icon('grid')}<span></span></button>
         <button id="bitstream-boundaries" type="button" aria-pressed="true">${icon('analysisOverlay')}<span></span></button>
@@ -120,6 +123,7 @@ export function installBitstreamControls(session: ReviewSession, canvases: Recor
     $('bitstream-prediction-key').hidden = mode !== 'modes';
     $('bitstream-qp-key').hidden = mode !== 'qp';
     $('bitstream-bits-key').hidden = mode !== 'bits';
+    $('bitstream-quality-key').hidden = mode !== 'quality';
     frameToggle.querySelector('span')!.textContent = t(msg('bitstream.frameDistribution', '当前帧 · {metric}分布'), {
       metric: mode === 'sizes' ? t(msg('bitstream.blockSize', '块尺寸')) : mode === 'qp' ? 'QP' : modeTitle(mode),
     });
@@ -128,6 +132,7 @@ export function installBitstreamControls(session: ReviewSession, canvases: Recor
     if (mode === next) return;
     opacityChoice.close();
     mode = next;
+    if (next !== 'quality') pendingDegradedFilter = null;
     inspector.setDimension(next);
     showSections(); updateDisplay();
   }
@@ -294,6 +299,7 @@ export function installBitstreamControls(session: ReviewSession, canvases: Recor
   }
   function supports(entry: Entry, value: Dimension) {
     if (value === 'depth') return !!entry.blockDepth;
+    if (value === 'quality') return entry.capabilities?.qp === 'ready';
     const key = value === 'sizes' ? 'blocks' : value;
     return entry.capabilities?.[key] === 'ready';
   }
@@ -314,6 +320,7 @@ export function installBitstreamControls(session: ReviewSession, canvases: Recor
     if (key === 'modes') return t(msg('bitstream.predictionTypes', '预测类型'));
     if (key === 'qp') return t(msg('bitstream.qp', 'QP 热图'));
     if (key === 'bits') return t(msg('bitstream.codedSize', '编码大小'));
+    if (key === 'quality') return t(msg('bitstream.qualityDegradation', '质量劣化'));
     return depthLabel();
   }
   function localize() {
@@ -344,6 +351,13 @@ export function installBitstreamControls(session: ReviewSession, canvases: Recor
     bitsKey.querySelector('i')!.style.background = `linear-gradient(to right,${bitBandColors.join(',')})`;
     const bitsButton = modeButtons.find(button => button.dataset.mode === 'bits')!;
     bitsButton.title = bitsKey.title;
+    const qualityKey = $('bitstream-quality-key'), qualityEnds = qualityKey.querySelectorAll('span');
+    qualityKey.title = t(msg('bitstream.qualityHint', '基于块级 QP、邻域块效应与码率分配的无参主观质量劣化热图'));
+    qualityEnds[0].textContent = t(msg('bitstream.qualityGood', '良好'));
+    qualityEnds[1].textContent = t(msg('bitstream.qualitySevere', '严重劣化'));
+    qualityKey.querySelector('i')!.style.background = qualityGradient;
+    const qualityButton = modeButtons.find(button => button.dataset.mode === 'quality')!;
+    qualityButton.title = qualityKey.title;
     $('bitstream-opacity-label').textContent = opacityLabel;
     $('bitstream-opacity').setAttribute('aria-label', opacityLabel);
     $('bitstream-boundaries').querySelector('span')!.textContent = edges;
@@ -368,6 +382,15 @@ export function installBitstreamControls(session: ReviewSession, canvases: Recor
       automatic(slot,entry);
       if (result?.confidence === 'exact') { entry.capabilities = result.capabilities; entry.blockDepth = result.blockDepth; }
       if(result && entry.enabled) entry.overlay?.setResult(result);
+      if (pendingDegradedFilter?.slot === slot && mode === 'quality' && result?.confidence === 'exact' && !state.playing && !state.busy) {
+        pendingDegradedFilter = null;
+        const summary = result.quality ?? analyzeBlockQuality(result).summary;
+        if (summary.state === 'ready' && (summary.degradedAreaRatio ?? 0) > 0) {
+          inspector.setFilter({ slot, picture: result, dimension: 'quality', key: 'degraded' });
+        } else {
+          inspector.clearFilter();
+        }
+      }
     }
     scheduleHover();
     if (!open) return;
@@ -432,7 +455,7 @@ export function installBitstreamControls(session: ReviewSession, canvases: Recor
       slot => cached(slot), slot => {
         const reason = session.getBitstreamAnalysisState(slot).reason;
         return entries.get(slot)?.message ?? (reason ? bitstreamReasonText(reason.code) : '');
-      });
+      }, (slot, frame) => session.bitstreamQualityTemporal(slot, frame.picture));
     opacityChoice.sync(String(opacity), `${+opacity.toFixed(1)}%`, entries.size > 0);
   }
   async function run(slot: Slot) {
@@ -486,10 +509,14 @@ export function installBitstreamControls(session: ReviewSession, canvases: Recor
       const point = hit && target?.enabled && track.visible ? track.slot === slot ? hit : target.overlay?.hitDisplacement(hit.displacement) : null;
       target?.overlay?.setHoveredBlock(boundaries ? point?.block ?? null : null);
       if (!point) continue;
-      const frame = point.block.mode === 'intra' ? null : cached(track.slot);
-      const request = frame?.confidence === 'exact' ? requestInter(track.slot, frame) : undefined;
+      const frame = cached(track.slot);
+      const interFrame = point.block.mode === 'intra' ? null : frame;
+      const request = interFrame?.confidence === 'exact' ? requestInter(track.slot, interFrame) : undefined;
+      const blockQuality = mode === 'quality' && frame?.confidence === 'exact'
+        ? blockQualityAt(frame, point.index, session.bitstreamQualityTemporal(track.slot, frame.picture)) : null;
       tracks.push({ slot: track.slot, name: track.name, block: point.block, depth: target?.blockDepth,
-        timeUs: session.getPresentedFrame(track.slot)?.normalizedMediaUs, interTools: request?.frame?.toolsAt(point.coded) });
+        timeUs: session.getPresentedFrame(track.slot)?.normalizedMediaUs, interTools: request?.frame?.toolsAt(point.coded),
+        quality: blockQuality ? { degradation: blockQuality.degradation, severity: blockQuality.severity, cause: blockQuality.cause } : null });
     }
     hoverCard.show(tracks, clientX, clientY);
   }
@@ -515,9 +542,22 @@ export function installBitstreamControls(session: ReviewSession, canvases: Recor
     if (hoverPointer?.slot === slot) hoverCard.hide();
     render();
   });
+  function inspectQuality(slot: Slot, options?: { filterDegraded?: boolean }) {
+    if (!lastState.tracks.some(track => track.slot === slot && !track.failure)) return;
+    initialized = true;
+    setVisibility(slot, true);
+    sections.get('quality')!.frame = true;
+    selectMode('quality');
+    inspector.selectSlot(slot);
+    pendingDegradedFilter = options?.filterDegraded ? { slot } : null;
+    setOpen(true);
+    const entry = entryFor(slot);
+    if (entry) automatic(slot, entry);
+    render();
+  }
   localize();
   return {
-    render, localize, setOpen,
+    render, localize, setOpen, inspectQuality,
     dispose() {
       stopModeResize(); clearHover(); offFrames(); floating.dispose(); life.abort(); opacityChoice.dispose();
       for (const slot of SLOTS) destroy(slot);

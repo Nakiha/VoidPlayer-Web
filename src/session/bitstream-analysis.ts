@@ -24,7 +24,7 @@ interface AnalysisHost {
   changed(): void;
 }
 type AnalysisTask = { intent: 'explicit' | 'automatic'; settled: Promise<void>; generation: number; controller?: AbortController; service?: BitstreamAnalysisService; state?: DeepAnalysisState; retainedStream?: DeepAnalysisState['stream']; result?:Promise<unknown> };
-type AnalysisQueries = Pick<BitstreamAnalysisService, 'queryDiagrams' | 'chartBounds' | 'queryChart' | 'cached'>;
+type AnalysisQueries = Pick<BitstreamAnalysisService, 'queryDiagrams' | 'chartBounds' | 'queryChart' | 'qualityTemporalAt' | 'cached'>;
 
 /** Owns admission, per-track task cancellation and completion; never frames. */
 export class BitstreamSessionCoordinator {

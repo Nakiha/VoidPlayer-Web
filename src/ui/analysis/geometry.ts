@@ -497,3 +497,42 @@ export function floatingAvoidanceShift(
   const roomBelow = Math.max(0, viewportHeight - margin - rect.top - rect.height), roomAbove = Math.max(0, rect.top - margin);
   return roomBelow >= roomAbove ? Math.min(down, roomBelow) : Math.max(up, -roomAbove);
 }
+
+export interface QualityYBounds { min: number; max: number }
+
+/** Adaptive 0–100 Y-axis bounds shared across visible quality tracks so curves stay legible without magnifying tiny noise. */
+export function computeQualityYBounds(minScore: number, maxScore: number): QualityYBounds {
+  const loRaw = Math.max(0, Math.min(100, Number.isFinite(minScore) ? minScore : 0));
+  const hiRaw = Math.max(loRaw, Math.min(100, Number.isFinite(maxScore) ? maxScore : 100));
+  const rawSpan = hiRaw - loRaw;
+  const step = rawSpan <= 25 ? 5 : 10;
+  const pad = Math.max(step * 0.6, rawSpan * 0.14);
+  let min = Math.max(0, Math.floor((loRaw - pad) / step) * step);
+  let max = Math.min(100, Math.ceil((hiRaw + pad) / step) * step);
+  const minSpan = 20;
+  if (max - min < minSpan) {
+    const mid = (loRaw + hiRaw) / 2;
+    min = Math.max(0, Math.floor((mid - minSpan / 2) / 5) * 5);
+    max = Math.min(100, min + minSpan);
+    if (max - min < minSpan) min = Math.max(0, max - minSpan);
+  }
+  if ((max - min) % 10 !== 0) {
+    const canRaise = max + 5 <= 100, canLower = min - 5 >= 0;
+    if (canRaise && (!canLower || (max + 5) % 10 === 0)) max += 5;
+    else if (canLower) min -= 5;
+    else if (canRaise) max += 5;
+  }
+  if (max - min >= 75) return { min: 0, max: 100 };
+  return { min, max };
+}
+
+/** Evenly spaced Y-axis ticks guaranteeing legible vertical spacing across compact and tall quality plots. */
+export function qualityAxisTicks(bounds: QualityYBounds, plotHeight: number): number[] {
+  const { min, max } = bounds;
+  if (max <= min) return [max];
+  const span = max - min;
+  const maxLabels = Math.max(2, Math.floor(plotHeight / 20) + 1);
+  if (maxLabels >= 5 && span % 20 === 0) return [max, min + span * 0.75, min + span * 0.5, min + span * 0.25, min];
+  if (maxLabels >= 3) return [max, (min + max) / 2, min];
+  return [max, min];
+}

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { groupSamples } from '../../shared/analysis/metadata/grouping.ts';
-import { canLayoutRaw, layoutMergedSamples, layoutMergedBuckets, pickGlyph, valueToY, sampleBarWidth, chartBarWidth, referenceNodeRadius, paddedChartDomain, containerChartColumn, layoutAnalysisCards, floatingAvoidanceShift } from '../../src/ui/analysis/geometry.ts';
+import { canLayoutRaw, layoutMergedSamples, layoutMergedBuckets, pickGlyph, valueToY, sampleBarWidth, chartBarWidth, referenceNodeRadius, paddedChartDomain, containerChartColumn, layoutAnalysisCards, floatingAvoidanceShift, computeQualityYBounds, qualityAxisTicks } from '../../src/ui/analysis/geometry.ts';
 import type { Slot } from '../../shared/review/model.ts';
 
 const mediaBySlot = new Map<Slot, { mediaId: string; sourceVersion: string; indexRevision: number }>([
@@ -359,4 +359,29 @@ test('current chart honors merged/rows preferences for three sparse tracks witho
     assert.deepEqual(dts.sampleGlyphs!.flatMap(g=>g.stackedIds).sort(),expected.filter(id=>id!==missing));
   }
   assert.equal(JSON.stringify([...results]),before,'chart projection leaves query ordering and clock facts intact');
+});
+
+test('computeQualityYBounds and qualityAxisTicks zoom to visible score bands without colliding ticks', () => {
+  const highBand = computeQualityYBounds(73.9, 86.3);
+  assert.deepEqual(highBand, { min: 70, max: 90 });
+  assert.deepEqual(qualityAxisTicks(highBand, 60), [90, 80, 70]);
+  assert.deepEqual(qualityAxisTicks(highBand, 36), [90, 70]);
+  assert.deepEqual(qualityAxisTicks(highBand, 120), [90, 85, 80, 75, 70]);
+
+  const ceilingFlat = computeQualityYBounds(95.2, 97.4);
+  assert.deepEqual(ceilingFlat, { min: 80, max: 100 });
+  assert.deepEqual(qualityAxisTicks(ceilingFlat, 64), [100, 90, 80]);
+
+  const wideDrop = computeQualityYBounds(34, 92);
+  assert.deepEqual(wideDrop, { min: 0, max: 100 });
+  assert.deepEqual(qualityAxisTicks(wideDrop, 60), [100, 50, 0]);
+  assert.deepEqual(qualityAxisTicks(wideDrop, 120), [100, 75, 50, 25, 0]);
+
+  const mediumDrop = computeQualityYBounds(42, 84);
+  assert.deepEqual(mediumDrop, { min: 30, max: 90 });
+  assert.deepEqual(qualityAxisTicks(mediumDrop, 60), [90, 60, 30]);
+
+  const floorBand = computeQualityYBounds(12, 48);
+  assert.equal(floorBand.min, 0);
+  assert.ok(floorBand.max >= 50 && (floorBand.max - floorBand.min) % 10 === 0);
 });

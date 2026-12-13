@@ -1,7 +1,9 @@
 import type { AnalysisBlock, BlockDepth } from '../../../../shared/analysis/bitstream/contract.ts';
+import type { QualityCause, QualitySeverity } from '../../../../shared/analysis/bitstream/quality.ts';
 import { formatTime } from '../../../../shared/review/model.ts';
 import type { Slot } from '../../../../shared/review/model.ts';
 import { msg, t } from '../../../i18n.ts';
+import { qualityCauseText, qualitySeverityText } from '../../bitstream-reasons.ts';
 import { analysisMetricValue, analysisTrackBadge } from '../card.ts';
 import { depthLabel, predictionLabel } from './frame-inspector.ts';
 
@@ -12,6 +14,7 @@ export interface BlockHoverTrack {
   block: Readonly<AnalysisBlock>;
   depth?: BlockDepth;
   interTools?: readonly string[];
+  quality?: { degradation: number; severity: QualitySeverity; cause: QualityCause } | null;
 }
 
 function createTrackDetails(slot: Slot) {
@@ -33,7 +36,10 @@ function createTrackDetails(slot: Slot) {
     </dl>
     <div class="bitstream-hit-coding" hidden>
       <span data-label="coding"></span><span data-field="bits"></span><span data-field="kib"></span>
-    </div>`;
+    </div>
+    <dl class="bitstream-hit-line bitstream-hit-quality" hidden>
+      <div><dt data-label="quality"></dt><dd data-field="quality"></dd></div>
+    </dl>`;
   const select = (selector: string) => element.querySelector<HTMLElement>(selector)!;
   select('.bitstream-hit-heading').prepend(analysisTrackBadge(slot));
   const name = select('.analysis-card-track-name'), time = select('time');
@@ -42,6 +48,7 @@ function createTrackDetails(slot: Slot) {
   const qp = select('[data-field=qp]'), depth = select('[data-field=depth]'), depthTitle = select('[data-label=depth]');
   const depthPair = select('[data-depth]'), coding = select('.bitstream-hit-coding');
   const bits = select('[data-field=bits]'), kib = select('[data-field=kib]');
+  const qualityRow = select('.bitstream-hit-quality'), qualityValue = select('[data-field=quality]');
   let previousBits: number | undefined;
   let previousTools: readonly string[] | undefined;
   const updateText = (node: HTMLElement, value: string) => { if (node.textContent !== value) node.textContent = value; };
@@ -51,6 +58,7 @@ function createTrackDetails(slot: Slot) {
     select('[data-label=size]').textContent = t(msg('bitstream.blockSize', '块尺寸'));
     select('[data-label=prediction]').textContent = t(msg('bitstream.predictionTypes', '预测类型'));
     select('[data-label=coding]').textContent = t(msg('bitstream.estimatedCodedSize', '估算编码大小'));
+    select('[data-label=quality]').textContent = t(msg('bitstream.qualityDegradation', '质量劣化'));
   }
 
   function update(track: BlockHoverTrack) {
@@ -80,6 +88,12 @@ function createTrackDetails(slot: Slot) {
       previousBits = block.bits;
       bits.textContent = `${block.bits} bit · ${block.bits / 8} B`;
       analysisMetricValue(kib, (block.bits / 8192).toFixed(4), 'KiB');
+    }
+    qualityRow.hidden = !track.quality;
+    if (track.quality) {
+      const q = track.quality;
+      const suffix = q.cause !== 'none' ? ` · ${qualityCauseText(q.cause)}` : '';
+      updateText(qualityValue, `${q.degradation.toFixed(1)} · ${qualitySeverityText(q.severity)}${suffix}`);
     }
   }
 

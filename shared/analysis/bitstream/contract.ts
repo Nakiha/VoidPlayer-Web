@@ -2,6 +2,8 @@ import { ANNEX_B_PACKET_BUILD } from '../../media/indexing/annex-b-index.ts';
 import { isPredictionProduct } from './predictions.ts';
 import { parseMediaIndexIdentity } from "../../media/indexing/media-index-identity.ts";
 import { validateDiagram, validateContainerHeader } from "./diagram-validation.ts";
+import { validatePictureQuality } from './quality.ts';
+import type { PictureQualitySummary } from './quality.ts';
 import type { FrameDescription } from "../../media/frame-description.ts";
 import { AnalysisFailure, ANALYSIS_REASON_CODES } from "./failure.ts";
 import type { AnalysisReasonCode } from "./failure.ts";
@@ -91,6 +93,8 @@ export interface AnalysisResult {
   containerHeader?: import("./diagrams.ts").ContainerHeader;
   nalus?: import("./diagrams.ts").NaluRecord[];
   references?: import("./diagrams.ts").PictureReferences;
+  /** Deterministic per-picture NR subjective quality summary from validated blocks. */
+  quality?: PictureQualitySummary;
   /** Optional storage grouping; independent of decoder/reference lifetime. */
   gop?: AnalysisGop;
   schema: 1;
@@ -286,6 +290,12 @@ export function validateMetadata(result: Omit<AnalysisResult, "blocks">): void {
       (result.capabilities.qp === 'ready' && result.qp.bitDepth !== 8 &&
         !(result.codec === 'hevc' && result.qp.bitDepth === 10 && result.qp.mean !== null && result.qp.mean >= 1)) ||
       (result.capabilities.qp !== 'ready' && result.qp.mean !== null)) throw new Error('Invalid analysis capabilities/QP');
+  if (result.quality !== undefined) {
+    validatePictureQuality(result.quality, result.width, result.height);
+    if (result.quality.state === 'ready' && (result.confidence !== 'exact' || result.capabilities.qp !== 'ready')) {
+      throw new Error('Ready picture quality requires exact blocks and QP');
+    }
+  }
   if (!result.metrics || Object.values(result.metrics).some(n => !Number.isFinite(n) || n < 0)) throw new Error('Invalid analysis metrics');
 }
 export function validateResult(result: AnalysisResult): void {

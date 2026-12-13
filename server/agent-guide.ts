@@ -15,6 +15,7 @@ serve the APIs. The remote player requires HTTPS for browser decoding.
 - [Runtime capabilities](/api/agent): implemented, enabled and ready are separate.
 - [Task catalog](/api/agent/tasks): fetch one task, then one operation at a time.
 - [Find media, inspect cached metadata and query indexes](${AGENT_TASKS.library})
+- [Trigger and query streaming bitstream NR analysis](${AGENT_TASKS.bitstream})
 - [Implement a read-only storage provider](/agent/media-provider.md)
 - [Identity and ABI URI state](${AGENT_TASKS.state})
 - [Write annotations and follow operations](${AGENT_TASKS.annotations})
@@ -311,6 +312,53 @@ these errors by clearing caches, changing settings, triggering scans or uploadin
 logs. Names/client labels remain attribution, not access credentials.
 `;
 
+const bitstream = `# Bitstream analysis and streaming NR subjective quality
+
+All endpoints require a version-pinned media entry from GET /api/library/browse.
+Read endpoints (GET/HEAD) never start decode or indexing work. Write triggers
+(POST/DELETE) require matching Origin and X-VoidPlayer-Action: bitstream-analysis.
+No browser session or identity cookie is required.
+
+1. Inspect capabilities and algorithm metadata:
+   GET /api/media/ID/bitstream-analysis/capabilities?v=VERSION
+
+2. Trigger streaming NR subjective quality analysis (algorithm: bitstream-nr-v2):
+   POST /api/media/ID/bitstream-analysis/quality?v=VERSION
+   Body: {} (optional: {window:{startUs,endUs,axis}, wait:true, waitMs:15000, worstLimit:10})
+   Returns 200 with persisted report if already cached or completed within waitMs,
+   or 202 with jobId, progress and links while running in the server pool.
+   Concurrent triggers for the same media version and window are deduplicated, and
+   all per-picture summaries are persisted in the shared bitstream analysis cache.
+
+3. Poll or query persisted results (strictly read-only):
+   GET /api/media/ID/bitstream-analysis/quality?v=VERSION
+   GET /api/media/ID/bitstream-analysis/quality?v=VERSION&view=frames&maxScore=65&sort=score&limit=50
+   GET /api/media/ID/bitstream-analysis/quality?v=VERSION&view=frames&minPumping=20&sort=pumping&limit=50
+   GET /api/bitstream-analysis/quality-jobs/JOB_ID
+   Optional filters on view=frames: startUs, endUs (normalized PTS microseconds),
+   maxScore (0-100), minDegradedArea (0-1), minPumping (0-100),
+   sort=pts|score|degradedArea|pumping, offset, limit.
+
+4. Inspect block-level degradation and breathing locations/causes for any picture:
+   POST /api/media/ID/bitstream-analysis/quality/blocks?v=VERSION
+   Body: {au: 42, minSeverity: "moderate", cause?: "quantization"|"blocking"|"blur"|"starvation"|"pumping", limit: 100}
+   GET /api/media/ID/bitstream-analysis/quality/blocks?v=VERSION&au=42&cause=pumping (cached read-only)
+
+5. Cancel a running quality job:
+   DELETE /api/media/ID/bitstream-analysis/quality?v=VERSION
+   DELETE /api/bitstream-analysis/quality-jobs/JOB_ID
+
+Example:
+
+    curl -fsS -X POST "$BASE/api/media/$ID/bitstream-analysis/quality?v=$VERSION" \\
+      -H "Origin: $BASE" -H "X-VoidPlayer-Action: bitstream-analysis" \\
+      -H "Content-Type: application/json" -d '{"wait":true,"waitMs":20000}'
+    curl -fsS "$BASE/api/media/$ID/bitstream-analysis/quality?v=$VERSION&view=frames&maxScore=65&sort=score&limit=20"
+    curl -fsS -X POST "$BASE/api/media/$ID/bitstream-analysis/quality/blocks?v=$VERSION" \\
+      -H "Origin: $BASE" -H "X-VoidPlayer-Action: bitstream-analysis" \\
+      -H "Content-Type: application/json" -d '{"au":0,"minSeverity":"moderate","limit":50}'
+`;
+
 export const AGENT_DOCUMENTS: Readonly<Record<string, string>> = {
   '/agent/media-provider.openapi.json': JSON.stringify(providerSchema),
   '/agent/media-provider.md': `# Implementing a read-only media root
@@ -321,7 +369,7 @@ Add {"id":"private","provider":{"endpoint":"http://127.0.0.1:5191"}} to mediaRoo
 Open a real MP4 and seek after indexing. Incomplete directory traversals retain prior entries. Every byte request must enforce the indexed revision and stop upstream I/O on disconnect.
 `,
   '/llms.txt': AGENT_GUIDE, '/agent.md': introduction,
-  [AGENT_TASKS.library]: library, [AGENT_TASKS.state]: state,
+  [AGENT_TASKS.library]: library, [AGENT_TASKS.bitstream]: bitstream, [AGENT_TASKS.state]: state,
   [AGENT_TASKS.annotations]: annotations,
   [AGENT_TASKS.liveSession]: liveSession, [AGENT_TASKS.errors]: errors,
   ...Object.fromEntries(AGENT_OPERATIONS.map(operation => [`/agent/operations/${operation.id}.md`,

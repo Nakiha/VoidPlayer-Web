@@ -16,7 +16,7 @@ export function analysisTrackBadge(slot: Slot | undefined, color?: string) {
 
 /** Shared detail structure; embedding changes the header, never the content layout. */
 export function analysisDetailTable(options: {
-  kind: 'nalu' | 'references'; valueColumns: number; aggregated: boolean;
+  kind: 'nalu' | 'references' | 'quality'; valueColumns: number; aggregated: boolean;
   header?: { time: string; slot?: Slot };
 }) {
   const table = document.createElement('table'); table.className = 'fl-grid analysis-detail-grid';
