@@ -395,7 +395,7 @@ input[type=range]::-moz-range-thumb { width: 0; height: var(--timeline-pin-heigh
 .subtrack-columns, .track-lane, .transport { user-select: none; }
 
 .transport > .icon-button { background: transparent; }
-.start-panel { position: relative; z-index: 1; width: min(var(--start-panel-width, 680px), calc(100% - 48px)); margin: 0 auto; display: flex; flex-direction: column; gap: var(--space-3); align-items: stretch; min-height: 0; flex: 1; container: start-panel / inline-size; }
+.start-panel { position: relative; width: min(var(--start-panel-width, 680px), calc(100% - 48px)); margin: 0 auto; display: flex; flex-direction: column; gap: var(--space-3); align-items: stretch; min-height: 0; flex: 1; container: start-panel / inline-size; }
 .start-resize { position: absolute; top: 8px; bottom: 8px; width: 24px; overflow: hidden; cursor: ew-resize; touch-action: none; z-index: 1; }
 .start-resize[data-edge=left] { left: -24px; }
 .start-resize[data-edge=right] { right: -24px; }
@@ -453,9 +453,7 @@ input[type=range]::-moz-range-thumb { width: 0; height: var(--timeline-pin-heigh
 .start-library-empty { display: flex; flex-direction: column; align-items: center; gap: var(--space-3); color: var(--text-secondary); font-size: var(--text-ui); font-weight: 500; text-align: center; }
 .start-library-empty svg { width: 36px; height: 36px; color: var(--text-subtle); }
 #start-panel[data-recovery-pending] :is(#start-workspace-recovery, .start-library-viewport) { visibility: hidden; }
-#empty-A { isolation: isolate; align-self: stretch; flex: 1; width: 100%; min-height: 0; max-height: 100%; overflow: auto; padding: var(--space-4) var(--space-5) 0; justify-content: flex-start; }
-.welcome-snow { position: absolute; inset: 0; z-index: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
-@media (prefers-contrast: more) { .welcome-snow { opacity: .45; } }
+#empty-A { align-self: stretch; flex: 1; width: 100%; min-height: 0; max-height: 100%; overflow: auto; padding: var(--space-4) var(--space-5) 0; justify-content: flex-start; }
 
 .recover-view { position: absolute; top: 50%; transform: translate(-50%, -50%); z-index: 4; background: var(--preview-fill); color: var(--text-secondary); box-shadow: var(--control-shadow); white-space: nowrap; max-width: calc(100% - 16px); font-size: var(--text-sm); }
 

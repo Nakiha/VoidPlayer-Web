@@ -146,7 +146,6 @@
     "src/ui/viewport-chrome.ts",
     "src/ui/viewport-gestures.ts",
     "src/ui/viewport-trace.ts",
-    "src/ui/welcome-snow.ts",
     "src/ui/workbench.ts",
     "src/ui/workbench/coding-features.ts",
     "src/ui/workbench/shared.ts",

@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { BASE_COLORS, customAccent, normalizeAccent, customTheme } from '../../src/ui/appearance.ts';
-import { WelcomeSnowField } from '../../src/ui/welcome-snow.ts';
 
 test('custom accent input accepts hex and leaves invalid values unapplied', () => {
   assert.equal(normalizeAccent(' #aBc '), '#aabbcc');
@@ -38,44 +37,4 @@ test('custom base palettes keep reading layers and accent selections readable fo
     }
   }
   for (const bad of ['red', '#oops', 'url(x)', '']) assert.equal(customTheme(bad), null);
-});
-
-test('welcome snow field stays bounded, tapers at edges, accumulates naturally and survives resize', () => {
-  const snow = new WelcomeSnowField(42);
-  snow.resize(0, 0);
-  assert.equal(snow.count, 0);
-  assert.equal(snow.cols, 0);
-
-  snow.resize(960, 640);
-  assert.ok(snow.count >= 32 && snow.count <= 84, `bounded flake budget: ${snow.count}`);
-  assert.ok(snow.driftAt(0) < 0.5 && snow.driftAt(960) < 0.5, 'snowbank tapers smoothly at edges');
-  const initialMid = snow.driftAt(480);
-  assert.ok(initialMid > 1.5 && initialMid < snow.maxDrift, `seeded baseline drift: ${initialMid}`);
-  let initialSum = 0;
-  for (let i = 0; i < snow.cols; i++) initialSum += snow.drift[i];
-  const initialMean = initialSum / snow.cols;
-
-  // Simulate ~40 seconds of gentle snowfall at 30 fps.
-  for (let i = 0; i < 1200; i++) snow.step(1 / 30);
-  let peak = 0;
-  let sum = 0;
-  for (let i = 0; i < snow.cols; i++) {
-    const v = snow.drift[i];
-    assert.ok(Number.isFinite(v) && v >= 0 && v <= snow.maxDrift + 1e-4, `drift[${i}]=${v} stays within cap`);
-    if (v > peak) peak = v;
-    sum += v;
-  }
-  const meanAfter = sum / snow.cols;
-  assert.ok(meanAfter > initialMean + 0.6, `accumulated snow grows over time (${initialMean.toFixed(2)} -> ${meanAfter.toFixed(2)})`);
-  assert.ok(peak <= snow.maxDrift + 1e-4, `peak drift stays bounded (${peak.toFixed(2)} <= ${snow.maxDrift})`);
-
-  const beforeResizeMid = snow.driftAt(480);
-  // Repeated horizontal resizes (e.g. toggling sidebars) must preserve snowdrift height.
-  for (const w of [720, 960, 680, 960]) snow.resize(w, 640);
-  assert.ok(snow.driftAt(480) > beforeResizeMid * 0.9, `horizontal resize preserves snowdrift height (${beforeResizeMid.toFixed(2)} -> ${snow.driftAt(480).toFixed(2)})`);
-
-  snow.resize(480, 400);
-  assert.ok(snow.count >= 32 && snow.count <= 84);
-  assert.ok(snow.driftAt(240) > 1 && snow.driftAt(240) <= snow.maxDrift + 1e-4);
-  assert.ok(snow.driftAt(0) < 0.5 && snow.driftAt(480) < 0.5);
 });
