@@ -306,6 +306,7 @@ export function installWelcomeSnow(host: HTMLElement, canvas: HTMLCanvasElement,
   let palette = paletteFor(dark);
   let driftGradient: CanvasGradient | null = null;
   let rafId = 0;
+  let syncFrame = 0;
   let lastFrame = 0;
   let lastDraw = 0;
 
@@ -332,10 +333,10 @@ export function installWelcomeSnow(host: HTMLElement, canvas: HTMLCanvasElement,
     const w = host.clientWidth, h = host.clientHeight;
     const nextDpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
     const changed = field.resize(w, h) || nextDpr !== dpr;
-    if (!changed) return;
     dpr = nextDpr;
     const bw = Math.max(1, Math.round(field.width * dpr));
     const bh = Math.max(1, Math.round(field.height * dpr));
+    if (!changed && canvas.width === bw && canvas.height === bh && driftGradient) return;
     if (canvas.width !== bw || canvas.height !== bh) {
       canvas.width = bw;
       canvas.height = bh;
@@ -344,62 +345,50 @@ export function installWelcomeSnow(host: HTMLElement, canvas: HTMLCanvasElement,
     rebuildGradient();
   }
 
+  function releaseSurface() {
+    if (canvas.width || canvas.height) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+    driftGradient = null;
+  }
+
   function draw() {
     const w = field.width, h = field.height;
-    if (w < 32 || h < 32) return;
+    if (w < 32 || h < 32 || !canvas.width || !canvas.height) return;
     ctx!.clearRect(0, 0, w, h);
 
-    // 1. Background snowfall (zero shadowBlur; lightweight halo only for ~15% near flakes).
+    // 1. Background snowfall batched by depth tier (4–6 draw calls/frame instead of per-flake fills).
     const fx = field.fx, fy = field.fy, fr = field.fr, falpha = field.falpha;
     const count = field.count;
+    const tau = Math.PI * 2;
+    const batch = (style: string, alpha: number, minA: number, maxA: number, radiusScale: number, radiusAdd: number, minR: number) => {
+      ctx!.fillStyle = style;
+      ctx!.globalAlpha = alpha;
+      ctx!.beginPath();
+      let drawn = false;
+      for (let i = 0; i < count; i++) {
+        const a = falpha[i], r0 = fr[i];
+        if (a < minA || a >= maxA || r0 < minR) continue;
+        const x = fx[i], y = fy[i];
+        if (y < 6 || y > h - field.driftAt(x) - 2) continue;
+        const r = r0 * radiusScale + radiusAdd;
+        ctx!.moveTo(x + r, y);
+        ctx!.arc(x, y, r, 0, tau);
+        drawn = true;
+      }
+      if (drawn) ctx!.fill();
+    };
     if (palette.dark) {
-      ctx!.fillStyle = palette.flakeRim;
-      for (let i = 0; i < count; i++) {
-        const r = fr[i];
-        if (r < 1.95) continue;
-        const y = fy[i];
-        const surface = h - field.driftAt(fx[i]);
-        const fade = Math.min(y < 28 ? Math.max(0, y / 28) : 1, surface - y < 10 ? Math.max(0, (surface - y) / 10) : 1);
-        if (fade <= 0.02) continue;
-        ctx!.globalAlpha = falpha[i] * fade * 0.22;
-        ctx!.beginPath();
-        ctx!.arc(fx[i], y, r * 2.05, 0, Math.PI * 2);
-        ctx!.fill();
-      }
-      ctx!.fillStyle = palette.flakeCore;
-      for (let i = 0; i < count; i++) {
-        const y = fy[i];
-        const surface = h - field.driftAt(fx[i]);
-        const fade = Math.min(y < 28 ? Math.max(0, y / 28) : 1, surface - y < 10 ? Math.max(0, (surface - y) / 10) : 1);
-        if (fade <= 0.02) continue;
-        ctx!.globalAlpha = falpha[i] * fade;
-        ctx!.beginPath();
-        ctx!.arc(fx[i], y, fr[i], 0, Math.PI * 2);
-        ctx!.fill();
-      }
+      batch(palette.flakeRim, 0.18, 0, 2, 2.05, 0, 1.95);
+      batch(palette.flakeCore, 0.34, 0, 0.45, 1, 0, 0);
+      batch(palette.flakeCore, 0.58, 0.45, 0.72, 1, 0, 0);
+      batch(palette.flakeCore, 0.84, 0.72, 2, 1, 0, 0);
     } else {
-      ctx!.fillStyle = palette.flakeRim;
-      for (let i = 0; i < count; i++) {
-        const y = fy[i];
-        const surface = h - field.driftAt(fx[i]);
-        const fade = Math.min(y < 28 ? Math.max(0, y / 28) : 1, surface - y < 10 ? Math.max(0, (surface - y) / 10) : 1);
-        if (fade <= 0.02) continue;
-        ctx!.globalAlpha = falpha[i] * fade * 0.56;
-        ctx!.beginPath();
-        ctx!.arc(fx[i], y, fr[i] + 0.75, 0, Math.PI * 2);
-        ctx!.fill();
-      }
-      ctx!.fillStyle = palette.flakeCore;
-      for (let i = 0; i < count; i++) {
-        const y = fy[i];
-        const surface = h - field.driftAt(fx[i]);
-        const fade = Math.min(y < 28 ? Math.max(0, y / 28) : 1, surface - y < 10 ? Math.max(0, (surface - y) / 10) : 1);
-        if (fade <= 0.02) continue;
-        ctx!.globalAlpha = Math.min(0.96, falpha[i] * fade * 1.15);
-        ctx!.beginPath();
-        ctx!.arc(fx[i], y, fr[i], 0, Math.PI * 2);
-        ctx!.fill();
-      }
+      batch(palette.flakeRim, 0.28, 0, 0.45, 1, 0.75, 0);
+      batch(palette.flakeRim, 0.42, 0.45, 2, 1, 0.75, 0);
+      batch(palette.flakeCore, 0.52, 0, 0.45, 1, 0, 0);
+      batch(palette.flakeCore, 0.88, 0.45, 2, 1, 0, 0);
     }
 
     // 2. Smooth organic bottom snowdrift contour (with rounded left/right edge tapers).
@@ -461,8 +450,8 @@ export function installWelcomeSnow(host: HTMLElement, canvas: HTMLCanvasElement,
   }
 
   function sync() {
-    if (signal.aborted) { stop(); return; }
-    if (!isActive()) { stop(); return; }
+    if (signal.aborted) { stop(); releaseSurface(); return; }
+    if (!isActive()) { stop(); releaseSurface(); return; }
     resizeCanvas();
     dark = isDarkSurface(host);
     palette = paletteFor(dark);
@@ -480,7 +469,16 @@ export function installWelcomeSnow(host: HTMLElement, canvas: HTMLCanvasElement,
     }
   }
 
-  const resizeObserver = new ResizeObserver(sync);
+  function scheduleSync() {
+    if (syncFrame || signal.aborted) return;
+    // Defer canvas backing-store writes outside ResizeObserver delivery to avoid WebKit's notification loop.
+    syncFrame = requestAnimationFrame(() => {
+      syncFrame = 0;
+      if (!signal.aborted) sync();
+    });
+  }
+
+  const resizeObserver = new ResizeObserver(scheduleSync);
   resizeObserver.observe(host);
 
   const hiddenObserver = new MutationObserver(sync);
@@ -493,10 +491,12 @@ export function installWelcomeSnow(host: HTMLElement, canvas: HTMLCanvasElement,
   motion.addEventListener('change', sync, { signal });
   signal.addEventListener('abort', () => {
     stop();
+    cancelAnimationFrame(syncFrame);
+    syncFrame = 0;
     resizeObserver.disconnect();
     hiddenObserver.disconnect();
     themeObserver.disconnect();
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    releaseSurface();
   }, { once: true });
 
   sync();
