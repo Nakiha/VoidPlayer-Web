@@ -435,20 +435,24 @@ export async function verifyOfflinePlayer(browser, engine, staticDir) {
       await parallel.evaluate(url => import(url).then(() => true), '/' + lazy);
       await writeFile(lazyFile, lazyBytes);
       await parallel.close();
-      // Use the regular update button. Clear the same-tab preference cache to exercise the workspace handoff itself.
-      await offline.route('**/api/health', async route => {
-        const response = await route.fetch();
-        await route.fulfill({ response, json: { ...await response.json(), frontendBuildId: nextBuild } });
-      });
-      await offline.evaluate(() => {
+      // Use the regular update button. Keep the /api/health override in page fetch
+      // instead of Chromium CDP Fetch.enable, which can stall after closing a SW-controlled sibling page.
+      await offline.evaluate(nextBuild => {
+        const originalFetch = window.fetch.bind(window);
+        window.fetch = async (resource, ...args) => {
+          const response = await originalFetch(resource, ...args);
+          if (new URL(resource instanceof Request ? resource.url : resource, location.href).pathname === '/api/health' && response.ok) {
+            return Response.json({ ...await response.json(), frontendBuildId: nextBuild }, { status: response.status });
+          }
+          return response;
+        };
         for (const key of Object.keys(sessionStorage)) if (key.startsWith('voidplayer.enhancement-preferences.')) sessionStorage.removeItem(key);
         window.dispatchEvent(new Event('focus'));
-      });
+      }, nextBuild);
       await offline.locator('#server-update').click();
       await offline.locator('meta[name=next-build]').waitFor({ state: 'attached' });
       await offline.waitForFunction(() => window.voidPlayer?.getState().tracks.filter(track => track.frame).length === 2 &&
         !document.getElementById('app').hasAttribute('data-workspace-opening'), null, { timeout: 45000 });
-      await offline.unroute('**/api/health');
       assert.equal(await offline.evaluate(() => window.voidPlayer.getState().positionUs), next);
       assert.equal(await offline.evaluate(() => sessionStorage.getItem('voidplayer.update-state.v1')), null);
       await offline.locator('#toggle-super-resolution').click();
