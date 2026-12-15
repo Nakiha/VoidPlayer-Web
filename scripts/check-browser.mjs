@@ -2719,6 +2719,7 @@ try {
     await firstRow.click();
     await page.waitForFunction(() => window.voidPlayer.getState().tracks.length === 2);
     await browseLibrary(page);
+    await page.waitForFunction(() => document.querySelectorAll('#library-recents .source-thumb img[data-thumb-decoded="true"]').length === 2);
     for (const [width, detail] of [[420,'full'],[270,'minutes'],[240,'minutes'],[180,'hidden'],[420,'full']]) {
       await page.locator('#sources-panel').evaluate((el,width) => {el.style.width = `${width}px`;}, width);
       const columns = await page.locator('#library-recents .source-meta-columns').evaluateAll(rows => rows.map(row => {

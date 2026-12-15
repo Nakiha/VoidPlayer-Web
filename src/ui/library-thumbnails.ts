@@ -39,7 +39,8 @@ export function installLibraryThumbnails(lists: HTMLElement[], signal: AbortSign
       if (item.library?.storage === 'provider' || !version || (item.library?.state && item.library.state!=='ready')) return;
       const key = serverCacheKey({mediaId:id,mediaVersion:version});
       row.dataset.thumbnailKey = key;
-      row.prepend(makeThumbBox(key,thumbnailImageUrl(id,version)));
+      const live = getLiveObjectUrl(key);
+      row.prepend(makeThumbBox(key, live ?? thumbnailImageUrl(id,version)));
       return;
     }
     const key = localCacheKey(item.name,item.size,item.lastModified);
