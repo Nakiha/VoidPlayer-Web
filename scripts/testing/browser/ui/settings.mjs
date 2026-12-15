@@ -142,6 +142,18 @@ await withBrowserFixture({ caseName: 'settings', engine: name, pageOptions: { vi
  assert.equal(await page.locator('#settings-tab-annotations, #settings-pane-annotations, #annotation-space-choice, #annotation-space-create, #annotation-publish').count(),0,'legacy recovery page is removed');
  assert.equal(await page.locator('#settings [role=tab]:visible').count(),8);
  assert.equal(await page.locator('#chart-hover-style').innerText(),'合并显示');
+ assert.equal(await page.locator('#audio-playback-behavior').innerText(),'记住上次设置');
+ await page.locator('#audio-playback-behavior').click();
+ await page.locator('#audio-playback-behavior-menu [data-value="on"]').click();
+ assert.equal(await page.locator('#audio-playback-behavior').innerText(),'默认开启');
+ assert.equal(await page.evaluate(()=>localStorage.getItem('voidplayer.audio-playback-behavior')),'on');
+ await page.locator('#audio-playback-behavior').click();
+ await page.locator('#audio-playback-behavior-menu [data-value="off"]').click();
+ assert.equal(await page.locator('#audio-playback-behavior').innerText(),'默认关闭');
+ assert.equal(await page.evaluate(()=>localStorage.getItem('voidplayer.audio-playback-behavior')),'off');
+ await page.locator('#audio-playback-behavior').click();
+ await page.locator('#audio-playback-behavior-menu [data-value="remember"]').click();
+ assert.equal(await page.locator('#audio-playback-behavior').innerText(),'记住上次设置');
  assert.equal(await page.locator('#settings details, #settings summary').count(),0,'settings contain no disclosure controls');
  assert.equal(await page.locator('#settings [role=tabpanel]:not(#settings-pane-performance) select').count(),0,'settings use shared choice menus');
  await page.evaluate(()=>{

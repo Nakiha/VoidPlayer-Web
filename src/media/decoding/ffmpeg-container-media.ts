@@ -533,8 +533,10 @@ async function openFFmpegMediaInner(file: FallbackInput, deps: FallbackDeps, ope
     },
   };
   const stopMetadata = attachCachedTrackMetadata(source, peekAudio);
-  stopAudio = attachCachedContainerAudio(source, peekAudio,
-    'url' in file ? undefined : enabled => activeRpc.setCachedAudioObservation(init!.ctx, enabled), audioWindows);
+  stopAudio = attachCachedContainerAudio(source, peekAudio, enabled => {
+    rangeBridge?.setAudioObservation(enabled);
+    if (!('url' in file)) activeRpc.setCachedAudioObservation(init!.ctx, enabled);
+  }, audioWindows);
   activeRpc.setIndexHandlers({ batch: applyIndexBatch, complete: applyIndexComplete, error: applyIndexError });
   activeRpc.setIndexProgressHandler(progress => {
     if (!disposed) updateMediaInfo(source, { indexProgress: progress }, 'index');

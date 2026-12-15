@@ -6,6 +6,7 @@ import { t, onLanguageChange, msg } from '../i18n.ts';
 import { settingsPanes } from './settings-shell.ts';
 import { matchesShortcut } from './shortcuts.ts';
 import { chartHoverStyle, setChartHoverStyle, CHART_HOVER_STYLE_EVENT, type ChartHoverStyle } from './chart-hover-style.ts';
+import { audioPlaybackBehavior, setAudioPlaybackBehavior, AUDIO_BEHAVIOR_EVENT, type AudioPlaybackBehavior } from './audio-preference.ts';
 import { analysisConcurrency, setAnalysisConcurrency, ANALYSIS_CONCURRENCY_EVENT } from './analysis/concurrency.ts';
 import { MAX_ANALYSIS_CONCURRENCY } from '../../shared/analysis/bitstream/task-pool.ts';
 import { installChoiceMenu } from './choice-menu.ts';
@@ -69,6 +70,20 @@ export function installSettings(toasts: ToastStack) {
   window.addEventListener(CHART_HOVER_STYLE_EVENT, syncHoverMenu, { signal: life.signal });
   onLanguageChange(syncHoverMenu, life.signal); syncHoverMenu();
   life.signal.addEventListener('abort', () => hoverMenu.dispose(), { once: true });
+  const audioBehaviorChoices = () => [
+    { value: 'remember', label: t(msg('settings.audioBehaviorRemember', '记住上次设置')) },
+    { value: 'off', label: t(msg('settings.audioBehaviorOff', '默认关闭')) },
+    { value: 'on', label: t(msg('settings.audioBehaviorOn', '默认开启')) },
+  ] satisfies { value: AudioPlaybackBehavior; label: string }[];
+  const audioBehaviorMenu = installChoiceMenu('audio-playback-behavior', audioBehaviorChoices,
+    value => setAudioPlaybackBehavior(value as AudioPlaybackBehavior));
+  const syncAudioBehaviorMenu = () => {
+    const mode = audioPlaybackBehavior();
+    audioBehaviorMenu.sync(mode, audioBehaviorChoices().find(choice => choice.value === mode)!.label, true);
+  };
+  window.addEventListener(AUDIO_BEHAVIOR_EVENT, syncAudioBehaviorMenu, { signal: life.signal });
+  onLanguageChange(syncAudioBehaviorMenu, life.signal); syncAudioBehaviorMenu();
+  life.signal.addEventListener('abort', () => audioBehaviorMenu.dispose(), { once: true });
   let wheelBehavior = readWheelBehavior();
   const wheelChoices = () => [
     { value: 'auto', label: t(msg('settings.wheelAuto', '自动')) },

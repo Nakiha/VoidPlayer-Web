@@ -972,6 +972,9 @@ export interface Sources {
   "savedWorkspaces.guest": "访客";
   "savedWorkspaces.nextPage": "下一页";
   "settings.analysisConcurrencyCount": "{count, plural, other {# 路}}";
+  "settings.audioBehaviorOff": "默认关闭";
+  "settings.audioBehaviorOn": "默认开启";
+  "settings.audioBehaviorRemember": "记住上次设置";
   "settings.chartHoverCombined": "合并显示";
   "settings.chartHoverSeparate": "各图独立显示";
   "settings.unknownSettingsPage": "未知设置页面";
@@ -989,6 +992,8 @@ export interface Sources {
   "settingsShell.accentColor": "主题色";
   "settingsShell.accentColorHex": "主题色 HEX";
   "settingsShell.analysisConcurrency": "分析并发数";
+  "settingsShell.audioBehavior": "音频播放行为";
+  "settingsShell.audioBehaviorHint": "控制载入视频时的默认声音状态；仅利用视频已读缓存数据，不额外读取媒体。";
   "settingsShell.av1Decoding": "AV1 解码";
   "settingsShell.chartHover": "码流分析悬浮面板显示方式";
   "settingsShell.chartHoverHint": "各图独立显示在悬浮线旁；合并显示在上面板下方";
@@ -2300,6 +2305,9 @@ export interface MessageParameters {
   "savedWorkspaces.guest": {  };
   "savedWorkspaces.nextPage": {  };
   "settings.analysisConcurrencyCount": { "count": number };
+  "settings.audioBehaviorOff": {  };
+  "settings.audioBehaviorOn": {  };
+  "settings.audioBehaviorRemember": {  };
   "settings.chartHoverCombined": {  };
   "settings.chartHoverSeparate": {  };
   "settings.unknownSettingsPage": {  };
@@ -2317,6 +2325,8 @@ export interface MessageParameters {
   "settingsShell.accentColor": {  };
   "settingsShell.accentColorHex": {  };
   "settingsShell.analysisConcurrency": {  };
+  "settingsShell.audioBehavior": {  };
+  "settingsShell.audioBehaviorHint": {  };
   "settingsShell.av1Decoding": {  };
   "settingsShell.chartHover": {  };
   "settingsShell.chartHoverHint": {  };

@@ -377,6 +377,7 @@ export async function openPacketMedia(container: 'flv' | 'mp4' | JsPacketFormat,
       info, ensureIndexed,
       ...(jsPackets ? { bitstreamIndexIdentity: JS_PACKET_IDENTITIES[container] } : {}),
       ...(container === 'flv' ? {
+        setCachedAudioEnabled(enabled: boolean) { if (!disposed) activeRpc.setCachedAudioObservation(0, enabled); },
         requestCachedAudio(ptsUs: number, generation: number) { if (!disposed) activeRpc.requestCachedAudio(ptsUs + info.firstPtsUs, generation); },
       } : {}),
       reconfigureColorMode,
@@ -523,7 +524,10 @@ export async function openPacketMedia(container: 'flv' | 'mp4' | JsPacketFormat,
     };
     const stopMetadata = attachCachedTrackMetadata(source, (offset, length) => activeRpc.requestCachedBytes(offset, length), trackMetadata);
     activeRpc.onCachedAudio = (generation, batch) => { if (!disposed) source.onCachedAudio?.(generation, batch); };
-    if (container === 'mp4'||container==='matroska'||container==='ts') stopAudio = attachCachedContainerAudio(source, (offset, length) => activeRpc.requestCachedBytes(offset, length),undefined,()=>activeRpc.requestCachedWindows());
+    if (container === 'mp4'||container==='matroska'||container==='ts') stopAudio = attachCachedContainerAudio(source,
+      (offset, length) => activeRpc.requestCachedBytes(offset, length),
+      enabled => { if (!disposed) activeRpc.setCachedAudioObservation(0, enabled); },
+      () => activeRpc.requestCachedWindows());
     return source;
   } catch (error) { releaseReservation(); rpc?.terminate(); throw error; }
 }

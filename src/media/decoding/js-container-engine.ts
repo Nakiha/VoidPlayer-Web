@@ -276,6 +276,10 @@ export class JsContainerEngine {
     this.createNative=decoders.native??nativePacketDecoder;
     this.createSoftware=decoders.software??wasmPacketDecoder;
   }
+  setAudioObservation(enabled: boolean) {
+    this.reader.setAudioObservation(enabled);
+    this.startupReader?.setAudioObservation(enabled);
+  }
   cachedWindows() {
     const windows=new Map(this.reader.cachedWindows().map(w=>[w.offset,w]));
     for(let offset=0;offset<(this.prefix?.length??0);offset+=65536)windows.set(offset,{offset,length:Math.min(65536,this.prefix!.length-offset)});

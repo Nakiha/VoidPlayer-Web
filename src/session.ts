@@ -55,8 +55,12 @@ export class ReviewSession {
   }
   private audioSlot: Slot | null = null;
   private audioSource?: MediaSource;
-  private readonly audioOutput = new OpportunisticAudio(() => this.emit());
-  /** Explicit speaker action only; never restored from a saved workspace. */
+  private readonly audioOutput = new OpportunisticAudio(() => this.emit(), undefined, event => {
+    const slot = this.audioSlot, mediaId = this.audioSource?.info.id ?? null;
+    if (event.type === 'error') log.warn('media', '顺带音频异常', { slot, mediaId, ...event, positionUs: this.positionUs });
+    else log.debug('media', '顺带音频状态', { slot, mediaId, status: event.status, ...(event.reason ? { reason: event.reason } : {}), positionUs: this.positionUs });
+  });
+  /** Explicit speaker action or user-configured default audio behavior. */
   setTrackAudio(slot: Slot, enabled: boolean) {
     slotValue(slot);
     const track = this.tracks.get(slot);
@@ -948,6 +952,8 @@ export class ReviewSession {
     if (!this.tracks.size) throw new Error('请先载入视频。');
     if (!this.playableEntries().length) throw new Error('所有轨道均已停用，请重新载入片源。');
     if (this.busy) throw new Error('请等待当前操作完成后再播放。');
+    // Keep user activation for auto-enabled audio before any await (including EOF seek).
+    if (this.audioSlot) this.audioOutput.unlock();
     if (this.positionUs >= this.durationUs - 1 && !this.playableEntries().some(([, t]) => t.source.info.indexState === 'building')) {
       const seek = this.seek(0), revision = this.revision;
       await seek;

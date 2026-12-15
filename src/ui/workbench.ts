@@ -20,6 +20,7 @@ import { SourceCatalog } from './source-catalog.ts';
 import { supportsFileHandles } from '../services/file-handles.ts';
 import { createTracksPane } from './workbench/tracks.ts';
 import { createSourcesPane } from './workbench/sources.ts';
+import { AudioAutoEnabler } from './audio-preference.ts';
 import type { WorkbenchShared, WorkbenchState } from './workbench/shared.ts';
 import { PANEL_SHORTCUTS, shortcutTooltip } from './shortcuts.ts';
 
@@ -49,6 +50,7 @@ export function installWorkbench(session: ReviewSession, act: Action, addMark: (
   };
   const annotations = installAnnotationPanel(session, ptsUs => void act(() => session.seek(ptsUs), 'ui.mark-seek'), id => void act(() => session.deleteMark(id), 'ui.mark-delete'), (id, ptsUs, slot) => void act(async () => { select(slot); await session.seek(ptsUs); addMark(slot, id); }, 'ui.mark-edit'), open => resize(dockHeight + (open ? 1 : -1) * annotationHeightDelta()));
 
+  const audioAuto = new AudioAutoEnabler();
   // Panes must not call shared callbacks at factory top level: select/render
   // are hoisted function declarations, but resize/sources resolve later.
   const shared: WorkbenchShared = {
@@ -56,6 +58,7 @@ export function installWorkbench(session: ReviewSession, act: Action, addMark: (
     select, inspect, setPanel,
     render: state => render(state),
     renderSources: () => sources.renderSources(),
+    onAudioToggle: enabled => audioAuto.manualToggle(enabled),
     resize: value => resize(value), dockHeight: () => dockHeight, annotationHeightDelta,
   };
   const bitstream = installBitstreamControls(session,
@@ -120,6 +123,11 @@ export function installWorkbench(session: ReviewSession, act: Action, addMark: (
     tracks.renderProgress(positionUs, durationUs);
   }
   function render(state: WorkbenchState) {
+    const autoSlot = audioAuto.reconcile(state);
+    if (autoSlot) {
+      try { session.setTrackAudio(autoSlot, true); return; }
+      catch { /* Optional audio cannot fail workbench rendering. */ }
+    }
     view.reconcile(state.tracks);
     if (!state.tracks.length && (view.panels.inspector || view.panels.subtracks || view.panels.analysis)) {
       view.panels.inspector = view.panels.subtracks = view.panels.analysis = false;

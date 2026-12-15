@@ -20,8 +20,10 @@ interface AudioPlatform {
   EncodedAudioChunk?: new (init: { type: 'key'; timestamp: number; duration: number; data: Uint8Array }) => unknown;
 }
 type Pcm = { ptsUs: number; buffer: AudioBuffer };
+export type OpportunisticAudioEvent = { type: 'status' | 'error'; status: AudioStatus; reason?: string; error?: string };
 const timestampToleranceUs = 1000;
 const maxClockDriftSeconds = 0.030;
+const formatError = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 /** One optional output, driven by the video session clock. All requests are fire-and-forget
  * cache observations. Missing/unsupported audio never changes video state or its clock. */
@@ -46,11 +48,31 @@ export class OpportunisticAudio {
   private disposed = false;
   private changed: () => void;
   private platform: AudioPlatform;
-  constructor(changed: () => void = () => {}, platform: AudioPlatform = globalThis as unknown as AudioPlatform) {
-    this.changed = changed; this.platform = platform;
+  private onEvent?: (event: OpportunisticAudioEvent) => void;
+  constructor(changed: () => void = () => {}, platform: AudioPlatform = globalThis as unknown as AudioPlatform,
+    onEvent?: (event: OpportunisticAudioEvent) => void) {
+    this.changed = changed; this.platform = platform; this.onEvent = onEvent;
   }
-  private setStatus(status: AudioStatus) {
-    if (this.status !== status) { this.status = status; this.changed(); }
+  private setStatus(status: AudioStatus, reason?: string) {
+    if (this.status !== status) {
+      this.status = status;
+      this.onEvent?.({ type: 'status', status, ...(reason ? { reason } : {}) });
+      this.changed();
+    }
+  }
+  private reportError(reason: string, error: unknown) {
+    this.onEvent?.({ type: 'error', status: this.status, reason, error: formatError(error) });
+  }
+  /** Resume a suspended AudioContext inside a user-initiated play gesture. */
+  unlock() {
+    if (!this.source || !this.context || this.disposed || this.status === 'unsupported' || this.context.state === 'running') return;
+    const source = this.source, context = this.context;
+    void context.resume().then(() => {
+      if (!this.disposed && this.source === source && this.context === context && this.status === 'blocked')
+        this.setStatus(context.state === 'running' ? 'waiting' : 'blocked');
+    }, () => {
+      if (!this.disposed && this.source === source && this.context === context) this.setStatus('blocked');
+    });
   }
   /** Must run synchronously inside the speaker click, before any await. */
   select(source?: MediaSource) {
@@ -75,7 +97,7 @@ export class OpportunisticAudio {
         if (this.source === source && generation === this.generation && this.advancing) void this.receive(batch, generation);
       };
       this.setStatus('waiting');
-    } catch { this.setStatus('unsupported'); }
+    } catch (error) { this.setStatus('unsupported', 'context-init'); this.reportError('context-init', error); }
   }
   private clearNodes(requeue: boolean) {
     this.scheduledEnd = undefined;
@@ -94,10 +116,14 @@ export class OpportunisticAudio {
     try { this.decoder?.close(); } catch {}
     this.decoder = undefined; this.decoderKey = '';
     this.submittedUs = -Infinity; this.requestMs = -Infinity;
-    if (this.source && this.status !== 'unsupported' && this.status !== 'blocked') this.setStatus('waiting');
+    if (this.source && this.status !== 'unsupported' && (this.status !== 'blocked' || this.context?.state === 'running')) this.setStatus('waiting');
   }
   tick(positionUs: number, offsetUs: number, advancing: boolean) {
-    if (!this.source || !this.context || this.disposed || this.status === 'unsupported' || this.status === 'blocked') return;
+    if (!this.source || !this.context || this.disposed || this.status === 'unsupported') return;
+    if (this.status === 'blocked') {
+      if (this.context.state !== 'running') return;
+      this.setStatus('waiting');
+    }
     this.positionUs = positionUs; this.offsetUs = offsetUs; this.advancing = advancing;
     if (!advancing || positionUs < offsetUs || positionUs >= offsetUs + this.source.info.durationUs) {
       this.clearNodes(true); this.setStatus('waiting'); return;
@@ -135,26 +161,26 @@ export class OpportunisticAudio {
                 frame.copyTo(buffer.getChannelData(channel), { planeIndex: channel, format: 'f32-planar' });
               this.pcm.push({ ptsUs: frame.timestamp, buffer });
               this.pcm.sort((a, b) => a.ptsUs - b.ptsUs);
-            } catch { if (generation === this.generation) this.setStatus('unsupported'); }
+            } catch (error) { if (generation === this.generation) { this.setStatus('unsupported', 'output-copy'); this.reportError('output-copy', error); } }
             finally { frame.close(); }
           },
-          error: () => { if (generation === this.generation && decoderGeneration === this.decoderGeneration) {
-            this.clearNodes(false); this.pcm = []; this.setStatus('unsupported');
+          error: error => { if (generation === this.generation && decoderGeneration === this.decoderGeneration) {
+            this.clearNodes(false); this.pcm = []; this.setStatus('unsupported', 'decoder-error'); this.reportError('decoder-error', error);
           } },
         });
         this.decoder.configure(config); this.decoderKey = key;
-      } catch { if (generation === this.generation) this.setStatus('unsupported'); }
+      } catch (error) { if (generation === this.generation) { this.setStatus('unsupported', 'configure'); this.reportError('configure', error); } }
       finally { if (generation === this.generation) this.configuring = false; }
     }
     if (generation !== this.generation || !this.decoder || this.decoder.state === 'closed' || this.status === 'unsupported') return;
     for (const packet of batch.packets) {
       const ptsUs = packet.ptsUs - this.source!.info.firstPtsUs + this.offsetUs;
       if (ptsUs <= this.submittedUs || ptsUs + packet.durationUs <= this.positionUs || ptsUs > this.positionUs + 400000) continue;
-      if (this.decoder.decodeQueueSize >= 24) break;
+      if (this.decoder.decodeQueueSize >= 24 || this.pcm.length + this.decoder.decodeQueueSize >= 32) break;
       try {
         this.decoder.decode(new this.platform.EncodedAudioChunk!({ type: 'key', timestamp: ptsUs, duration: packet.durationUs, data: packet.data }));
         this.submittedUs = ptsUs;
-      } catch { this.setStatus('unsupported'); break; }
+      } catch (error) { this.setStatus('unsupported', 'decode'); this.reportError('decode', error); break; }
     }
   }
   private schedule() {

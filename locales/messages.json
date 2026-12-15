@@ -4193,6 +4193,18 @@
       "count": "number"
     }
   },
+  "settings.audioBehaviorOff": {
+    "source": "默认关闭",
+    "params": {}
+  },
+  "settings.audioBehaviorOn": {
+    "source": "默认开启",
+    "params": {}
+  },
+  "settings.audioBehaviorRemember": {
+    "source": "记住上次设置",
+    "params": {}
+  },
   "settings.chartHoverCombined": {
     "source": "合并显示",
     "params": {}
@@ -4259,6 +4271,14 @@
   },
   "settingsShell.analysisConcurrency": {
     "source": "分析并发数",
+    "params": {}
+  },
+  "settingsShell.audioBehavior": {
+    "source": "音频播放行为",
+    "params": {}
+  },
+  "settingsShell.audioBehaviorHint": {
+    "source": "控制载入视频时的默认声音状态；仅利用视频已读缓存数据，不额外读取媒体。",
     "params": {}
   },
   "settingsShell.av1Decoding": {

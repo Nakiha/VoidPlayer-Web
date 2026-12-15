@@ -1,5 +1,5 @@
 import { MediaOpenError } from './media-errors.ts';
-import { BASE_CACHE_BYTES, PlaybackReadAhead } from './playback-read-ahead.ts';
+import { BASE_CACHE_BYTES, MAX_PLAYBACK_CACHE_BYTES, PlaybackReadAhead } from './playback-read-ahead.ts';
 
 export type RandomAccessInput = { file: Blob } | { url: string; size: number; library?:import('./library-reference-types.ts').LibraryIndexReference };
 export interface RangeVersion { validator?: string; ifRange?: string; }
@@ -18,6 +18,7 @@ export class RangeReader {
   private blockSize: number;
   private readAheadBlocks = 1;
   private playbackReadAhead = false;
+  private audioObservation = false;
   private ahead?: ReadAhead;
   private pendingAhead?: ReadAhead;
   private policy: PlaybackReadAhead;
@@ -65,6 +66,13 @@ export class RangeReader {
     return {...this.policy.snapshot(),enabled:this.playbackReadAhead,
       cachedBytes:[...this.cache.values()].reduce((sum,bytes) => sum+bytes.length,0),
       inFlightBytes:this.pendingAhead?.pending ? this.pendingAhead.end-this.pendingAhead.start : 0};
+  }
+  /** Retain already-loaded blocks longer while opportunistic audio observes this
+   * cache. Never alters read/prefetch sizes or initiates extra IO. */
+  setAudioObservation(enabled: boolean) {
+    if (this.audioObservation === enabled) return;
+    this.audioObservation = enabled;
+    if (!enabled) this.trimCache();
   }
   /** Only sequential playback opts in. Each consumed window can start one
    * bounded fetch; an idle/paused consumer never keeps filling the cache. */
@@ -175,7 +183,8 @@ export class RangeReader {
     }
   }
   private trimCache() {
-    const limit = this.playbackReadAhead ? this.policy.cacheBytes : BASE_CACHE_BYTES;
+    const base = this.playbackReadAhead ? this.policy.cacheBytes : BASE_CACHE_BYTES;
+    const limit = this.audioObservation ? Math.max(base, MAX_PLAYBACK_CACHE_BYTES) : base;
     while (this.cache.size > limit / this.blockSize) {
       let victim = this.cache.keys().next().value!;
       if (this.playbackPosition !== undefined) {

@@ -49,7 +49,8 @@ export function createRangeBridge(worker: Worker, input: RandomAccessInput) {
     ?? (!closed && Number.isSafeInteger(offset) && Number.isSafeInteger(length) && offset >= 0 && length >= 0 && length <= 65536
       && offset + length <= prefixLength ? prefix.slice(offset,offset+length) : undefined);
   return { shared, get inputWaitMs() { return inputWaitMs + (readStarted === undefined ? 0 : performance.now() - readStarted); },
-    setPlaybackReadAhead: (enabled: boolean) => reader.setPlaybackReadAhead(enabled), cachedWindows, peek, close() {
+    setPlaybackReadAhead: (enabled: boolean) => reader.setPlaybackReadAhead(enabled),
+    setAudioObservation: (enabled: boolean) => reader.setAudioObservation(enabled), cachedWindows, peek, close() {
     closed = true; reader.close();
     prefix = new Uint8Array(); prefixLength = 0;
     Atomics.store(control, 0, -2); Atomics.notify(control, 0);

@@ -3965,6 +3965,18 @@
     "source": "{count, plural, other {# 路}}",
     "translation": "{count, plural, one {# task} other {# tasks}}"
   },
+  "settings.audioBehaviorOff": {
+    "source": "默认关闭",
+    "translation": "Off by default"
+  },
+  "settings.audioBehaviorOn": {
+    "source": "默认开启",
+    "translation": "On by default"
+  },
+  "settings.audioBehaviorRemember": {
+    "source": "记住上次设置",
+    "translation": "Remember last setting"
+  },
   "settings.chartHoverCombined": {
     "source": "合并显示",
     "translation": "Combined card"
@@ -4032,6 +4044,14 @@
   "settingsShell.analysisConcurrency": {
     "source": "分析并发数",
     "translation": "Analysis concurrency"
+  },
+  "settingsShell.audioBehavior": {
+    "source": "音频播放行为",
+    "translation": "Audio playback behavior"
+  },
+  "settingsShell.audioBehaviorHint": {
+    "source": "控制载入视频时的默认声音状态；仅利用视频已读缓存数据，不额外读取媒体。",
+    "translation": "Controls the default audio state when loading videos; uses only video-cached bytes with no extra media reads."
   },
   "settingsShell.av1Decoding": {
     "source": "AV1 解码",

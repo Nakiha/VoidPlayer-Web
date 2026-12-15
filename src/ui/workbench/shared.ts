@@ -23,6 +23,7 @@ export type WorkbenchShared = {
   setPanel(panel: Panel, open: boolean): void;
   render(state: WorkbenchState): void;
   renderSources(): void;
+  onAudioToggle(enabled: boolean): void;
   resize(value: number): void;
   dockHeight(): number;
   annotationHeightDelta(): number;

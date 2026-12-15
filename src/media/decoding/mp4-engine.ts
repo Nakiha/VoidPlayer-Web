@@ -35,6 +35,7 @@ export class Mp4Engine {
   constructor(source:RandomAccessInput){
     this.reader=new RangeReader(source);
   }
+  setAudioObservation(enabled: boolean) { this.reader.setAudioObservation(enabled); }
   cachedWindows() { return this.reader.cachedWindows(); }
   peekCachedBytes(offset: number, length: number) { return this.reader.peek(offset, length) ?? this.audioMetadata.peek(offset, length); }
   async open(glueURL:string,wasmBinary?:Uint8Array,forceWasm=true,threads:DecodeThreads=1,onProgress?:MediaOpenProgress){

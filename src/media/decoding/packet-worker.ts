@@ -36,6 +36,11 @@ async function start() {
       } catch { send({ id: message.id, type: 'cached-bytes' }); }
       return;
     }
+    if (message.type === 'observe-audio') {
+      if (engine instanceof FlvEngine) engine.reader.setAudioObservation(message.enabled);
+      else engine?.setAudioObservation(message.enabled);
+      return;
+    }
     if (message.type === 'cached-audio') {
       // Never enter the video extraction chain. Coalesce and defer the bounded
       // cache walk; no network access, IO queue, or decoder is involved here.

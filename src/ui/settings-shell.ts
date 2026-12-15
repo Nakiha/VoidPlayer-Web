@@ -64,6 +64,10 @@ export function settingsShell() {
               <div><h4>${icon('chart', 'settings-label-glyph')}<span id="chart-hover-label">${th(msg('settingsShell.chartHover', '码流分析悬浮面板显示方式'))}</span>${preferenceHelp('chart-hover-hint', th(msg('settingsShell.chartHoverHint', '各图独立显示在悬浮线旁；合并显示在上面板下方')))}</h4></div>
               <button id="chart-hover-style" type="button" class="settings-choice" aria-labelledby="chart-hover-label" aria-describedby="chart-hover-hint"></button>
             </div>
+            <div class="settings-action-row appearance-other-row">
+              <div><h4>${icon('speaker', 'settings-label-glyph')}<span id="audio-playback-label">${th(msg('settingsShell.audioBehavior', '音频播放行为'))}</span>${preferenceHelp('audio-playback-hint', th(msg('settingsShell.audioBehaviorHint', '控制载入视频时的默认声音状态；仅利用视频已读缓存数据，不额外读取媒体。')))}</h4></div>
+              <button id="audio-playback-behavior" type="button" class="settings-choice" aria-labelledby="audio-playback-label" aria-describedby="audio-playback-hint"></button>
+            </div>
           </div>
         </div>
         <div class="settings-section"><h4 class="settings-section-title"><span id="local-file-access-label">${th(msg('fileAccess.title', '持久访问本地文件'))}</span>${preferenceHelp('local-file-access-hint',

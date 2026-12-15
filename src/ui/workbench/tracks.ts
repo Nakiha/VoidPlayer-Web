@@ -416,6 +416,7 @@ export function createTracksPane(shared: WorkbenchShared) {
         const audio = createIconButton({ glyph: 'speakerMuted', label: audioLabel(state, track), className: 'track-audio' });
         audio.onclick = () => {
           const enabled = session.getState().audioSlot !== track.slot;
+          shared.onAudioToggle(enabled);
           // Keep user activation: do not defer this action through an async UI queue.
           session.setTrackAudio(track.slot, enabled);
         };

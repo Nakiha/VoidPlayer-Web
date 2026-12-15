@@ -10,6 +10,12 @@ import { CachedContainerAudio } from '../../src/media/audio/cached-container-aud
 import { ObservedBytes } from '../../src/media/indexing/observed-bytes.ts';
 import { TsCachedAudio } from '../../src/media/audio/ts-cached-audio.ts';
 import { Mp4CachedMetadata } from '../../src/media/indexing/mp4-cached-metadata.ts';
+import { Output, Mp4OutputFormat, BufferTarget, EncodedAudioPacketSource, EncodedPacket } from 'mediabunny';
+import {
+  AUDIO_BEHAVIOR_KEY, AUDIO_LAST_ENABLED_KEY, AudioAutoEnabler,
+  audioPlaybackBehavior, lastAudioEnabled, rememberAudioEnabled,
+  resetAudioPreferenceCache, setAudioPlaybackBehavior, shouldAutoEnableAudio,
+} from '../../src/ui/audio-preference.ts';
 
 function tag(type: number, time: number, payload: number[]) {
   const bytes = Buffer.alloc(payload.length + 15);
@@ -294,4 +300,192 @@ test('switch stops old node identities while new audio plays and rejects late ol
   assert.equal(context.nodes.length, 2, 'old callbacks cannot schedule new nodes');
   assert.equal(closed, true, 'late old frame is released');
   output.dispose(); assert.ok(context.nodes.every(node => node.stopped));
+});
+
+test('CachedContainerAudio recovers after transient CacheMiss without poisoning subsequent reads', async () => {
+  const target = new BufferTarget();
+  const output = new Output({ format: new Mp4OutputFormat({ fastStart: 'in-memory' }), target });
+  const track = new EncodedAudioPacketSource('aac');
+  output.addAudioTrack(track);
+  await output.start();
+  const config = { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, description: Uint8Array.of(0x11, 0x90) };
+  const step = 1024 / 48000;
+  for (let i = 0; i < 40; i++) {
+    await track.add(new EncodedPacket(new Uint8Array(256).fill(i + 1), 'key', i * step, step), i === 0 ? { decoderConfig: config } : undefined);
+  }
+  await output.finalize();
+  const mp4 = new Uint8Array(target.buffer!);
+  const mdatPos = Buffer.from(mp4).indexOf(Buffer.from('mdat')) + 4;
+  assert.ok(mdatPos > 100);
+  // First 10 packets (2560 bytes) simulate evicted audio at ptsUs - 100ms while later packets remain cached.
+  let minMdatCached = mdatPos + 2560;
+  const peeked: [number, number][] = [];
+  const audio = new CachedContainerAudio(mp4.length, async (offset, length) => {
+    peeked.push([offset, length]);
+    if (offset >= mdatPos && offset < minMdatCached) return undefined;
+    return mp4.slice(offset, offset + length);
+  });
+  try {
+    // 250ms: ptsUs - 100ms (150ms, packet ~7) misses cache, but forward probe at 250ms (packet ~11) hits.
+    const first = await audio.read(250000);
+    assert.equal(first.config?.codec, 'mp4a.40.2');
+    assert.ok(first.packets.length > 0, 'forward probe recovers cached packets after earlier eviction');
+    assert.ok(first.packets[0].ptsUs >= 200000);
+    // Advance eviction right past packet 20 and hit a CacheMiss at ~450ms; the very next read within 128 KiB must still succeed.
+    minMdatCached = mdatPos + 20 * 256;
+    const missed = await audio.read(300000);
+    assert.ok(missed.packets.length > 0 && missed.packets[0].ptsUs >= Math.round(20 * step * 1e6),
+      'read near evicted boundary recovers cached packets inside the scheduling window');
+    // Force a full window miss, then restore cache slightly ahead (within mediabunny's old 128 KiB gapTolerance).
+    minMdatCached = mp4.length;
+    const empty = await audio.read(450000);
+    assert.deepEqual(empty.packets, []);
+    minMdatCached = mdatPos + 25 * 256;
+    const recovered = await audio.read(600000);
+    assert.ok(recovered.packets.length > 0, 'a transient CacheMiss never poisons subsequent audio reads');
+    assert.ok(peeked.filter(([off]) => off >= mdatPos).every(([, len]) => len <= 512),
+      'stateless source reads exact audio packet ranges without bridging intervening gaps');
+  } finally { audio.dispose(); }
+});
+
+test('RangeReader audio observation extends cache retention without extra reads and shrinks on mute', async () => {
+  const total = 12 * 1024 * 1024;
+  const original = globalThis.fetch;
+  let requests = 0;
+  globalThis.fetch = async (_input, init) => {
+    requests++;
+    const range = new Headers(init?.headers).get('range')!;
+    const [, s, e] = /^bytes=(\d+)-(\d+)$/.exec(range)!;
+    const start = Number(s), end = Number(e);
+    const bytes = new Uint8Array(end - start + 1).fill(start & 255);
+    return new Response(bytes, { status: 206, headers: { 'content-range': `bytes ${start}-${end}/${total}`, 'content-length': String(bytes.length) } });
+  };
+  const reader = new RangeReader({ url: 'https://example.test/high-bitrate.mp4', size: total });
+  try {
+    reader.setAudioObservation(true);
+    for (let at = 0; at < 10 * 1024 * 1024; at += 256 * 1024) await reader.read(at, 64);
+    const readsAfterScan = requests;
+    assert.ok(reader.peek(0, 64), 'blocks beyond 8 MiB remain cached while audio observation is active');
+    assert.equal(requests, readsAfterScan, 'peeking retained blocks never initiates extra reads');
+    reader.setAudioObservation(false);
+    assert.equal(reader.peek(0, 64), undefined, 'disabling audio observation immediately trims cache back to 8 MiB');
+    assert.ok(reader.peek(9 * 1024 * 1024, 64), 'recent blocks within the 8 MiB base cache stay cached');
+  } finally { reader.close(); globalThis.fetch = original; }
+});
+
+test('Mp4CachedMetadata retains multi-slice moov reads without retaining mdat', () => {
+  const metadata = new Mp4CachedMetadata();
+  const ftyp = Buffer.alloc(16); ftyp.writeUInt32BE(16); ftyp.write('ftyp', 4);
+  const mdat = Buffer.alloc(8); mdat.writeUInt32BE(1024); mdat.write('mdat', 4);
+  const moovHeader = Buffer.alloc(8); moovHeader.writeUInt32BE(24); moovHeader.write('moov', 4);
+  metadata.observe(0, ftyp);
+  metadata.observe(16, mdat);
+  metadata.observe(1040, moovHeader);
+  metadata.observe(1048, Uint8Array.of(1, 2, 3, 4, 5, 6, 7, 8));
+  metadata.observe(1056, Uint8Array.of(9, 10, 11, 12, 13, 14, 15, 16));
+  assert.deepEqual(metadata.peek(1040, 8), moovHeader);
+  assert.deepEqual(metadata.peek(1052, 8), Uint8Array.of(5, 6, 7, 8, 9, 10, 11, 12));
+  assert.equal(metadata.peek(16, 8), undefined);
+});
+
+test('OpportunisticAudio unlock recovers a blocked context across pause and avoids dropping queued PCM', async () => {
+  class BlockedContext extends FakeContext {
+    allowResume = false;
+    constructor() { super(); this.state = 'suspended'; }
+    override async resume() { if (this.allowResume) this.state = 'running'; else throw new Error('NotAllowedError'); }
+  }
+  const blockedPlatform = { AudioContext: BlockedContext, AudioDecoder: FakeDecoder, EncodedAudioChunk: FakeChunk } as any;
+  const events: string[] = [];
+  const output = new OpportunisticAudio(() => {}, blockedPlatform, event => events.push(`${event.type}:${event.status}`));
+  const a = source();
+  output.select(a.media); await settle();
+  assert.equal(output.status, 'blocked');
+  const context = FakeContext.instances.at(-1) as BlockedContext;
+  context.allowResume = true;
+  // Simulate play() unlocking synchronously before an EOF seek calls pause().
+  output.unlock();
+  output.pause();
+  await settle();
+  assert.equal(output.status, 'waiting', 'unlock + pause recovers from blocked once context is running');
+  output.tick(100000, 0, true);
+  assert.equal(a.requests.length, 1);
+  // Fill PCM queue to the 32-frame ceiling and confirm excess packets are NOT marked submitted.
+  const generation = a.requests[0][1];
+  const packets = Array.from({ length: 36 }, (_, i) => ({ ptsUs: 2110000 + i * 10000, durationUs: 10000, data: Uint8Array.of(i) }));
+  a.media.onCachedAudio!(generation, { config: aacConfig(Uint8Array.of(0x11, 0x90)), packets });
+  await settle();
+  // Advance playhead so early frames schedule and drain, then deliver remaining packets again.
+  context.currentTime = 1;
+  output.tick(160000, 0, true);
+  const playedBefore = output.playedPackets;
+  assert.ok(playedBefore > 0);
+  // Retire completed fake audio nodes before advancing to the remaining packets.
+  for (const node of context.nodes) node.onended?.();
+  a.media.onCachedAudio!(generation, { config: aacConfig(Uint8Array.of(0x11, 0x90)), packets: packets.slice(32) });
+  await settle();
+  context.currentTime = 1.4;
+  output.tick(440000, 0, true);
+  assert.ok(output.playedPackets > playedBefore, 'packets skipped by PCM ceiling remain eligible once queue drains');
+  assert.ok(events.includes('status:blocked') && events.includes('status:playing'));
+  output.dispose();
+});
+
+test('audio playback behavior preference and AudioAutoEnabler cover remember, off, and on modes', () => {
+  const store = new Map<string, string>();
+  const originalStorage = globalThis.localStorage;
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => { store.set(key, value); },
+      removeItem: (key: string) => { store.delete(key); },
+    },
+  });
+  try {
+    resetAudioPreferenceCache();
+    assert.equal(audioPlaybackBehavior(), 'remember');
+    assert.equal(lastAudioEnabled(), false);
+    assert.equal(shouldAutoEnableAudio(), false);
+
+    // Fresh profile stays muted even on first load.
+    const enabler = new AudioAutoEnabler();
+    assert.equal(enabler.reconcile({ audioSlot: null, tracks: [{ slot: 'A', opportunisticAudio: 'cached-container' }] }), null);
+
+    // Explicit enable persists last state; removing the active track mid-session does not auto-enable a peer.
+    enabler.manualToggle(true);
+    assert.equal(store.get(AUDIO_LAST_ENABLED_KEY), 'true');
+    assert.equal(shouldAutoEnableAudio(), true);
+    assert.equal(enabler.reconcile({ audioSlot: null, tracks: [{ slot: 'A', opportunisticAudio: 'cached-container' }] }), null);
+
+    // Clearing all tracks resets pending; next session auto-enables first audio-capable track (skipping confirmed silent tracks).
+    assert.equal(enabler.reconcile({ audioSlot: null, tracks: [] }), null);
+    assert.equal(enabler.reconcile({
+      audioSlot: null,
+      tracks: [
+        { slot: 'A', opportunisticAudio: 'cached-container', trackMetadata: { audio: { presence: 'absent' } } },
+        { slot: 'B', opportunisticAudio: 'cached-container', trackMetadata: { audio: { presence: 'present' } } },
+      ],
+    }), 'B');
+
+    // Default off overrides remembered enabled state.
+    setAudioPlaybackBehavior('off');
+    assert.equal(store.get(AUDIO_BEHAVIOR_KEY), 'off');
+    assert.equal(shouldAutoEnableAudio(), false);
+    enabler.reconcile({ audioSlot: null, tracks: [] });
+    assert.equal(enabler.reconcile({ audioSlot: null, tracks: [{ slot: 'A', opportunisticAudio: 'cached-container' }] }), null);
+
+    // Default on overrides remembered muted state, while respecting manual mute inside the loaded session.
+    rememberAudioEnabled(false);
+    setAudioPlaybackBehavior('on');
+    assert.equal(shouldAutoEnableAudio(), true);
+    enabler.reconcile({ audioSlot: null, tracks: [] });
+    assert.equal(enabler.reconcile({ audioSlot: null, tracks: [{ slot: 'A', opportunisticAudio: 'cached-container' }] }), 'A');
+    enabler.manualToggle(false);
+    assert.equal(enabler.reconcile({ audioSlot: null, tracks: [{ slot: 'A', opportunisticAudio: 'cached-container' }, { slot: 'B', opportunisticAudio: 'cached-container' }] }), null);
+    enabler.reconcile({ audioSlot: null, tracks: [] });
+    assert.equal(enabler.reconcile({ audioSlot: null, tracks: [{ slot: 'A', opportunisticAudio: 'cached-container' }] }), 'A');
+  } finally {
+    resetAudioPreferenceCache();
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: originalStorage });
+  }
 });
