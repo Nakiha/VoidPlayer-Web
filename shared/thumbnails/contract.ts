@@ -14,10 +14,12 @@ export const THUMB_JPEG_QUALITY = 0.8;
 export const THUMB_JPEG_FALLBACK_QUALITY = 0.6;
 /** Single-image output cap. */
 export const THUMB_MAX_BYTES = 128 * 1024;
-/** Largest full frame the thumbnail path may additionally hold. */
+/** Largest total full-frame bytes the thumbnail path may concurrently hold. */
 export const THUMB_FRAME_BUDGET_BYTES = 64 * 1024 * 1024;
+/** Maximum full-frame candidates concurrently retained across multi-track opens. */
+export const THUMB_MAX_HELD_FRAMES = 8;
 /** Full-frame lifetime deadline, enforced when the event loop can run timers. */
-export const THUMB_HOLD_MS = 500;
+export const THUMB_HOLD_MS = 2000;
 /** Server-side logical capacity with accessed_at eviction. */
 export const THUMB_CACHE_LIMIT_BYTES = 256 * 1024 * 1024;
 /** Server acceptance tolerance for decoded dimensions (recipe emits <=384). */

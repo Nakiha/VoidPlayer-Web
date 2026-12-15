@@ -94,3 +94,18 @@ test('library opens leave thumbnail generation to the server', async () => {
     } finally {await session.dispose();}
   }
 });
+
+test('opening multiple local tracks back-to-back at origin accepts every cover candidate', async () => {
+  thumbnailState.reset();
+  const session = new ReviewSession(() => {});
+  const a = sampleMedia('drop-A'), b = sampleMedia('drop-B'), c = sampleMedia('drop-C');
+  try {
+    await session.load('A', async () => a.source);
+    await session.load('B', async () => b.source);
+    await session.load('C', async () => c.source);
+    assert.equal(thumbnailState.accepted, 3, 'all three back-to-back local origin loads are accepted');
+    assert.equal(thumbnailState.skipped['budget:hold-slot'], undefined);
+    while (thumbnailState.inFlight.size) await new Promise(resolve => setTimeout(resolve, 1));
+    assert.equal(thumbnailState.holdingFull, false);
+  } finally { await session.dispose(); }
+});

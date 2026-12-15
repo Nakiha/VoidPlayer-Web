@@ -639,11 +639,11 @@ The fixed-baseline comparison in `docs/evidence/test-entry-migration.json` recor
 
 `server/frame-index-protocol.ts` 绑定六个数据库操作的字段与结果，`FrameIndexJobs.call` 从操作名推导返回值，Worker 使用 `frameIndexReply` 检查响应。HTTP JSON 和磁盘索引的既有运行时校验仍在入口执行；数据库 Worker 消息布局、transfer、超时、并发与关闭策略保持。`test/helpers/frame-index-protocol-types.ts` 的负例随 build 和 `node-frame-index-worker` 编译，拒绝未知操作、缺失/错误字段及请求/响应错配；这些测试不在媒体逐帧路径增加校验或复制。
 
-### 可丢弃像素缩略图 Worker
+### 可复用空闲回收像素缩略图 Worker
 
-`src/thumbnails/tasks.ts` 每个像素候选拥有一个一次性 browser Worker。正常结果、`error`、`messageerror`、`postMessage` 抛错或候选到期均走单次结束：解除三个事件属性与到期回调，终止该 Worker，随后仅释放候选自己的帧和预算、清除 in-flight。失败不会标记 completed，也不触碰播放原帧或下一任务；已捕获的迟到回调不能再次提交或清理。既有 hold deadline、队列上限和复制/transfer 路径保持。
+`src/thumbnails/offer.ts` 按有界总字节上限（`THUMB_FRAME_BUDGET_BYTES`）与并发槽位上限（`THUMB_MAX_HELD_FRAMES`）独立记录每个候选的全帧占用与到期计时，避免多轨连开时因单槽位撞锁丢弃中间轨道封面。`src/thumbnails/tasks.ts` 通过单个串行复用的 browser Worker 消化像素缩略图队列，空闲超时自动终止回收；正常结果立即解除事件属性与到期回调并释放当前候选帧和预算，进入下一排队任务；`error`、`messageerror`、`postMessage` 抛错或活跃候选到期立即终止并丢弃故障 Worker，后续排队任务在干净的新 Worker 上恢复。排队中的候选到期只移除自身，不中断活跃 Worker。失败不会标记 completed，也不触碰播放原帧或下一任务；已捕获的迟到回调不能再次提交或清理。复制/transfer 路径与字节直写持久化保持。
 
-`node-thumbnail-offer` 从实际 offer/task 入口验证这些分支、成功回包、到期计时器清理与恢复任务。受控 browser-like Worker 使用真实 `structuredClone` transfer，验证播放像素数组仍完整；测试主动派发 `messageerror`，并不声称复现浏览器底层损坏消息。浏览器缩略图套件继续验证实际编码、存储与显示；此一次性客户端不增加 Node Worker 适配层。
+`node-thumbnail-offer` 从实际 offer/task 入口验证单任务异常/成功/空闲回收、多轨并发排队复用、活跃失败恢复、排队到期隔离与字节直写持久化。受控 browser-like Worker 使用真实 `structuredClone` transfer，验证播放像素数组仍完整；测试主动派发 `messageerror`，并不声称复现浏览器底层损坏消息。浏览器缩略图套件与 `thumbnail-worker` 继续验证实际并发编码、存储与显示；此客户端不增加 Node Worker 适配层。
 
 ### npm compatibility and retired forwarding paths
 

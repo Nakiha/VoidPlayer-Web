@@ -35,7 +35,11 @@ export function offerSessionThumbnail(
     }, frame);
     const offerResult = typeof offered === 'string' ? offered : offered.result;
     log.debug('media', '首帧缩图候选已检查', {
-      result: offerResult, localTarget, framePtsUs: frame.ptsUs, sourcePtsUs: frame.sourcePtsUs,
+      result: offerResult,
+      ...(offerResult !== 'accepted' && offerResult !== 'already-cached' && offerResult !== 'in-flight'
+        ? { reason: thumbnailState.lastSkipReason } : {}),
+      holdingCount: thumbnailState.holdingCount, holdingBytes: thumbnailState.holdingBytes,
+      localTarget, framePtsUs: frame.ptsUs, sourcePtsUs: frame.sourcePtsUs,
       kind: frame.kind, decoder: source.info.decoder,
     });
     if (typeof offered === 'string' || offered.result !== 'accepted') return;

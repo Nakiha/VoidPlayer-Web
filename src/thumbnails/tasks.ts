@@ -1,8 +1,9 @@
 // Async thumbnail pipeline. Detached from playback: failures only skip the
-// thumbnail, never the load. Full frames are never queued — at most one extra
-// candidate is held, with its own deadline independent of encode/store.
+// thumbnail, never the load. Full-frame candidates are bounded by total bytes
+// and count in offer.ts; pixel jobs run serially through a single warm Worker
+// that disposes on idle or immediately on any error/expiry.
 
-import { THUMB_HOLD_MS, THUMB_MAX_BYTES, THUMB_MAX_EDGE } from '../../shared/thumbnails/contract.ts';
+import { THUMB_HOLD_MS, THUMB_MAX_BYTES, THUMB_MAX_EDGE, THUMB_MAX_HELD_FRAMES } from '../../shared/thumbnails/contract.ts';
 import { thumbnailState } from './state.ts';
 import { settleOffer } from './offer.ts';
 import type { AcceptedOffer } from './offer.ts';
@@ -12,8 +13,71 @@ import { publishLocalThumbnail } from './client.ts';
 import { log } from '../logging/log.ts';
 import { encodeThumbnailCanvas } from './encode.ts';
 
+type PixelResult = { width: number; height: number; bytes: ArrayBuffer } | null;
+
+interface PixelJob {
+  accepted: AcceptedOffer;
+  resolve: (result: PixelResult) => void;
+  done: boolean;
+}
+
 let queueDepth = 0;
-const MAX_QUEUE_DEPTH = 3;
+const MAX_QUEUE_DEPTH = THUMB_MAX_HELD_FRAMES + 4;
+export const PIXEL_WORKER_IDLE_MS = 4000;
+
+let sharedWorker: Worker | undefined;
+let sharedWorkerCtor: typeof Worker | undefined;
+let idleTimer: ReturnType<typeof setTimeout> | undefined;
+let activePixelJob: PixelJob | undefined;
+const pixelQueue: PixelJob[] = [];
+
+function clearIdleTimer() {
+  if (idleTimer === undefined) return;
+  clearTimeout(idleTimer);
+  idleTimer = undefined;
+}
+
+function scheduleIdleDispose() {
+  clearIdleTimer();
+  if (!sharedWorker || activePixelJob || pixelQueue.length > 0) return;
+  idleTimer = setTimeout(() => {
+    idleTimer = undefined;
+    if (!activePixelJob && pixelQueue.length === 0) disposePixelWorker();
+  }, PIXEL_WORKER_IDLE_MS);
+  if (typeof idleTimer === 'object' && idleTimer && 'unref' in idleTimer) {
+    (idleTimer as { unref?: () => void }).unref?.();
+  }
+}
+
+export function disposePixelWorker() {
+  clearIdleTimer();
+  const worker = sharedWorker;
+  sharedWorker = undefined;
+  sharedWorkerCtor = undefined;
+  if (!worker) return;
+  worker.onmessage = worker.onerror = worker.onmessageerror = null;
+  try { worker.terminate(); } catch {}
+}
+
+function resetPixelPipeline() {
+  const active = activePixelJob;
+  activePixelJob = undefined;
+  const queued = pixelQueue.splice(0);
+  disposePixelWorker();
+  if (active && !active.done) {
+    active.done = true;
+    active.accepted.onExpire = undefined;
+    active.resolve(null);
+  }
+  for (const job of queued) {
+    if (job.done) continue;
+    job.done = true;
+    job.accepted.onExpire = undefined;
+    job.resolve(null);
+  }
+}
+
+thumbnailState.onReset(resetPixelPipeline);
 
 /** Fire-and-forget from the session hook; never rejects. */
 export function runThumbnailTask(accepted: AcceptedOffer): void {
@@ -25,7 +89,7 @@ export function runThumbnailTask(accepted: AcceptedOffer): void {
   }
   queueDepth++;
   // Independent bounded jobs: a stalled write cannot retain the next frame.
-  setTimeout(() => { void execute(accepted).catch(() => {}).finally(() => { queueDepth--; }); }, 0);
+  setTimeout(() => { void execute(accepted).catch(() => {}).finally(() => { queueDepth = Math.max(0, queueDepth - 1); }); }, 0);
 }
 
 async function execute(accepted: AcceptedOffer): Promise<void> {
@@ -96,29 +160,91 @@ async function encodeSample(accepted: AcceptedOffer) {
   return { ...rendered, blob };
 }
 
-function encodePixels(accepted: AcceptedOffer): Promise<{ width: number; height: number; bytes: ArrayBuffer } | null> {
-  if (typeof Worker === 'undefined') return Promise.resolve(null);
-  return new Promise(resolve => {
-    const worker = new Worker(new URL('./pixel-worker.ts', import.meta.url), { type: 'module' });
-    let done = false;
-    const finish = (result: { width: number; height: number; bytes: ArrayBuffer } | null) => {
-      if (done) return;
-      done = true;
+function acquirePixelWorker(): Worker | null {
+  if (typeof Worker === 'undefined') return null;
+  if (sharedWorker && sharedWorkerCtor !== Worker) disposePixelWorker();
+  if (!sharedWorker) {
+    try {
+      sharedWorkerCtor = Worker;
+      sharedWorker = new Worker(new URL('./pixel-worker.ts', import.meta.url), { type: 'module' });
+    } catch {
+      sharedWorker = undefined;
+      sharedWorkerCtor = undefined;
+      return null;
+    }
+  }
+  return sharedWorker;
+}
+
+function pumpPixelQueue() {
+  if (activePixelJob) return;
+  while (pixelQueue.length > 0) {
+    const job = pixelQueue.shift()!;
+    if (job.done) continue;
+    if (job.accepted.expired || !job.accepted.owned.pixels) {
+      job.done = true;
+      job.accepted.onExpire = undefined;
+      job.resolve(null);
+      continue;
+    }
+    const worker = acquirePixelWorker();
+    if (!worker) {
+      job.done = true;
+      job.accepted.onExpire = undefined;
+      job.resolve(null);
+      continue;
+    }
+    clearIdleTimer();
+    activePixelJob = job;
+    const finish = (result: PixelResult, recycleWorker: boolean) => {
+      if (job.done) return;
+      job.done = true;
       worker.onmessage = worker.onerror = worker.onmessageerror = null;
-      accepted.onExpire = undefined;
-      worker.terminate();
-      resolve(result);
+      job.accepted.onExpire = undefined;
+      if (activePixelJob === job) activePixelJob = undefined;
+      if (!recycleWorker) {
+        if (sharedWorker === worker) {
+          sharedWorker = undefined;
+          sharedWorkerCtor = undefined;
+        }
+        clearIdleTimer();
+        try { worker.terminate(); } catch {}
+      }
+      job.accepted.release();
+      job.resolve(result);
+      pumpPixelQueue();
     };
-    accepted.onExpire = () => finish(null);
-    worker.onerror = () => finish(null);
-    worker.onmessageerror = () => finish(null);
+    job.accepted.onExpire = () => finish(null, false);
+    worker.onerror = () => finish(null, false);
+    worker.onmessageerror = () => finish(null, false);
     worker.onmessage = event => {
       const value = event.data;
-      finish(value ? { width: value.width, height: value.height, bytes: value.bytes } : null);
+      finish(value ? { width: value.width, height: value.height, bytes: value.bytes } : null, true);
     };
-    const { description, kind, width, height, rotation, pixels } = accepted.owned;
+    const { description, kind, width, height, rotation, pixels } = job.accepted.owned;
     try {
-      worker.postMessage({ description, kind, width, height, rotation, pixels }, [pixels!.buffer as ArrayBuffer]);
-    } catch { finish(null); }
+      worker.postMessage({ description, kind, width, height, rotation, pixels }, [pixels.buffer as ArrayBuffer]);
+    } catch {
+      finish(null, false);
+    }
+    return;
+  }
+  scheduleIdleDispose();
+}
+
+function encodePixels(accepted: AcceptedOffer): Promise<PixelResult> {
+  if (typeof Worker === 'undefined') return Promise.resolve(null);
+  return new Promise(resolve => {
+    const job: PixelJob = { accepted, resolve, done: false };
+    accepted.onExpire = () => {
+      if (job.done) return;
+      job.done = true;
+      accepted.onExpire = undefined;
+      const idx = pixelQueue.indexOf(job);
+      if (idx >= 0) pixelQueue.splice(idx, 1);
+      resolve(null);
+    };
+    pixelQueue.push(job);
+    pumpPixelQueue();
   });
 }

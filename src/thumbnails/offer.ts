@@ -4,7 +4,7 @@ import type { SessionResources } from '../session/resources.ts';
 // dedupe, budget checks and one independent resource reference. Heavy work
 // (render, encode, store) continues in tasks.ts off the hot path.
 
-import { THUMB_FRAME_BUDGET_BYTES, THUMB_HOLD_MS } from '../../shared/thumbnails/contract.ts';
+import { THUMB_FRAME_BUDGET_BYTES, THUMB_HOLD_MS, THUMB_MAX_HELD_FRAMES } from '../../shared/thumbnails/contract.ts';
 import { thumbnailState } from './state.ts';
 import type { OfferResult } from './state.ts';
 import { presentationColor } from '../presentation/presentation-color.ts';
@@ -70,7 +70,8 @@ export function offerFirstFrameCandidate(
   if (policy.unsupportedHdr) { thumbnailState.skip('unsupported:hdr'); return 'unsupported'; }
   const byteSize = Math.max(frame.byteSize, frame.pixels?.byteLength ?? 0, Number.isSafeInteger(context.byteSize) && context.byteSize >= 0 ? context.byteSize : 0);
   if (!(byteSize >= 0) || byteSize > THUMB_FRAME_BUDGET_BYTES) { thumbnailState.skip('budget:frame-bytes'); return 'budget-exceeded'; }
-  if (thumbnailState.holdingFull) { thumbnailState.skip('budget:hold-slot'); return 'budget-exceeded'; }
+  if (thumbnailState.held.size >= THUMB_MAX_HELD_FRAMES) { thumbnailState.skip('budget:hold-slot'); return 'budget-exceeded'; }
+  if (thumbnailState.holdingBytes + byteSize > THUMB_FRAME_BUDGET_BYTES) { thumbnailState.skip('budget:hold-bytes'); return 'budget-exceeded'; }
 
   const releaseBudget = context.resources?.reserve('derived', byteSize);
   if (context.resources && !releaseBudget) { thumbnailState.skip('budget:session'); return 'budget-exceeded'; }
@@ -105,20 +106,20 @@ export function offerFirstFrameCandidate(
   }
 
   const acceptedAt = Date.now();
+  const token = Symbol(context.cacheKey);
   thumbnailState.inFlight.add(context.cacheKey);
-  thumbnailState.holdingFull = true;
+  thumbnailState.held.set(token, byteSize);
+  thumbnailState.holdingBytes += byteSize;
   thumbnailState.holdStartedAt = acceptedAt;
-  thumbnailState.holdPeakBytes = Math.max(thumbnailState.holdPeakBytes, byteSize);
+  thumbnailState.holdPeakBytes = Math.max(thumbnailState.holdPeakBytes, thumbnailState.holdingBytes);
   thumbnailState.accepted++;
   const offer: AcceptedOffer = { result: 'accepted', owned, context, acceptedAt, expired: false, release };
-  const token = Symbol(context.cacheKey);
-  thumbnailState.holdOwner = token;
   let released = false;
-  const stopPressure = context.resources?.cancelOnPressure(() => { offer.expired = true; offer.onExpire?.(); release(); });
+  const stopPressure = context.resources?.cancelOnPressure(() => { offer.expired = true; release(); offer.onExpire?.(); });
   const timer = setTimeout(() => {
     offer.expired = true;
-    offer.onExpire?.();
     release();
+    offer.onExpire?.();
     thumbnailState.skip('budget:hold-timeout');
   }, THUMB_HOLD_MS);
   function release() {
@@ -126,9 +127,10 @@ export function offerFirstFrameCandidate(
     released = true;
     clearTimeout(timer); stopPressure?.(); releaseBudget?.();
     try { owned.close(); } catch {}
-    if (thumbnailState.holdOwner === token) {
-      thumbnailState.holdOwner = undefined;
-      thumbnailState.holdingFull = false;
+    const heldBytes = thumbnailState.held.get(token);
+    if (heldBytes !== undefined) {
+      thumbnailState.held.delete(token);
+      thumbnailState.holdingBytes = Math.max(0, thumbnailState.holdingBytes - heldBytes);
     }
   }
   return offer;

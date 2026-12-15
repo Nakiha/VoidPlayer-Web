@@ -5,7 +5,7 @@ import type { DecodedFrame } from '../../src/media/contract.ts';
 import { offerFirstFrameCandidate, settleOffer } from '../../src/thumbnails/offer.ts';
 import type { FirstFrameContext } from '../../src/thumbnails/offer.ts';
 import { thumbnailState } from '../../src/thumbnails/state.ts';
-import { THUMB_FRAME_BUDGET_BYTES } from '../../shared/thumbnails/contract.ts';
+import { THUMB_FRAME_BUDGET_BYTES, THUMB_HOLD_MS, THUMB_MAX_HELD_FRAMES } from '../../shared/thumbnails/contract.ts';
 
 function context(overrides: Partial<FirstFrameContext> = {}): FirstFrameContext {
   return {
@@ -71,11 +71,37 @@ test('unsupported resources stay missing without holding anything', () => {
   assert.equal(thumbnailState.inFlight.size, 0);
 });
 
-test('budgets bound held bytes and the single hold slot', () => {
+test('budgets bound concurrent held frames and total held bytes', () => {
   thumbnailState.reset();
   assert.equal(offerFirstFrameCandidate(context({ byteSize: THUMB_FRAME_BUDGET_BYTES + 1 }), rgbaFrame()), 'budget-exceeded');
-  thumbnailState.holdingFull = true;
-  assert.equal(offerFirstFrameCandidate(context(), rgbaFrame()), 'budget-exceeded');
+  assert.equal(thumbnailState.skipped['budget:frame-bytes'], 1);
+
+  // Concurrent small frames up to THUMB_MAX_HELD_FRAMES are all accepted.
+  const held: import('../../src/thumbnails/offer.ts').AcceptedOffer[] = [];
+  for (let i = 0; i < THUMB_MAX_HELD_FRAMES; i++) {
+    const offered = offerFirstFrameCandidate(context({ cacheKey: `slot-${i}`, byteSize: 400 }), rgbaFrame());
+    assert.equal(typeof offered, 'object');
+    if (typeof offered === 'object') held.push(offered);
+  }
+  assert.equal(thumbnailState.holdingCount, THUMB_MAX_HELD_FRAMES);
+  assert.equal(thumbnailState.holdingBytes, THUMB_MAX_HELD_FRAMES * 400);
+  assert.equal(offerFirstFrameCandidate(context({ cacheKey: 'slot-overflow', byteSize: 400 }), rgbaFrame()), 'budget-exceeded');
+  assert.equal(thumbnailState.skipped['budget:hold-slot'], 1);
+  for (const item of held) { item.release(); settleOffer(item.context.cacheKey, false); }
+  assert.equal(thumbnailState.holdingCount, 0);
+  assert.equal(thumbnailState.holdingBytes, 0);
+
+  // Combined held bytes across concurrent offers cannot exceed THUMB_FRAME_BUDGET_BYTES.
+  const halfPlus = Math.floor(THUMB_FRAME_BUDGET_BYTES / 2) + 1;
+  const first = offerFirstFrameCandidate(context({ cacheKey: 'bytes-a', byteSize: halfPlus }), rgbaFrame());
+  assert.equal(typeof first, 'object'); if (typeof first !== 'object') return;
+  assert.equal(offerFirstFrameCandidate(context({ cacheKey: 'bytes-b', byteSize: halfPlus }), rgbaFrame()), 'budget-exceeded');
+  assert.equal(thumbnailState.skipped['budget:hold-bytes'], 1);
+  first.release(); settleOffer('bytes-a', false);
+  const second = offerFirstFrameCandidate(context({ cacheKey: 'bytes-b', byteSize: halfPlus }), rgbaFrame());
+  assert.equal(typeof second, 'object'); if (typeof second !== 'object') return;
+  second.release(); settleOffer('bytes-b', false);
+  assert.equal(thumbnailState.holdingFull, false);
 });
 
 test('stale tracks are rejected', () => {
@@ -115,30 +141,35 @@ test('accepted pixel frames copy once and stay independent', () => {
 });
 
 
-test('settling A cannot release B, and the hold expires without queue progress', t => {
+test('settling A cannot release B, and each hold expires independently', t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   thumbnailState.reset();
-  const a = offerFirstFrameCandidate(context({ cacheKey: 'a' }), rgbaFrame());
+  const a = offerFirstFrameCandidate(context({ cacheKey: 'a', byteSize: 400 }), rgbaFrame());
   assert.equal(typeof a, 'object'); if (typeof a !== 'object') return;
-  a.release(); // A now waits on encoding/storage/upload.
   const sample = sampleFrame();
-  const b = offerFirstFrameCandidate(context({ cacheKey: 'b' }), sample.frame);
+  const b = offerFirstFrameCandidate(context({ cacheKey: 'b', byteSize: 800 }), sample.frame);
   assert.equal(typeof b, 'object'); if (typeof b !== 'object') return;
-  settleOffer('a', true);
+  assert.equal(thumbnailState.holdingCount, 2);
+  assert.equal(thumbnailState.holdingBytes, 1200);
+  a.release(); settleOffer('a', true);
   assert.equal(thumbnailState.holdingFull, true);
-  assert.equal(offerFirstFrameCandidate(context(), rgbaFrame()), 'budget-exceeded');
+  assert.equal(thumbnailState.holdingCount, 1);
+  assert.equal(thumbnailState.holdingBytes, 800);
   let terminated = 0;
   b.onExpire = () => terminated++;
-  t.mock.timers.tick(500);
+  t.mock.timers.tick(THUMB_HOLD_MS);
   assert.equal(terminated, 1);
   assert.equal(b.expired, true);
   assert.equal(thumbnailState.holdingFull, false);
-  const c = offerFirstFrameCandidate(context({ cacheKey: 'c' }), rgbaFrame());
+  assert.equal(thumbnailState.holdingBytes, 0);
+  const c = offerFirstFrameCandidate(context({ cacheKey: 'c', byteSize: 400 }), rgbaFrame());
   assert.equal(typeof c, 'object'); if (typeof c !== 'object') return;
   b.release(); settleOffer('b', false);
   assert.equal(sample.closes(), 1);
   assert.equal(thumbnailState.holdingFull, true);
+  assert.equal(thumbnailState.holdingCount, 1);
   c.release(); settleOffer('c', false);
+  assert.equal(thumbnailState.holdingFull, false);
 });
 
 // Drive the real optional task from its accepted-frame boundary. This worker
@@ -165,13 +196,14 @@ async function drainThumbnailTask() {
 
 for (const failure of ['messageerror', 'error', 'postMessage', 'expiry', 'success'] as const) {
   test(`optional pixel thumbnail ${failure} settles, detaches and releases only its owned frame`, async t => {
-    const { runThumbnailTask } = await import('../../src/thumbnails/tasks.ts');
+    const { runThumbnailTask, PIXEL_WORKER_IDLE_MS } = await import('../../src/thumbnails/tasks.ts');
     thumbnailState.reset();
     ThumbnailTestWorker.instances = [];
     ThumbnailTestWorker.failPost = failure === 'postMessage';
     const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
     Object.defineProperty(globalThis, 'Worker', { value: ThumbnailTestWorker, configurable: true });
     t.after(() => {
+      thumbnailState.reset();
       if (descriptor) Object.defineProperty(globalThis, 'Worker', descriptor);
       else Reflect.deleteProperty(globalThis, 'Worker');
     });
@@ -188,15 +220,15 @@ for (const failure of ['messageerror', 'error', 'postMessage', 'expiry', 'succes
       runThumbnailTask(accepted);
       t.mock.timers.tick(0);
       const worker = ThumbnailTestWorker.instances[0];
-      assert.ok(worker, 'the real task started its dedicated worker');
+      assert.ok(worker, 'the real task started its pixel worker');
       const lateMessage = worker.onmessage;
       const lateError = worker.onerror;
       if (failure === 'messageerror') worker.onmessageerror?.();
       else if (failure === 'error') worker.onerror?.();
-      else if (failure === 'expiry') t.mock.timers.tick(500);
+      else if (failure === 'expiry') t.mock.timers.tick(THUMB_HOLD_MS);
       else if (failure === 'success') worker.onmessage?.({ data: { width: 2, height: 2, bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]).buffer } });
       await drainThumbnailTask();
-      assert.equal(worker.terminated, 1);
+      assert.equal(worker.terminated, failure === 'success' ? 0 : 1);
       assert.equal(accepted.onExpire, undefined);
       for (const handler of ['onmessage', 'onerror', 'onmessageerror'] as const) assert.equal(worker[handler], null);
       assert.equal(thumbnailState.inFlight.size, 0);
@@ -211,45 +243,151 @@ for (const failure of ['messageerror', 'error', 'postMessage', 'expiry', 'succes
       lateMessage?.({ data: { width: 2, height: 2, bytes: new Uint8Array([1, 2]).buffer } });
       lateError?.();
       await drainThumbnailTask();
-      assert.equal(worker.terminated, 1);
+      assert.equal(worker.terminated, failure === 'success' ? 0 : 1);
       assert.equal(thumbnailState.rendered, failure === 'success' ? 1 : 0);
       assert.equal(ownedCloses, 1);
       if (failure !== 'expiry') {
-        t.mock.timers.tick(500);
+        t.mock.timers.tick(THUMB_HOLD_MS);
         assert.equal(thumbnailState.skipped['budget:hold-timeout'], undefined);
       }
       // A failed optional job must neither poison the next candidate nor use
       // its callbacks to release the next job's independent hold slot.
+      // A healthy worker stays warm for reuse until idle timeout.
       ThumbnailTestWorker.failPost = false;
       const next = offerFirstFrameCandidate(context(), rgbaFrame());
       assert.equal(typeof next, 'object'); if (typeof next !== 'object') return;
       runThumbnailTask(next);
       t.mock.timers.tick(0);
-      const nextWorker = ThumbnailTestWorker.instances[1];
+      const nextWorker = failure === 'success' ? ThumbnailTestWorker.instances[0] : ThumbnailTestWorker.instances[1];
+      assert.equal(ThumbnailTestWorker.instances.length, failure === 'success' ? 1 : 2);
       assert.ok(nextWorker);
       lateError?.();
       assert.equal(thumbnailState.holdingFull, true);
       nextWorker.onmessage?.({ data: null });
       await drainThumbnailTask();
-      assert.equal(nextWorker.terminated, 1);
+      assert.equal(nextWorker.terminated, 0);
       assert.equal(thumbnailState.holdingFull, false);
       assert.equal(thumbnailState.inFlight.size, 0);
+      t.mock.timers.tick(PIXEL_WORKER_IDLE_MS);
+      assert.equal(nextWorker.terminated, 1);
     } finally {
       accepted.onExpire?.(); accepted.release(); settleOffer(accepted.context.cacheKey, false);
-      t.mock.timers.tick(500); await drainThumbnailTask();
+      t.mock.timers.tick(THUMB_HOLD_MS + PIXEL_WORKER_IDLE_MS); await drainThumbnailTask();
     }
   });
 }
 
+test('concurrent multi-track pixel thumbnails queue serially on one warm worker without dropping middle tracks', async t => {
+  const { runThumbnailTask, PIXEL_WORKER_IDLE_MS } = await import('../../src/thumbnails/tasks.ts');
+  thumbnailState.reset();
+  ThumbnailTestWorker.instances = [];
+  ThumbnailTestWorker.failPost = false;
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
+  Object.defineProperty(globalThis, 'Worker', { value: ThumbnailTestWorker, configurable: true });
+  t.after(() => {
+    thumbnailState.reset();
+    if (descriptor) Object.defineProperty(globalThis, 'Worker', descriptor);
+    else Reflect.deleteProperty(globalThis, 'Worker');
+  });
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+
+  const keys = ['track-A', 'track-B', 'track-C', 'track-D'];
+  const offers = keys.map(cacheKey => offerFirstFrameCandidate(context({ cacheKey, byteSize: 172032 }), rgbaFrame(16)));
+  for (const offered of offers) assert.equal(typeof offered, 'object', 'all concurrent tracks must be accepted');
+  assert.equal(thumbnailState.holdingCount, 4);
+  assert.equal(thumbnailState.holdingBytes, 4 * 172032);
+  assert.equal(thumbnailState.skipped['budget:hold-slot'], undefined);
+
+  for (const offered of offers) if (typeof offered === 'object') runThumbnailTask(offered);
+  t.mock.timers.tick(0);
+  assert.equal(ThumbnailTestWorker.instances.length, 1, 'concurrent pixel jobs share a single serial worker');
+  const worker = ThumbnailTestWorker.instances[0]!;
+
+  for (let i = 0; i < keys.length; i++) {
+    worker.onmessage?.({ data: { width: 2, height: 2, bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]).buffer } });
+    await drainThumbnailTask();
+    assert.equal(thumbnailState.holdingCount, keys.length - i - 1);
+    assert.equal(thumbnailState.completed.has(keys[i]!), true);
+  }
+  assert.equal(ThumbnailTestWorker.instances.length, 1, 'warm worker handled all four tracks without cold restarts');
+  assert.equal(thumbnailState.inFlight.size, 0);
+  assert.equal(thumbnailState.holdingFull, false);
+  assert.equal(worker.terminated, 0);
+  t.mock.timers.tick(PIXEL_WORKER_IDLE_MS);
+  assert.equal(worker.terminated, 1, 'warm worker disposes cleanly after idle timeout');
+});
+
+test('queued pixel thumbnails recover from active worker failure and isolate queued expiry', async t => {
+  const { runThumbnailTask, PIXEL_WORKER_IDLE_MS } = await import('../../src/thumbnails/tasks.ts');
+  thumbnailState.reset();
+  ThumbnailTestWorker.instances = [];
+  ThumbnailTestWorker.failPost = false;
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
+  Object.defineProperty(globalThis, 'Worker', { value: ThumbnailTestWorker, configurable: true });
+  t.after(() => {
+    thumbnailState.reset();
+    if (descriptor) Object.defineProperty(globalThis, 'Worker', descriptor);
+    else Reflect.deleteProperty(globalThis, 'Worker');
+  });
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+
+  // Active worker error discards only the broken worker and drains queued siblings on a fresh worker.
+  const a = offerFirstFrameCandidate(context({ cacheKey: 'err-A' }), rgbaFrame());
+  const b = offerFirstFrameCandidate(context({ cacheKey: 'err-B' }), rgbaFrame());
+  const c = offerFirstFrameCandidate(context({ cacheKey: 'err-C' }), rgbaFrame());
+  assert.equal(typeof a, 'object'); assert.equal(typeof b, 'object'); assert.equal(typeof c, 'object');
+  if (typeof a !== 'object' || typeof b !== 'object' || typeof c !== 'object') return;
+  runThumbnailTask(a); runThumbnailTask(b); runThumbnailTask(c);
+  t.mock.timers.tick(0);
+  const firstWorker = ThumbnailTestWorker.instances[0]!;
+  firstWorker.onerror?.();
+  await drainThumbnailTask();
+  assert.equal(firstWorker.terminated, 1);
+  assert.equal(thumbnailState.completed.has('err-A'), false);
+  assert.equal(ThumbnailTestWorker.instances.length, 2, 'queued B immediately recovers on a clean worker');
+  const secondWorker = ThumbnailTestWorker.instances[1]!;
+  secondWorker.onmessage?.({ data: { width: 2, height: 2, bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]).buffer } });
+  await drainThumbnailTask();
+  secondWorker.onmessage?.({ data: { width: 2, height: 2, bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]).buffer } });
+  await drainThumbnailTask();
+  assert.equal(thumbnailState.completed.has('err-B'), true);
+  assert.equal(thumbnailState.completed.has('err-C'), true);
+  assert.equal(ThumbnailTestWorker.instances.length, 2);
+
+  // Expiring a queued middle job removes only itself without terminating the active worker.
+  const x = offerFirstFrameCandidate(context({ cacheKey: 'exp-X' }), rgbaFrame());
+  const y = offerFirstFrameCandidate(context({ cacheKey: 'exp-Y' }), rgbaFrame());
+  const z = offerFirstFrameCandidate(context({ cacheKey: 'exp-Z' }), rgbaFrame());
+  assert.equal(typeof x, 'object'); assert.equal(typeof y, 'object'); assert.equal(typeof z, 'object');
+  if (typeof x !== 'object' || typeof y !== 'object' || typeof z !== 'object') return;
+  runThumbnailTask(x); runThumbnailTask(y); runThumbnailTask(z);
+  t.mock.timers.tick(0);
+  y.expired = true; y.release(); y.onExpire?.();
+  await drainThumbnailTask();
+  assert.equal(secondWorker.terminated, 0, 'queued expiry does not kill the active job worker');
+  assert.equal(thumbnailState.inFlight.has('exp-Y'), false);
+  secondWorker.onmessage?.({ data: { width: 2, height: 2, bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]).buffer } });
+  await drainThumbnailTask();
+  secondWorker.onmessage?.({ data: { width: 2, height: 2, bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]).buffer } });
+  await drainThumbnailTask();
+  assert.equal(thumbnailState.completed.has('exp-X'), true);
+  assert.equal(thumbnailState.completed.has('exp-Y'), false);
+  assert.equal(thumbnailState.completed.has('exp-Z'), true);
+  assert.equal(thumbnailState.holdingFull, false);
+  assert.equal(thumbnailState.inFlight.size, 0);
+  t.mock.timers.tick(PIXEL_WORKER_IDLE_MS);
+  assert.equal(secondWorker.terminated, 1);
+});
+
 test('pixel thumbnail task persists transferred JPEG bytes after worker termination without reading a Blob',async t=>{
   const {IDBFactory}=await import('fake-indexeddb');
-  const {runThumbnailTask}=await import('../../src/thumbnails/tasks.ts');
+  const {runThumbnailTask,disposePixelWorker}=await import('../../src/thumbnails/tasks.ts');
   const {getLocalThumbnail,closeThumbnailDatabase}=await import('../../src/thumbnails/local-store.ts');
   const descriptors=new Map(['Worker','indexedDB'].map(name=>[name,Object.getOwnPropertyDescriptor(globalThis,name)]));
   closeThumbnailDatabase();thumbnailState.reset();ThumbnailTestWorker.instances=[];ThumbnailTestWorker.failPost=false;
   Object.defineProperty(globalThis,'Worker',{configurable:true,value:ThumbnailTestWorker});
   Object.defineProperty(globalThis,'indexedDB',{configurable:true,value:new IDBFactory()});
-  t.after(()=>{closeThumbnailDatabase();for(const [name,descriptor] of descriptors){if(descriptor)Object.defineProperty(globalThis,name,descriptor);else Reflect.deleteProperty(globalThis,name);}});
+  t.after(()=>{thumbnailState.reset();closeThumbnailDatabase();for(const [name,descriptor] of descriptors){if(descriptor)Object.defineProperty(globalThis,name,descriptor);else Reflect.deleteProperty(globalThis,name);}});
   let reads=0;
   const read=t.mock.method(Blob.prototype,'arrayBuffer',async()=>{reads++;throw new Error('byte-backed task must not load an internal Blob URL');});
   const accepted=offerFirstFrameCandidate(context({cacheKey:'worker-byte-storage'}),rgbaFrame());assert.equal(typeof accepted,'object');if(typeof accepted!=='object')return;
@@ -258,7 +396,9 @@ test('pixel thumbnail task persists transferred JPEG bytes after worker terminat
     const worker=ThumbnailTestWorker.instances[0];assert.ok(worker);
     const jpeg=Uint8Array.of(0xff,0xd8,0xff,0xd9),expected=jpeg.slice();
     worker.onmessage?.({data:{width:2,height:2,bytes:jpeg.buffer}});
-    assert.equal(worker.terminated,1,'worker is already disposed before persistence completes');
+    assert.equal(thumbnailState.holdingFull,false,'full-frame hold releases immediately when worker replies');
+    disposePixelWorker();
+    assert.equal(worker.terminated,1,'worker can be disposed before persistence completes');
     const deadline=Date.now()+2000;while(thumbnailState.inFlight.size&&Date.now()<deadline)await drainThumbnailTask();
     assert.equal(thumbnailState.inFlight.size,0);assert.equal(thumbnailState.holdingFull,false);
     assert.equal(reads,0,'the whole task and persistence path use the returned ArrayBuffer directly');

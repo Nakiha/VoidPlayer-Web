@@ -73,6 +73,29 @@ try {
           if (n === 5 && !url) throw Error('warm YUV worker did not complete: ' + JSON.stringify(thumbnailState.snapshot()));
 
         }
+        // Concurrent multi-track burst: all three YUV first frames offered back-to-back must succeed.
+        const burstKeys = ['burst-A', 'burst-B', 'burst-C'];
+        const bw = 448, bh = 256, bluma = bw * bh;
+        for (let i = 0; i < burstKeys.length; i++) {
+          const pixels = new Uint8ClampedArray(bluma * 1.5);
+          pixels.fill(60 + i * 50, 0, bluma); pixels.fill(128, bluma);
+          const description = { ...rgbaDescription(bw, bh), format: 'I420', stride: null, byteLength: pixels.length,
+            color: { matrix: 'bt709', primaries: 'bt709', transfer: 'bt709', fullRange: false },
+            yuv: { bitDepth: 8, bitShift: 0, subsampleX: 1, subsampleY: 1, semiplanar: false, chromaLocation: null,
+              planes: [{ offset: 0, stride: bw, width: bw, height: bh },
+                { offset: bluma, stride: bw / 2, width: bw / 2, height: bh / 2 },
+                { offset: bluma * 1.25, stride: bw / 2, width: bw / 2, height: bh / 2 }] } };
+          const offer = offerFirstFrameCandidate({ cacheKey: burstKeys[i], sourceGen: 20 + i, sourcePtsUs: 0, isFileFirst: true, byteSize: pixels.byteLength },
+            { description, width: bw, height: bh, kind: 'yuv', rotation: 0, pixels, byteSize: pixels.byteLength, ptsUs: 0, sourcePtsUs: 0, durationUs: 41667, close() {} });
+          if (typeof offer !== 'object') throw Error(`concurrent burst offer ${burstKeys[i]} rejected: ${offer}`);
+          runThumbnailTask(offer);
+        }
+        const burstDeadline = performance.now() + 3000;
+        while (thumbnailState.inFlight.size && performance.now() < burstDeadline) await new Promise(r => setTimeout(r, 10));
+        if (thumbnailState.inFlight.size || thumbnailState.holdingFull) throw Error('burst resource still held');
+        for (const key of burstKeys) {
+          if (!getLiveObjectUrl(key) || !await getLocalThumbnail(key)) throw Error('concurrent burst thumbnail missing: ' + key);
+        }
         // Equivalent SDR content through software YUV (Worker) and browser sample (main).
         // This checks that execution location/input adaptation does not change the thumbnail result.
         const parityW = 16, parityH = 8, parityLuma = parityW * parityH;
