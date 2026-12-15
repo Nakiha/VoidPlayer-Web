@@ -607,6 +607,20 @@ const { page, artifact, phase, checkpoint, limitsDir, requests, rows, call, stab
         assert.equal((await call('get_review_session')).positionUs, inspectionPosition, 'pointer hover only reads chart records');
         await page.mouse.move(4, 4); await card.waitFor({ state: 'hidden' });
       }
+      // Pointer-clicking a bitstream diagram seeks without trapping ArrowLeft/ArrowRight away from frame stepping.
+      const refDiagram = page.locator('#bitstream-diagram-references');
+      await refDiagram.scrollIntoViewIfNeeded();
+      const refBox = await refDiagram.boundingBox();
+      await page.mouse.click(refBox.x + refBox.width * 0.45, refBox.y + refBox.height * 0.5);
+      await page.waitForFunction(() => !window.voidPlayer.getState().busy);
+      assert.equal(await page.evaluate(() => document.activeElement?.id !== 'bitstream-diagram-references'), true,
+        'pointer click on bitstream diagram does not trap keyboard focus');
+      const posAfterDiagramClick = await page.evaluate(() => window.voidPlayer.getState().positionUs);
+      await page.keyboard.press('ArrowRight');
+      await page.waitForFunction(before => !window.voidPlayer.getState().busy && window.voidPlayer.getState().positionUs > before,
+        posAfterDiagramClick, { timeout: 5000 });
+      await page.mouse.move(4, 4);
+      await call('seek_review', { ptsUs: inspectionPosition });
       // Every diagram uses real DTS positions, rather than merely matching a PTS AU.
       await page.getByRole('button', { name: 'DTS', exact: true }).click();
       await page.waitForFunction(() => [...document.querySelectorAll('.bitstream-diagrams canvas')].every(c=>c.dataset.axis==='dts'));

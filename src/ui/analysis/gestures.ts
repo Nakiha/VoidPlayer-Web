@@ -59,9 +59,13 @@ export function installAnalysisGestures(options: {
     return range.start + ((x - g.gutter) / g.plotW) * span;
   };
 
+  // Pointer clicks/drags on the chart seek or zoom without stealing arrow keys from frame stepping.
+  // Keyboard users still reach the chart via Tab/.focus() to inspect with arrows/Enter.
+  canvas.addEventListener('mousedown', event => event.preventDefault(), { signal });
+
   canvas.addEventListener('pointerdown', event => {
     if (event.button !== 0 || !scene.open || !scene.selectedTracks().length) return;
-    canvas.focus();
+    if (typeof document !== 'undefined' && document.activeElement === canvas) canvas.blur();
     pressX = event.clientX;
     pressT = canvasT(event.clientX);
     selecting = false;
@@ -314,6 +318,15 @@ export function installAnalysisGestures(options: {
       publishTestHook();
     }
   }, { signal });
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || event.defaultPrevented || !inspection.state.pinned) return;
+      if (document.querySelector('dialog[open], .popup-menu:popover-open, .header-actions[popover]:popover-open')) return;
+      event.preventDefault();
+      unpinInspection(document.activeElement === canvas);
+    }, { signal });
+  }
 
   function cancel() {
     cancelHover();

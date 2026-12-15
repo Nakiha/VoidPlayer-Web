@@ -867,8 +867,22 @@ export function installBitstreamDiagrams(host: HTMLElement, session: ReviewSessi
       else options.hover({ timeUs: cursorTimeUs, cursorTimeUs, slot }, latest.clientX, latest.clientY);
     });
   }, { signal });
+  // Mouse clicks seek or zoom the diagram without capturing keyboard focus away from frame stepping.
+  // Keyboard users still reach the diagram via Tab/.focus() to inspect points with arrows/Enter.
+  canvas.addEventListener('mousedown', event => event.preventDefault(), { signal });
+  canvas.addEventListener('pointerdown', event => {
+    if (event.button === 0 && typeof document !== 'undefined' && document.activeElement === canvas) canvas.blur();
+  }, { signal });
   canvas.addEventListener('blur', () => { if (!host.closest('.analysis-charts')?.matches(':hover')) clearHover(); }, { signal });
-  canvas.addEventListener('click', event => { const x = event.clientX - canvas.getBoundingClientRect().left; if (headerGeometry && Math.abs(x-headerGeometry.x) <= headerGeometry.width/2) { showHeader(event.clientX,event.clientY); drawSoon(); return; } const range = viewport.range(); if (range.start + (x-geometry.left)/(geometry.right-geometry.left)*(range.end-range.start) < chartFrameHoverStart(viewport.containerColumn())) return; const p = hit(event); if (p) { showPoint(p, event.clientX, undefined, event.clientY); activate(p); } }, { signal });
+  canvas.addEventListener('click', event => {
+    if (event.detail > 0 && typeof document !== 'undefined' && document.activeElement === canvas) canvas.blur();
+    const x = event.clientX - canvas.getBoundingClientRect().left;
+    if (headerGeometry && Math.abs(x - headerGeometry.x) <= headerGeometry.width / 2) { showHeader(event.clientX, event.clientY); drawSoon(); return; }
+    const range = viewport.range();
+    if (range.start + (x - geometry.left) / (geometry.right - geometry.left) * (range.end - range.start) < chartFrameHoverStart(viewport.containerColumn())) return;
+    const p = hit(event);
+    if (p) { showPoint(p, event.clientX, undefined, event.clientY); activate(p); }
+  }, { signal });
   canvas.addEventListener('keydown', event => {
     if (event.key === 'Home' && headerGeometry) { event.preventDefault(); event.stopPropagation(); showHeader(canvas.getBoundingClientRect().left + headerGeometry.x); drawSoon(); return; }
     if (event.key === 'Escape') hideHeader();

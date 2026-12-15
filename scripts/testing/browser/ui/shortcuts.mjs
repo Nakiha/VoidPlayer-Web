@@ -293,6 +293,30 @@ await withBrowserFixture({ caseName: 'shortcuts', engine: name, pageOptions: {vi
     posAfterTimelineClick, { timeout: 5000 });
   assert.equal(await page.evaluate(() => document.activeElement?.id !== 'timeline'), true,
     'pointer click on timeline does not leave range focus trapped');
+  const activityTab = page.locator('#source-activity-track-A');
+  await activityTab.click();
+  const posAfterActivityClick = await page.evaluate(() => window.voidPlayer.getState().positionUs);
+  await page.keyboard.press('ArrowRight');
+  await page.waitForFunction(before => !window.voidPlayer.getState().busy && window.voidPlayer.getState().positionUs > before,
+    posAfterActivityClick, { timeout: 5000 });
+  assert.equal(await page.evaluate(() => document.activeElement?.id !== 'source-activity-track-A'), true,
+    'pointer click on source activity tab does not trap arrow keys');
+  await page.locator('#toggle-analysis').click();
+  const analysisCanvas = page.locator('#analysis-canvas');
+  await page.waitForFunction(() => Number(document.querySelector('#analysis-canvas')?.dataset.plotRight) > 0);
+  const analysisBox = await analysisCanvas.boundingBox();
+  await page.mouse.click(analysisBox.x + analysisBox.width * 0.5, analysisBox.y + analysisBox.height * 0.5);
+  await page.waitForFunction(() => !window.voidPlayer.getState().busy);
+  const posAfterAnalysisClick = await page.evaluate(() => window.voidPlayer.getState().positionUs);
+  await page.keyboard.press('ArrowRight');
+  await page.waitForFunction(before => !window.voidPlayer.getState().busy && window.voidPlayer.getState().positionUs > before,
+    posAfterAnalysisClick, { timeout: 5000 });
+  assert.equal(await page.evaluate(() => document.activeElement?.id !== 'analysis-canvas'), true,
+    'pointer click on analysis chart does not trap arrow keys');
+  await page.keyboard.press('ArrowLeft');
+  await page.waitForFunction(before => !window.voidPlayer.getState().busy && window.voidPlayer.getState().positionUs <= before,
+    posAfterAnalysisClick, { timeout: 5000 });
+  await page.locator('#toggle-analysis').click();
   await page.locator('#toggle-sources').click();
   await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });await page.keyboard.press('n');
   // Wait for the selected tool on the drawing layer as well as its button.

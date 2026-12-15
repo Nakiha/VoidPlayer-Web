@@ -88,7 +88,11 @@ export function installSourceActivity(session: ReviewSession, signal: AbortSigna
         progress.setAttribute('role', 'progressbar'); progress.setAttribute('aria-valuemin', '0'); progress.setAttribute('aria-valuemax', '100');
         progress.innerHTML = progressRingMarkup; button.append(progress);
         progress.addEventListener('transitionend', event => { if (event.propertyName === 'width' && selected === slot) revealSelected(); }, { signal });
-        button.addEventListener('click', () => { selected = slot; render(); revealSelected(); locate(slot); }, { signal });
+        button.addEventListener('mousedown', event => event.preventDefault(), { signal });
+        button.addEventListener('click', event => {
+          if (event.detail > 0 && typeof document !== 'undefined' && document.activeElement === button) button.blur();
+          selected = slot; render(); revealSelected(); locate(slot);
+        }, { signal });
         button.addEventListener('keydown', event => {
           if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
           event.preventDefault();

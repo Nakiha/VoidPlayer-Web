@@ -175,7 +175,7 @@ export function installViewportGestures(deps: ViewportGestureDeps) {
     stage.addEventListener('pointerdown', e => {
       if (e.button === 0 && session.trackCount && !(e.target as Element).closest('button, input, label, a, select, [contenteditable="true"]')) {
         const focused = document.activeElement;
-        if (focused instanceof HTMLElement && focused.matches('input[type="range"], [role="slider"], [role="separator"], [role="scrollbar"], .analysis-charts canvas')) {
+        if (focused instanceof HTMLElement && focused.matches('input[type="range"], [role="slider"], [role="separator"], [role="scrollbar"], #source-activity-tracks [role="tab"], .analysis-charts canvas')) {
           focused.blur();
         }
       }
