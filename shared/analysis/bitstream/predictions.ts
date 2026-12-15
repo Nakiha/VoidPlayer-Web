@@ -1,4 +1,5 @@
 import { AnalysisFailure } from './failure.ts';
+import { validAnalysisGeometry } from './limits.ts';
 
 export type PredictionProduct = 'prediction-intra' | 'prediction-inter';
 export const isPredictionProduct = (value: unknown): value is PredictionProduct => value === 'prediction-intra' || value === 'prediction-inter';
@@ -50,7 +51,7 @@ export function validatePredictions(product: PredictionProduct, payload: ArrayBu
   if (!(payload instanceof ArrayBuffer) || payload.byteLength > PREDICTION_BYTES || payload.byteLength % stride)
     throw Error('Invalid prediction payload length');
   if (product === 'prediction-inter' && frame.codec === 'h264') throw Error('Unsupported AVC inter prediction product');
-  if (![frame.width, frame.height].every(n => Number.isInteger(n) && n > 0 && n % 4 === 0) || frame.width > 4096 || frame.height > 2304)
+  if (!validAnalysisGeometry(frame.width, frame.height) || frame.width % 4 !== 0 || frame.height % 4 !== 0)
     throw Error('Invalid prediction picture geometry');
   const view = new DataView(payload), cols = frame.width / 4;
   const cells = new Uint8Array(cols * Math.ceil(frame.height / 4));

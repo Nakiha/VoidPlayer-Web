@@ -170,10 +170,17 @@ test('summary cannot authorize block cache and corruption survives corrected che
   const cache=new AnalysisCache(),r=result();cache.put(r);
   const first=cache.peek(r.picture);assert.ok(first);
   // 32MiB exact-block LRU: many bounded, disjoint source frames evict the first.
-  const large={...r,width:4096,height:2304,blocks:[] as AnalysisResult['blocks']};
-  for(let y=0;y<2304;y+=16)for(let x=0;x<4096;x+=16)large.blocks.push({x,y,width:16,height:16,qp:23,mode:'intra'});
+  const large={...r,width:3840,height:2880,blocks:[] as AnalysisResult['blocks']};
+  for(let y=0;y<2880;y+=16)for(let x=0;x<3840;x+=16)large.blocks.push({x,y,width:16,height:16,qp:23,mode:'intra'});
   for(let au=10;au<100;au++)cache.put({...large,picture:{...large.picture,au}});
   assert.equal(cache.peek(r.picture),null);assert.ok(cache.sizeBytes<=32*1024*1024);
+  // 4K 4:3, portrait 4K, and 8K frames pass geometry admission while dimensions/pixels past 8192x4608 fail.
+  for(const [w,h] of [[3840,2880],[2160,3840],[4096,4096],[7680,4320],[8192,4608],[4608,8192]]){
+    validateProduct({...summaryOf(r),width:w,height:h});
+  }
+  for(const [w,h] of [[8196,16],[16,8196],[8192,4612]]){
+    assert.throws(()=>validateProduct({...summaryOf(r),width:w,height:h}),/Invalid analysis geometry/);
+  }
   const packed=packLegacy(r);new DataView(packed.payload).setUint8(10,7);assert.throws(()=>validateProduct(packed));
   assert.throws(()=>validateProduct({...summaryOf(r),capabilities:{...r.capabilities,blocks:'unsupported'}}));
 });

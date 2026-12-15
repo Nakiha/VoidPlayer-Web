@@ -1,7 +1,7 @@
 import { isPredictionProduct, predictionStride, PREDICTION_BYTES, validatePredictions } from './predictions.ts';
 import type {PredictionProduct} from './predictions.ts';
 import {parseBudgetedJson} from './json-budget.ts';
-import { ANALYSIS_RECIPE, ANALYZER_VERSION, BUDGET, pictureId, validBlockBits, validBlockDepth, validateMetadata, validateResult } from './contract.ts';
+import { ANALYSIS_RECIPE, ANALYZER_VERSION, BUDGET, pictureId, validAnalysisGeometry, validBlockBits, validBlockDepth, validateMetadata, validateResult } from './contract.ts';
 import type { AnalysisBlock, AnalysisResult, SourcePictureKey } from './contract.ts';
 import { parseMediaIndexIdentity } from '../../media/indexing/media-index-identity.ts';
 import type { MediaIndexIdentity } from '../../media/indexing/media-index-identity.ts';
@@ -11,7 +11,7 @@ export const MP4_ANALYSIS_INDEX = Object.freeze({kind:'mp4-analysis' as const,st
 export type ProductIndexIdentity = MediaIndexIdentity | typeof MP4_ANALYSIS_INDEX;
 export const analysisIndexIdentity = (identity?:ProductIndexIdentity|null):ProductIndexIdentity => identity ?? MP4_ANALYSIS_INDEX;
 export const PRODUCT_SCHEMA = 5;
-export const PRODUCT_LIMIT = Object.freeze({ metadata: 1024 * 1024, page: 1024 * 1024, frame: 3 * 1024 * 1024, inFlight: 32 * 1024 * 1024, pageItems: 32 });
+export const PRODUCT_LIMIT = Object.freeze({ metadata: 1024 * 1024, page: 1024 * 1024, frame: 5 * 1024 * 1024, inFlight: 32 * 1024 * 1024, pageItems: 32 });
 /** Transport only: cached GOPs reuse the existing per-picture disk records. */
 export const SUMMARY_BATCH_LIMIT = Object.freeze({ bytes: 8 * 1024 * 1024, pictures: 8192 });
 export async function readSummaryStatus(response: Response): Promise<any> {
@@ -109,7 +109,7 @@ export function validateRecords(frame: FrameMetadata, count: number, at: (i: num
   const w = frame.width, h = frame.height;
   if (frame.confidence === 'exact' && (!count || w % 4 || h % 4 || frame.reasons.length || frame.capabilities.blocks !== 'ready')) throw new AnalysisFailure('unsupported-picture-layout', 'Incomplete picture');
   // Dimensions are admitted before allocation, independent of producer claims.
-  if (![w, h].every(n => Number.isInteger(n) && n > 0) || w > 4096 || h > 2304) throw new AnalysisFailure('resource-limit', 'Invalid analysis geometry');
+  if (!validAnalysisGeometry(w, h)) throw new AnalysisFailure('resource-limit', 'Invalid analysis geometry');
   // One bit per 4x4 cell. Check whole spans in 32-cell words without assuming block order.
   const stride = Math.ceil(w / 128);
   const cells = new Uint32Array(stride * Math.ceil(h / 4));

@@ -1,6 +1,6 @@
 {
   "repository": "Nakiha/VoidPlayer-FFmpeg-Build",
-  "revision": "77aebf225345acab81e9c739cb74ef39f6d880ac",
+  "revision": "5a9bc99dcc51ba02e76e3ec6b928cd59895aef83",
   "ffmpegRepository": "Nakiha/FFmpeg",
   "ffmpegRevision": "0c84cc08ea8a0a5d936e174c81dc6541e707cafd",
   "emscripten": "6.0.9",

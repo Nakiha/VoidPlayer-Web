@@ -289,12 +289,13 @@ test("failure transport preserves stable categories and never classifies by mess
     restoreFailure({ code: "unknown", message: "bad" }).code,
     "internal-error",
   );
-  for (const [width, code] of [
-    [0, "internal-error"],
-    [8192, "resource-limit"],
+  for (const [width, height, code] of [
+    [0, 16, "internal-error"],
+    [8196, 16, "resource-limit"],
+    [8192, 4612, "resource-limit"],
   ] as const) {
     assert.throws(
-      () => validateResult({ ...result(), width }),
+      () => validateResult({ ...result(), width, height }),
       (error) => failureInfo(error).code === code,
     );
   }

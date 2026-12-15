@@ -181,8 +181,8 @@ export function validateRange(target: AnalysisRangeTarget) {
       "Analysis interval budget exceeded",
     );
 }
-export {BUDGET} from "./limits.ts";
-import {BUDGET} from "./limits.ts";
+export {BUDGET, ANALYSIS_MAX_WIDTH, ANALYSIS_MAX_HEIGHT, ANALYSIS_MAX_PIXELS, validAnalysisGeometry} from "./limits.ts";
+import {BUDGET, validAnalysisGeometry} from "./limits.ts";
 export function pictureId(key: SourcePictureKey): string {
   return JSON.stringify([
     key.sourceVersion,
@@ -279,7 +279,7 @@ export function validateMetadata(result: Omit<AnalysisResult, "blocks">): void {
   if (result.nalus) validateDiagram(result as import("./diagrams.ts").DiagramPicture);
   else if (result.references) throw new Error("References require NAL metadata");
   if (![result.width, result.height].every(n => Number.isInteger(n) && n > 0)) throw new Error("Invalid analysis output geometry");
-  if (result.width > 4096 || result.height > 2304)
+  if (!validAnalysisGeometry(result.width, result.height))
     throw new AnalysisFailure("resource-limit", "Invalid analysis geometry");
   if (!result.capabilities || !['ready', 'unsupported'].includes(result.capabilities.blocks) ||
       !['ready', 'unsupported'].includes(result.capabilities.qp) || !['ready', 'unsupported'].includes(result.capabilities.modes) ||
@@ -306,7 +306,7 @@ export function validateResult(result: AnalysisResult): void {
     !Array.isArray(blocks)
   )
     throw new Error("Invalid analysis output geometry");
-  if (w > 4096 || h > 2304 || blocks.length > BUDGET.blocks)
+  if (!validAnalysisGeometry(w, h) || blocks.length > BUDGET.blocks)
     throw new AnalysisFailure("resource-limit", "Analysis resource limit");
   if (result.confidence !== "exact") {
     if (blocks.some(block => block.bits !== undefined)) throw new Error('Unexpected block bit count');
