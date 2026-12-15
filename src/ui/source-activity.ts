@@ -88,9 +88,10 @@ export function installSourceActivity(session: ReviewSession, signal: AbortSigna
         progress.setAttribute('role', 'progressbar'); progress.setAttribute('aria-valuemin', '0'); progress.setAttribute('aria-valuemax', '100');
         progress.innerHTML = progressRingMarkup; button.append(progress);
         progress.addEventListener('transitionend', event => { if (event.propertyName === 'width' && selected === slot) revealSelected(); }, { signal });
-        button.addEventListener('mousedown', event => event.preventDefault(), { signal });
         button.addEventListener('click', event => {
-          if (event.detail > 0 && typeof document !== 'undefined' && document.activeElement === button) button.blur();
+          // Pointer clicks must blur any focused input (e.g. library search) and
+          // leave the tab unfocused so Left/Right arrows continue frame stepping.
+          if (event.detail > 0 && typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) document.activeElement.blur();
           selected = slot; render(); revealSelected(); locate(slot);
         }, { signal });
         button.addEventListener('keydown', event => {

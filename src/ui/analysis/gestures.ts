@@ -60,8 +60,12 @@ export function installAnalysisGestures(options: {
   };
 
   // Pointer clicks/drags on the chart seek or zoom without stealing arrow keys from frame stepping.
+  // Blur any previously focused control (such as a search or time input) since preventDefault skips default focus shift.
   // Keyboard users still reach the chart via Tab/.focus() to inspect with arrows/Enter.
-  canvas.addEventListener('mousedown', event => event.preventDefault(), { signal });
+  canvas.addEventListener('mousedown', event => {
+    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    event.preventDefault();
+  }, { signal });
 
   canvas.addEventListener('pointerdown', event => {
     if (event.button !== 0 || !scene.open || !scene.selectedTracks().length) return;

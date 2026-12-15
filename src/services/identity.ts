@@ -121,16 +121,16 @@ const scopeFocus = () => {
 };
 export function observeIdentity(signal: AbortSignal, handlers: IdentityScope) {
   if (signal.aborted) return;
-  window.addEventListener(
-    scopeEvent,
-    (event) => {
-      const { state, error } = (event as CustomEvent).detail;
-      if (state === "invalidated") handlers.invalidated();
-      else if (state === "confirmed") handlers.confirmed?.();
-      else handlers.failed?.(error);
-    },
-    { signal },
-  );
+  const onScope = (event: Event) => {
+    if (signal.aborted) return;
+    const { state, error } = (event as CustomEvent).detail;
+    if (state === "invalidated") handlers.invalidated();
+    else if (state === "confirmed") handlers.confirmed?.();
+    else handlers.failed?.(error);
+  };
+  // Detach explicitly in the abort listener rather than relying on EventTarget's
+  // { signal } WeakRef hook, which can be collected early under Node 24 GC.
+  window.addEventListener(scopeEvent, onScope);
   if (scopeUsers++ === 0) {
     window.addEventListener("storage", scopeStorage);
     window.addEventListener("voidplayer-identity-change", scopeChanged);
@@ -140,6 +140,7 @@ export function observeIdentity(signal: AbortSignal, handlers: IdentityScope) {
   signal.addEventListener(
     "abort",
     () => {
+      window.removeEventListener(scopeEvent, onScope);
       if (--scopeUsers === 0) {
         window.removeEventListener("storage", scopeStorage);
         window.removeEventListener("voidplayer-identity-change", scopeChanged);

@@ -868,8 +868,12 @@ export function installBitstreamDiagrams(host: HTMLElement, session: ReviewSessi
     });
   }, { signal });
   // Mouse clicks seek or zoom the diagram without capturing keyboard focus away from frame stepping.
+  // Blur any previously focused control since preventDefault skips default focus shift.
   // Keyboard users still reach the diagram via Tab/.focus() to inspect points with arrows/Enter.
-  canvas.addEventListener('mousedown', event => event.preventDefault(), { signal });
+  canvas.addEventListener('mousedown', event => {
+    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    event.preventDefault();
+  }, { signal });
   canvas.addEventListener('pointerdown', event => {
     if (event.button === 0 && typeof document !== 'undefined' && document.activeElement === canvas) canvas.blur();
   }, { signal });
