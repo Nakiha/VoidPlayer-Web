@@ -140,10 +140,16 @@ test('track drop gaps and trailing blank space select the nearest row', async ()
 });
 
 test('side panel bounds preserve comparison room and fit narrow windows', async () => {
-  const { panelWidthBounds } = await import('../../src/ui/panel-resize.ts');
+  const { panelWidthBounds, sidePanelMaxWidth } = await import('../../src/ui/panel-resize.ts');
   assert.deepEqual(panelWidthBounds(1000, 400, false), {min:160,max:240});
   assert.deepEqual(panelWidthBounds(600, 0, true), {min:160,max:450});
   assert.deepEqual(panelWidthBounds(200, 0, true), {min:150,max:150});
+  assert.equal(sidePanelMaxWidth('inspector', 1920, 480), 480);
+  assert.equal(sidePanelMaxWidth('sources', 1920, 480), 960);
+  assert.equal(sidePanelMaxWidth('sources', 900, 480), 480);
+  assert.deepEqual(panelWidthBounds(1920, 0, false, 160, sidePanelMaxWidth('sources', 1920, 480), 360), {min:160,max:960});
+  assert.deepEqual(panelWidthBounds(1280, 200, false, 160, sidePanelMaxWidth('sources', 1280, 480), 360), {min:160,max:640});
+  assert.deepEqual(panelWidthBounds(1000, 280, false, 160, sidePanelMaxWidth('sources', 1000, 480), 360), {min:160,max:360});
 });
 
 

@@ -157,8 +157,21 @@ try {
     await library.refresh();
   }
   await chooseView('columns');
+  const sourcesResize = pathPage.locator('#sources-resize');
+  const workspaceWidth = await pathPage.locator('#workspace').evaluate(el => el.clientWidth);
+  const expectedHalf = Math.floor(workspaceWidth * 0.5);
+  assert.equal(Number(await sourcesResize.getAttribute('aria-valuemax')), expectedHalf, 'sources panel allows resizing up to 50% width');
+  const splitterBox = await sourcesResize.boundingBox();
+  await pathPage.mouse.move(splitterBox.x + splitterBox.width / 2, splitterBox.y + splitterBox.height / 2);
+  await pathPage.mouse.down();
+  await pathPage.mouse.move(100, splitterBox.y + splitterBox.height / 2, { steps: 6 });
+  await pathPage.mouse.up();
+  assert.ok(Math.abs((await pathPage.locator('#sources-panel').boundingBox()).width - expectedHalf) <= 1,
+    'dragging sources panel in column view reaches 50% of workspace width');
   await pathPage.reload(); await pathPage.waitForFunction(() => window.voidPlayer);
   assert.equal(await pathPage.locator('#sources-panel').getAttribute('data-library-view'), 'columns', 'player view preference survives reload');
+  await pathPage.locator('#toggle-sources').click();
+  await pathPage.waitForFunction(target => Math.abs(document.querySelector('#sources-panel').getBoundingClientRect().width - target) <= 1, expectedHalf);
   await pathContext.close();
   console.log(`PASS ${engine}: file expressions open root/nested files, reveal pagination, avoid duplicates and reject late navigation`);
   const context = await browser.newContext({locale:'zh-CN', viewport: { width: 1280, height: 800 }, colorScheme: 'light' });

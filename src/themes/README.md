@@ -75,7 +75,7 @@
 
 `ui/panel-motion.ts` 管理展开与收起：`--panel-motion-duration`（220ms）、`--panel-motion-easing` 控制卡片与工作区让位；退出结束后才 hidden，退出期间 inert，重复切换取消旧任务。系统减少动态效果设置关闭过渡。
 
-调整条采用 `--panel-resize-hit-width`（10px）命中区和 `--panel-resize-line-width`（2px）可见线，不占内容列宽。悬停、拖动或聚焦时显示细线，不显示 tooltip。宽度受 `--side-panel-min-width/max-width` 与 `--comparison-min-width` 约束。支持拖动、方向键、Home/End 和双击恢复。
+调整条采用 `--panel-resize-hit-width`（10px）命中区和 `--panel-resize-line-width`（2px）可见线，不占内容列宽。悬停、拖动或聚焦时显示细线，不显示 tooltip。左侧信息面板宽度受 `--side-panel-min-width/max-width` 约束，右侧片源面板上限可放宽至工作区宽度的 50%（便于分栏视图浏览），两者均受 `--comparison-min-width` 约束。支持拖动、方向键、Home/End 和双击恢复。
 
 越过最小尺寸后，固定尺寸面板通过平移退出，`--panel-dismiss-veil` 随距离加深，工作区同步补齐。超过 `--panel-collapse-distance`（32px）后松手收起；松手前拉回撤销收起，Escape 或失去捕获取消调整，再展开恢复手势前尺寸。侧栏与子轨道共用 `ui/resize-gesture.ts` 的输入生命周期。子轨道和底部标注横条共用一条高度调节线，不另设标注分隔条。
 

@@ -1,6 +1,13 @@
 import { configureSplitter } from './splitter.ts';
 import { t, msg, onLanguageChange } from '../i18n.ts';
 import { animatePanelLayout } from './panel-motion.ts';
+export const SOURCES_PANEL_MAX_RATIO = .5;
+
+/** Sources panel can expand to half the workspace for column browsing while keeping the inspector compact. */
+export function sidePanelMaxWidth(panel: 'inspector' | 'sources', workspaceWidth: number, baseMax = 480) {
+  return panel === 'sources' ? Math.max(baseMax, workspaceWidth * SOURCES_PANEL_MAX_RATIO) : baseMax;
+}
+
 /** Bound panel widths while reserving room for the comparison surface. */
 export function panelWidthBounds(workspaceWidth: number, otherWidth: number, overlay: boolean, min = 160, max = 480, comparisonMin = 360) {
   const upper = Math.max(1, Math.min(max, overlay ? workspaceWidth * .75 : workspaceWidth - otherWidth - comparisonMin));
@@ -27,8 +34,9 @@ export function installPanelResize(workspace: HTMLElement, signal: AbortSignal, 
     const other = panel === 'inspector' ? 'sources' : 'inspector';
     const otherEl = document.getElementById(`${other}-panel`)!;
     const overlay = false;
+    const maxWidth = sidePanelMaxWidth(panel, workspace.clientWidth, readToken('--side-panel-max-width'));
     const bounds = panelWidthBounds(workspace.clientWidth, otherEl.hidden || otherEl.classList.contains('panel-closed') ? 0 : otherEl.getBoundingClientRect().width, overlay,
-      readToken('--side-panel-min-width'), readToken('--side-panel-max-width'), Math.min(readToken('--comparison-min-width'), workspace.clientWidth * .4));
+      readToken('--side-panel-min-width'), maxWidth, Math.min(readToken('--comparison-min-width'), workspace.clientWidth * .4));
     const width = Math.round(Math.max(bounds.min, Math.min(bounds.max, preferred[panel])));
     workspace.style.setProperty(`--${panel}-user-width`, `${width}px`);
     const handle = document.getElementById(`${panel}-resize`)!;
