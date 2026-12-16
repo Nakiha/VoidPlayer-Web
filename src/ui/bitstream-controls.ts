@@ -16,6 +16,16 @@ import { installFloatingPanelAvoidance } from './floating-panels.ts';
 import { depthLabel, installFrameInspector, predictionLabel } from './analysis/picture-overlay/frame-inspector.ts';
 import { installBlockHoverCard, type BlockHoverTrack } from './analysis/picture-overlay/hover-card.ts';
 import { readInterFrame, type InterFrame } from './analysis/picture-overlay/inter-prediction.ts';
+import { activePredictionRect, type PredictionOverlayOptions } from './analysis/picture-overlay/prediction-canvas.ts';
+import {
+  describeInterRecord,
+  describeIntraRecord,
+  interCategoryColor,
+  intraCategoryColor,
+  readIntraFrame,
+  type IntraFrame,
+  type PredictionPlane,
+} from './analysis/picture-overlay/prediction-model.ts';
 import { analyzeBlockQuality, blockQualityAt } from '../../shared/analysis/bitstream/quality.ts';
 import { bitBandColors, blockColor, qpGradient, qualityGradient } from './analysis/picture-overlay/block-display.ts';
 import type { BlockFilter, Dimension, FillMode } from './analysis/picture-overlay/block-display.ts';
@@ -25,11 +35,13 @@ type State = ReturnType<ReviewSession['getState']>;
 const modes = ['sizes', 'modes', 'qp', 'depth', 'bits', 'quality'] as const;
 const modeIcons = { sizes: 'analysisOverlay', modes: 'shareNetwork', qp: 'gauge', depth: 'stack', bits: 'storage', quality: 'diagnostics' } as const;
 type InterRequest = { key: string; controller: AbortController; pending: Promise<InterFrame>; frame?: InterFrame; failed?: boolean };
+type IntraRequest = { key: string; controller: AbortController; pending: Promise<IntraFrame>; frame?: IntraFrame; failed?: boolean; reason?: string };
 type Entry = {
   sourceId: string;
   overlay?: import('./analysis/picture-overlay/controller.ts').ReturnOverlay;
   loading?: Promise<void>;
   request?: AbortController;
+  intra?: IntraRequest;
   inter?: InterRequest;
   enabled: boolean;
   requestedKey?: string;
@@ -52,6 +64,7 @@ export function installBitstreamControls(session: ReviewSession, canvases: Recor
   const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
   const panel = $('analysis-overlay-panel'), trigger = $('toggle-analysis-overlay');
   let open = false, initialized = false, mode: Dimension = 'sizes', sizeFill = false, boundaries = true, labels = false, opacity = 75;
+  let predPlane: PredictionPlane = 'Y', predIntraDir = false, predMvL0 = false, predMvL1 = false, predInterTools = false;
   let filter: BlockFilter | null = null;
   let pendingDegradedFilter: { slot: Slot } | null = null;
   let hoverPointer: {slot: Slot; x: number; y: number} | null = null, hoverFrame = 0;
@@ -73,6 +86,23 @@ export function installBitstreamControls(session: ReviewSession, canvases: Recor
         <span></span>${icon('down')}</button>
       <div id="bitstream-display-region" class="bitstream-fold-region"><div class="bitstream-fold-clip"><div id="bitstream-display">
       <div id="bitstream-prediction-key" class="bitstream-legend" hidden></div>
+      <div id="bitstream-prediction-controls" class="bitstream-pred-controls" hidden>
+        <div class="bitstream-pred-row">
+          <span id="bitstream-pred-plane-label"></span>
+          <div id="bitstream-pred-plane" class="bitstream-pred-segment" role="group">
+            <button id="bitstream-pred-plane-y" type="button" data-plane="Y" aria-pressed="true"></button>
+            <button id="bitstream-pred-plane-c" type="button" data-plane="CbCr" aria-pressed="false"></button>
+          </div>
+        </div>
+        <div id="bitstream-pred-layers" class="bitstream-pred-layers" role="group">
+          <button id="bitstream-pred-intra" type="button" aria-pressed="false"><span></span></button>
+          <button id="bitstream-pred-inter" type="button" aria-pressed="false"><span></span></button>
+          <button id="bitstream-pred-l0" type="button" aria-pressed="false"><i class="bitstream-mv-dot is-l0" aria-hidden="true"></i><span></span></button>
+          <button id="bitstream-pred-l1" type="button" aria-pressed="false"><i class="bitstream-mv-dot is-l1" aria-hidden="true"></i><span></span></button>
+        </div>
+        <div id="bitstream-pred-legend" class="bitstream-pred-legend" hidden></div>
+        <div id="bitstream-pred-status" class="bitstream-pred-status" hidden></div>
+      </div>
       <div id="bitstream-qp-key" class="bitstream-legend" hidden><span></span><i></i><span></span></div>
       <div id="bitstream-bits-key" class="bitstream-legend" hidden><span></span><i></i><span></span></div>
       <div id="bitstream-quality-key" class="bitstream-legend" hidden><span></span><i></i><span></span></div>
@@ -104,7 +134,10 @@ export function installBitstreamControls(session: ReviewSession, canvases: Recor
   });
   const inspector = installFrameInspector($('bitstream-frame-inspector'), () => render(), value => {
     filter = value; updateDisplay();
-  }, (slot, frame) => requestInter(slot, frame, true)?.pending, life.signal);
+  }, (slot, frame) => requestInter(slot, frame, true)?.pending, life.signal, (slot, frame) => {
+    const req = entries.get(slot)?.intra;
+    return req?.frame && req.key === interKey(frame) ? req.frame : undefined;
+  });
   const modeButtons = [...$('bitstream-mode').querySelectorAll<HTMLButtonElement>('button')];
   const sizeStyle = $<HTMLButtonElement>('bitstream-size-fill');
   const displayToggle = $('bitstream-show-display'), frameToggle = $('bitstream-inspect-frame');
@@ -121,6 +154,7 @@ export function installBitstreamControls(session: ReviewSession, canvases: Recor
     inspector.setVisible(open && frame);
     sizeStyle.hidden = mode !== 'sizes';
     $('bitstream-prediction-key').hidden = mode !== 'modes';
+    $('bitstream-prediction-controls').hidden = mode !== 'modes';
     $('bitstream-qp-key').hidden = mode !== 'qp';
     $('bitstream-bits-key').hidden = mode !== 'bits';
     $('bitstream-quality-key').hidden = mode !== 'quality';
@@ -236,17 +270,69 @@ export function installBitstreamControls(session: ReviewSession, canvases: Recor
   function destroy(slot: Slot) {
     const entry = entries.get(slot);
     if (hoverPointer?.slot === slot) clearHover();
-    if (entry) stopInter(entry);
+    if (entry) { stopIntra(entry); stopInter(entry); }
     entry?.request?.abort(); entry?.overlay?.dispose(); entries.delete(slot);
   }
   function cached(slot: Slot) {
     const token = session.getPresentedFrame(slot);
     return session.cachedBitstreamAnalysis(slot, token ?? undefined);
   }
+  function stopIntra(entry: Entry) {
+    const request = entry.intra;
+    entry.intra = undefined;
+    request?.controller.abort();
+  }
   function stopInter(entry: Entry) {
     const request = entry.inter;
     entry.inter = undefined;
     request?.controller.abort();
+  }
+  function wantsIntraLayer() { return mode === 'modes' && (predIntraDir || predPlane === 'CbCr'); }
+  function wantsInterLayer() { return mode === 'modes' && (predInterTools || predMvL0 || predMvL1); }
+  function predictionOptionsFor(entry: Entry, frame?: ReadonlyAnalysisResult | null): PredictionOverlayOptions | null {
+    if (mode !== 'modes') return null;
+    const key = frame ? interKey(frame) : null;
+    const intraFrame = key && entry.intra?.key === key ? entry.intra.frame ?? null : null;
+    const interFrame = key && entry.inter?.key === key ? entry.inter.frame ?? null : null;
+    return {
+      plane: predPlane,
+      intraDirections: predIntraDir,
+      mvL0: predMvL0,
+      mvL1: predMvL1,
+      interTools: predInterTools,
+      intraFrame,
+      interFrame,
+    };
+  }
+  function requestIntra(slot: Slot, frame: ReadonlyAnalysisResult, retry = false): IntraRequest | undefined {
+    const entry = entries.get(slot);
+    if (!entry?.enabled || lastState.busy || lastState.playing) return;
+    const key = interKey(frame);
+    if (entry.intra?.key === key && (!retry || !entry.intra.failed)) return entry.intra;
+    const analysis = session.getBitstreamAnalysisState(slot);
+    const current = cached(slot);
+    if (entry.request || analysis.state === 'pending' || analysis.state === 'paused' || !current || interKey(current) !== key) return;
+    const controller = new AbortController();
+    const pending = session.requestBitstreamAnalysis(slot, controller.signal, 'prediction-intra').then(result => {
+      controller.signal.throwIfAborted();
+      const shown = cached(slot);
+      if (interKey(result) !== key || result.width !== frame.width || result.height !== frame.height || !shown || interKey(shown) !== key)
+        throw new AnalysisFailure('source-changed', 'Intra prediction picture changed');
+      if (result.confidence !== 'exact') throw new AnalysisFailure('unsupported-picture-layout', 'Exact intra prediction is unavailable');
+      return request.frame = readIntraFrame(result);
+    }).catch(error => {
+      request.failed = true;
+      if (!controller.signal.aborted) request.reason = bitstreamReasonText(failureInfo(error).code);
+      throw error;
+    }).finally(() => {
+      updateDisplay();
+      render();
+      scheduleHover();
+    });
+    const request: IntraRequest = { key, controller, pending };
+    entry.intra = request;
+    void pending.catch(() => {});
+    return request;
   }
   function requestInter(slot: Slot, frame: ReadonlyAnalysisResult, retry = false): InterRequest | undefined {
     const entry = entries.get(slot);
@@ -268,20 +354,44 @@ export function installBitstreamControls(session: ReviewSession, canvases: Recor
     }).catch(error => {
       request.failed = true;
       throw error;
-    }).finally(scheduleHover);
+    }).finally(() => {
+      updateDisplay();
+      render();
+      scheduleHover();
+    });
     const request: InterRequest = { key, controller, pending };
     entry.inter = request;
     void pending.catch(() => {});
     return request;
+  }
+  function ensurePredictions(slot: Slot, entry: Entry, frame: ReadonlyAnalysisResult | null) {
+    if (!entry.enabled || lastState.busy || lastState.playing || !frame || frame.confidence !== 'exact') return;
+    const key = interKey(frame);
+    // Serialize per-slot prediction requests so prediction-intra and prediction-inter
+    // never cancel each other inside ReviewSession.runBitstreamTask.
+    if (wantsIntraLayer() && (!entry.intra || entry.intra.key !== key)) {
+      requestIntra(slot, frame);
+      return;
+    }
+    if (entry.intra?.key === key && !entry.intra.frame && !entry.intra.failed) return;
+    const wantsHevcMv = (predMvL0 || predMvL1) && frame.codec === 'hevc';
+    const wantsTools = predInterTools && frame.codec !== 'h264';
+    if (mode === 'modes' && (wantsHevcMv || wantsTools) && (!entry.inter || entry.inter.key !== key)) {
+      requestInter(slot, frame);
+    }
   }
   async function ensureOverlay(slot: Slot, entry: Entry) {
     if (entry.overlay) return;
     if (!entry.loading) entry.loading = import('./analysis/picture-overlay/controller.ts').then(({ createAnalysisOverlay }) => {
       if (entries.get(slot) !== entry || !entry.enabled || life.signal.aborted) return;
       entry.overlay = createAnalysisOverlay(session, slot, canvases[slot], scheduleHover);
-      entry.overlay.setDisplay({ fill: fill(), boundaries, labels, filter: filter?.slot === slot ? filter : null });
+      const result = cached(slot);
+      entry.overlay.setDisplay({
+        fill: fill(), boundaries, labels, filter: filter?.slot === slot ? filter : null,
+        predictions: predictionOptionsFor(entry, result),
+      });
       entry.overlay.setOpacity(opacity / 100);
-      const result = cached(slot); if (result) entry.overlay.setResult(result);
+      if (result) entry.overlay.setResult(result);
       scheduleHover();
     }).finally(() => { entry.loading = undefined; });
     await entry.loading;
@@ -292,6 +402,7 @@ export function installBitstreamControls(session: ReviewSession, canvases: Recor
     if (enabled) void ensureOverlay(slot, entry).catch(error => { entry.message = bitstreamReasonText(failureInfo(error).code); render(); });
     else {
       if (hoverPointer?.slot === slot) clearHover();
+      stopIntra(entry);
       stopInter(entry);
       entry.overlay?.dispose(); entry.overlay = undefined;
     }
@@ -304,9 +415,113 @@ export function installBitstreamControls(session: ReviewSession, canvases: Recor
     return entry.capabilities?.[key] === 'ready';
   }
   function updateDisplay() {
-    for (const [slot, entry] of entries) entry.overlay?.setDisplay({ fill: fill(), boundaries, labels, filter: filter?.slot === slot ? filter : null });
+    for (const [slot, entry] of entries) {
+      const frame = cached(slot);
+      ensurePredictions(slot, entry, frame);
+      entry.overlay?.setDisplay({
+        fill: fill(), boundaries, labels, filter: filter?.slot === slot ? filter : null,
+        predictions: predictionOptionsFor(entry, frame),
+      });
+    }
     scheduleHover();
   }
+  function updatePredictionControls() {
+    const activeFrames = [...entries.entries()].filter(([, e]) => e.enabled).map(([slot]) => cached(slot)).filter((f): f is ReadonlyAnalysisResult => !!f && f.confidence === 'exact');
+    const codecs = new Set(activeFrames.map(f => f.codec));
+    const hasHevc = codecs.has('hevc');
+    const hasNonAvc = codecs.has('hevc') || codecs.has('vvc');
+    const hasAny = activeFrames.length > 0;
+    const planeY = $<HTMLButtonElement>('bitstream-pred-plane-y');
+    const planeC = $<HTMLButtonElement>('bitstream-pred-plane-c');
+    const intraBtn = $<HTMLButtonElement>('bitstream-pred-intra');
+    const interBtn = $<HTMLButtonElement>('bitstream-pred-inter');
+    const l0Btn = $<HTMLButtonElement>('bitstream-pred-l0');
+    const l1Btn = $<HTMLButtonElement>('bitstream-pred-l1');
+    planeY.setAttribute('aria-pressed', String(predPlane === 'Y'));
+    planeC.setAttribute('aria-pressed', String(predPlane === 'CbCr'));
+    planeY.disabled = !hasAny;
+    planeC.disabled = !hasAny;
+    intraBtn.setAttribute('aria-pressed', String(predIntraDir));
+    intraBtn.disabled = !hasAny;
+    interBtn.setAttribute('aria-pressed', String(predInterTools && hasNonAvc));
+    interBtn.disabled = !hasNonAvc;
+    interBtn.title = hasNonAvc ? '' : t(msg('bitstream.predInterOnlyHevcVvc', '仅 HEVC / VVC 导出帧间工具与 PU 明细'));
+    l0Btn.setAttribute('aria-pressed', String(predMvL0 && hasHevc));
+    l0Btn.disabled = !hasHevc;
+    l0Btn.title = hasHevc ? '' : t(msg('bitstream.predMvOnlyHevc', '仅 HEVC 导出逐 PU 运动矢量'));
+    l1Btn.setAttribute('aria-pressed', String(predMvL1 && hasHevc));
+    l1Btn.disabled = !hasHevc;
+    l1Btn.title = hasHevc ? '' : t(msg('bitstream.predMvOnlyHevc', '仅 HEVC 导出逐 PU 运动矢量'));
+
+    const legend = $('bitstream-pred-legend');
+    const items: [string, string][] = [];
+    if (wantsIntraLayer()) {
+      items.push([intraCategoryColor('angular'), t(msg('bitstream.predDir', '方向'))]);
+      items.push([intraCategoryColor('planar'), 'Planar']);
+      items.push([intraCategoryColor('dc'), 'DC']);
+      if (codecs.has('vvc')) {
+        if (predPlane === 'Y') items.push([intraCategoryColor('mip'), 'MIP']);
+        if (predPlane === 'CbCr') items.push([intraCategoryColor('cclm'), 'CCLM']);
+        items.push([intraCategoryColor('bdpcm'), 'BDPCM']);
+      }
+    }
+    if (predInterTools && hasNonAvc) {
+      if (codecs.has('vvc')) {
+        items.push([interCategoryColor('gpm'), 'GPM']);
+        items.push([interCategoryColor('affine4'), t(msg('bitstream.predAffine', '仿射'))]);
+        items.push([interCategoryColor('ciip'), 'CIIP']);
+        items.push([interCategoryColor('mmvd'), 'MMVD']);
+        items.push([interCategoryColor('sbtmvp'), 'SbTMVP']);
+      } else if (hasHevc) {
+        items.push([interCategoryColor('l0'), 'L0']);
+        items.push([interCategoryColor('l1'), 'L1']);
+        items.push([interCategoryColor('bi'), t(msg('bitstream.predBi', '双向'))]);
+      }
+    }
+    legend.hidden = items.length === 0;
+    if (items.length) {
+      legend.replaceChildren(...items.map(([color, text]) => {
+        const span = document.createElement('span'), dot = document.createElement('i');
+        dot.style.backgroundColor = color; span.append(dot, text); return span;
+      }));
+    }
+
+    const status = $('bitstream-pred-status');
+    let statusText = '';
+    if (wantsIntraLayer() || wantsInterLayer()) {
+      if (lastState.playing) statusText = t(msg('bitstream.predPauseHint', '暂停后加载预测明细'));
+      else {
+        const loadingIntra = [...entries.values()].some(e => e.enabled && e.intra && !e.intra.frame && !e.intra.failed);
+        const loadingInter = [...entries.values()].some(e => e.enabled && e.inter && !e.inter.frame && !e.inter.failed);
+        const intraReason = [...entries.values()].find(e => e.enabled && e.intra?.failed && e.intra.reason)?.intra?.reason;
+        if (loadingIntra) statusText = t(msg('bitstream.predLoadingIntra', '正在读取帧内预测明细…'));
+        else if (loadingInter) statusText = t(msg('bitstream.predLoadingInter', '正在读取帧间预测明细…'));
+        else if (wantsIntraLayer() && intraReason) statusText = intraReason;
+      }
+    }
+    status.hidden = !statusText;
+    if (status.textContent !== statusText) status.textContent = statusText;
+  }
+  $('bitstream-pred-plane-y').addEventListener('click', () => {
+    if (predPlane === 'Y') return;
+    predPlane = 'Y'; updateDisplay(); render();
+  }, { signal: life.signal });
+  $('bitstream-pred-plane-c').addEventListener('click', () => {
+    if (predPlane === 'CbCr') return;
+    predPlane = 'CbCr'; updateDisplay(); render();
+  }, { signal: life.signal });
+  $('bitstream-pred-intra').addEventListener('click', () => {
+    predIntraDir = !predIntraDir; updateDisplay(); render();
+  }, { signal: life.signal });
+  $('bitstream-pred-inter').addEventListener('click', () => {
+    predInterTools = !predInterTools; updateDisplay(); render();
+  }, { signal: life.signal });
+  $('bitstream-pred-l0').addEventListener('click', () => {
+    predMvL0 = !predMvL0; updateDisplay(); render();
+  }, { signal: life.signal });
+  $('bitstream-pred-l1').addEventListener('click', () => {
+    predMvL1 = !predMvL1; updateDisplay(); render();
+  }, { signal: life.signal });
   $('bitstream-labels').addEventListener('click', () => {
     labels = !labels;
     updateDisplay(); render();
@@ -341,6 +556,13 @@ export function installBitstreamControls(session: ReviewSession, canvases: Recor
       const item = document.createElement('span'), dot = document.createElement('i');
       dot.style.backgroundColor = blockColor('modes', key); item.append(dot, predictionLabel(key)); return item;
     }));
+    $('bitstream-pred-plane-label').textContent = t(msg('bitstream.predComponent', '预测分量'));
+    $('bitstream-pred-plane-y').textContent = t(msg('bitstream.predLuma', 'Y 亮度'));
+    $('bitstream-pred-plane-c').textContent = t(msg('bitstream.predChroma', 'CbCr 色度'));
+    $('bitstream-pred-intra').querySelector('span')!.textContent = t(msg('bitstream.predIntraDir', '帧内方向'));
+    $('bitstream-pred-inter').querySelector('span')!.textContent = t(msg('bitstream.predInterTools', '帧间工具'));
+    $('bitstream-pred-l0').querySelector('span')!.textContent = t(msg('bitstream.predMvL0', 'L0 矢量'));
+    $('bitstream-pred-l1').querySelector('span')!.textContent = t(msg('bitstream.predMvL1', 'L1 矢量'));
     const qpKey = $('bitstream-qp-key'), qpEnds = qpKey.querySelectorAll('span');
     qpEnds[0].textContent = t(msg('bitstream.lowQp', '低 QP')); qpEnds[1].textContent = t(msg('bitstream.highQp', '高 QP'));
     qpKey.querySelector('i')!.style.backgroundImage = qpGradient;
@@ -378,10 +600,18 @@ export function installBitstreamControls(session: ReviewSession, canvases: Recor
     if (!state.tracks.length) { initialized=false; if(open) setOpen(false); }
     for(const [slot,entry] of entries) {
       const result=cached(slot);
+      if (entry.intra && (state.playing || state.busy || !result || interKey(result) !== entry.intra.key)) stopIntra(entry);
       if (entry.inter && (state.playing || state.busy || !result || interKey(result) !== entry.inter.key)) stopInter(entry);
       automatic(slot,entry);
       if (result?.confidence === 'exact') { entry.capabilities = result.capabilities; entry.blockDepth = result.blockDepth; }
-      if(result && entry.enabled) entry.overlay?.setResult(result);
+      if(result && entry.enabled) {
+        ensurePredictions(slot, entry, result);
+        entry.overlay?.setDisplay({
+          fill: fill(), boundaries, labels, filter: filter?.slot === slot ? filter : null,
+          predictions: predictionOptionsFor(entry, result),
+        });
+        entry.overlay?.setResult(result);
+      }
       if (pendingDegradedFilter?.slot === slot && mode === 'quality' && result?.confidence === 'exact' && !state.playing && !state.busy) {
         pendingDegradedFilter = null;
         const summary = result.quality ?? analyzeBlockQuality(result).summary;
@@ -451,6 +681,7 @@ export function installBitstreamControls(session: ReviewSession, canvases: Recor
     $('bitstream-boundaries').setAttribute('aria-pressed', String(boundaries));
     $('bitstream-labels').setAttribute('aria-pressed', String(labels));
     $('bitstream-labels').toggleAttribute('disabled', entries.size === 0);
+    if (mode === 'modes') updatePredictionControls();
     inspector.render(SLOTS.filter(slot => entries.get(slot)?.enabled), hooks.selected(), state.playing || state.busy,
       slot => cached(slot), slot => {
         const reason = session.getBitstreamAnalysisState(slot).reason;
@@ -507,15 +738,30 @@ export function installBitstreamControls(session: ReviewSession, canvases: Recor
     for (const track of lastState.tracks) {
       const target = entries.get(track.slot);
       const point = hit && target?.enabled && track.visible ? track.slot === slot ? hit : target.overlay?.hitDisplacement(hit.displacement) : null;
-      target?.overlay?.setHoveredBlock(boundaries ? point?.block ?? null : null);
+      const frame = point ? cached(track.slot) : null;
+      const predOpts = point && target ? predictionOptionsFor(target, frame) : null;
+      const highlightRect = point ? (activePredictionRect(point.coded, predOpts) ?? point.block) : null;
+      target?.overlay?.setHoveredBlock(boundaries ? highlightRect : null);
       if (!point) continue;
-      const frame = cached(track.slot);
       const interFrame = point.block.mode === 'intra' ? null : frame;
       const request = interFrame?.confidence === 'exact' ? requestInter(track.slot, interFrame) : undefined;
+      const loadedInter = predOpts?.interFrame ?? request?.frame ?? null;
+      const interRec = point.block.mode !== 'intra' && loadedInter ? loadedInter.recordAt(point.coded) : null;
+      const intraRec = predOpts?.intraFrame && (predOpts.plane === 'CbCr' || predOpts.intraDirections)
+        ? predOpts.intraFrame.recordAt(predOpts.plane, point.coded) : null;
+      const intraDetail = intraRec && predOpts?.intraFrame ? (() => {
+        const info = describeIntraRecord(predOpts.intraFrame.codec, intraRec);
+        return { plane: predOpts.plane, rect: { x: intraRec.x, y: intraRec.y, width: intraRec.width, height: intraRec.height }, ...info };
+      })() : null;
+      const interDetail = wantsInterLayer() && interRec && loadedInter ? (() => {
+        const details = describeInterRecord(loadedInter.codec, interRec);
+        return details.length ? { rect: { x: interRec.x, y: interRec.y, width: interRec.width, height: interRec.height }, details } : null;
+      })() : null;
       const blockQuality = mode === 'quality' && frame?.confidence === 'exact'
         ? blockQualityAt(frame, point.index, session.bitstreamQualityTemporal(track.slot, frame.picture)) : null;
       tracks.push({ slot: track.slot, name: track.name, block: point.block, depth: target?.blockDepth,
         timeUs: session.getPresentedFrame(track.slot)?.normalizedMediaUs, interTools: request?.frame?.toolsAt(point.coded),
+        intraDetail, interDetail,
         quality: blockQuality ? { degradation: blockQuality.degradation, severity: blockQuality.severity, cause: blockQuality.cause } : null });
     }
     hoverCard.show(tracks, clientX, clientY);

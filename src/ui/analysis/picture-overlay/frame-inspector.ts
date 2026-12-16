@@ -8,6 +8,7 @@ import { installChoiceMenu } from '../../choice-menu.ts';
 import { bitBandLabel, blockColor, summarizeBlocks } from './block-display.ts';
 import type { BlockFilter, Dimension } from './block-display.ts';
 import type { InterFrame } from './inter-prediction.ts';
+import type { IntraFrame } from './prediction-model.ts';
 
 export const depthLabel = (kind?: BlockDepth) => kind === 'vvc-qt' ? t(msg('bitstream.qtDepth', 'QT 深度')) :
   kind === 'hevc-cu' ? t(msg('bitstream.cuDepth', 'CU 深度')) : t(msg('bitstream.treeDepth', '树深度'));
@@ -15,7 +16,8 @@ export const predictionLabel = (mode: AnalysisBlock['mode']) => mode === 'intra'
   mode === 'inter' ? t(msg('bitstream.inter', '帧间')) : t(msg('bitstream.skip', '跳过'));
 /** The drawer belongs to the transport popover. Build distributions only for its current, paused picture. */
 export function installFrameInspector(drawer: HTMLElement, refresh: () => void, highlight: (filter: BlockFilter | null) => void,
-  requestInter: (slot: Slot, frame: ReadonlyAnalysisResult) => Promise<InterFrame> | undefined, signal: AbortSignal) {
+  requestInter: (slot: Slot, frame: ReadonlyAnalysisResult) => Promise<InterFrame> | undefined, signal: AbortSignal,
+  loadedIntra?: (slot: Slot, frame: ReadonlyAnalysisResult) => IntraFrame | undefined) {
   drawer.innerHTML = `
     <div class="bitstream-frame-head"><div class="bitstream-frame-track"><span data-track-label></span>
       <button id="bitstream-inspect-track" class="choice-trigger" type="button"></button></div><strong data-frame></strong></div>
@@ -97,7 +99,12 @@ export function installFrameInspector(drawer: HTMLElement, refresh: () => void, 
         if (exportJob === job) { exportJob = undefined; renderExportStatus(); }
       }
     } else renderExportStatus();
-    const output = inter ? { ...report, predictionInter: [...inter.records()] } : report;
+    const intra = loadedIntra?.(slot, frame);
+    const output = {
+      ...report,
+      ...(intra ? { predictionIntra: [...intra.allRecords()] } : {}),
+      ...(inter ? { predictionInter: [...inter.records()] } : {}),
+    };
     const url = URL.createObjectURL(new Blob([JSON.stringify(output)], {type: 'application/json'}));
     const link = document.createElement('a'); link.href = url; link.download = `VoidPlayer-${report.slot}-AU${metadata.picture.au}.json`;
     link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);

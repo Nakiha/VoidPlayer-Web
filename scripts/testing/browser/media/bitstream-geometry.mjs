@@ -450,6 +450,44 @@ await withBrowserFixture({ caseName, engine, roots: [directory],
     await call('seek_review', {ptsUs:0});
     await hoverTrack('A');
     assert.deepEqual(await card.locator('[data-field=inter-tools] span').allTextContents(), [], 'changing frames clears old prediction badges');
+    // Verify Elecard-style prediction controls: intra directions, Y/CbCr chroma tree switch, VVC tools and HEVC L0/L1 MVs.
+    checkpoint('elecard-prediction-intra-chroma');
+    await page.locator('#toggle-analysis-overlay').click();
+    await page.locator('#bitstream-mode [data-mode="modes"]').click();
+    await page.locator('#bitstream-pred-intra').click();
+    await page.waitForFunction(() => ['A', 'B'].every(slot => {
+        const el = document.querySelector(`#bitstream-overlay-${slot}`);
+        return el?.dataset.predictionPlane === 'Y' && el?.dataset.predictionDetail === 'intra';
+    }));
+    await hoverTrack('A');
+    assert.equal(await card.locator('[data-slot="A"] .bitstream-hit-intra').isVisible(), true, 'intra detail row appears on Y intra hover');
+    const yCanvasSum = await page.locator('#bitstream-overlay-A').evaluate(el => {
+        const data = el.getContext('2d').getImageData(0, 0, el.width, el.height).data;
+        let sum = 0; for (let i = 0; i < data.length; i += 64) sum += data[i] + data[i + 1] + data[i + 2]; return sum;
+    });
+    await page.locator('#bitstream-pred-plane-c').click();
+    await page.waitForFunction(() => ['A', 'B'].every(slot => document.querySelector(`#bitstream-overlay-${slot}`)?.dataset.predictionPlane === 'CbCr'));
+    const cCanvasSum = await page.locator('#bitstream-overlay-A').evaluate(el => {
+        const data = el.getContext('2d').getImageData(0, 0, el.width, el.height).data;
+        let sum = 0; for (let i = 0; i < data.length; i += 64) sum += data[i] + data[i + 1] + data[i + 2]; return sum;
+    });
+    assert.notEqual(cCanvasSum, yCanvasSum, 'switching Y to CbCr updates the rendered VVC chroma tree');
+    await hoverTrack('A');
+    assert.match(await card.locator('[data-slot="A"] [data-label="intra-detail"]').textContent(), /^CbCr/, 'hover card reflects CbCr chroma plane');
+    await page.locator('#bitstream-pred-plane-y').click();
+    await page.waitForFunction(() => document.querySelector('#bitstream-overlay-A')?.dataset.predictionPlane === 'Y');
+    checkpoint('elecard-prediction-inter-mv');
+    await call('seek_review', {ptsUs:66667});
+    await page.waitForFunction(() => ['A', 'B'].every(slot => !document.querySelector(`#bitstream-overlay-${slot}`)?.hidden));
+    await page.locator('#bitstream-pred-inter').click();
+    await page.locator('#bitstream-pred-l0').click();
+    await page.locator('#bitstream-pred-l1').click();
+    await page.waitForFunction(() => {
+        const aEl = document.querySelector('#bitstream-overlay-A'), bEl = document.querySelector('#bitstream-overlay-B');
+        return aEl?.dataset.predictionDetail?.includes('inter') && bEl?.dataset.predictionDetail?.includes('l0') && bEl?.dataset.predictionDetail?.includes('l1');
+    });
+    await page.locator('#bitstream-close').evaluate(button => button.click());
+    await stage.dispatchEvent('pointerleave');
     rows.push({kind:'inter-prediction-hover-export', interVvc:inter.A.length, interHevc:inter.B.length});
     await writeFile(artifact('geometry.json'), JSON.stringify(rows, null, 2));
     console.log(`PASS ${engine}: 12 analysis combinations × 4 viewports, linked hover across pixel modes, and 3 RGBA fallback rotations`);

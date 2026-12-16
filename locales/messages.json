@@ -2300,8 +2300,34 @@
     "source": "CU 深度",
     "params": {}
   },
+  "bitstream.dirAngular": {
+    "source": "角度 {mode}",
+    "params": {
+      "mode": "string | number"
+    }
+  },
+  "bitstream.dirDiagonal": {
+    "source": "对角",
+    "params": {}
+  },
+  "bitstream.dirHorizontal": {
+    "source": "水平",
+    "params": {}
+  },
+  "bitstream.dirVertical": {
+    "source": "垂直",
+    "params": {}
+  },
   "bitstream.displayTab": {
     "source": "画面显示",
+    "params": {}
+  },
+  "bitstream.dualTreeChroma": {
+    "source": "独立色度树",
+    "params": {}
+  },
+  "bitstream.dualTreeLuma": {
+    "source": "独立亮度树",
     "params": {}
   },
   "bitstream.editOpacity": {
@@ -2366,6 +2392,26 @@
     "source": "帧间",
     "params": {}
   },
+  "bitstream.interDetail": {
+    "source": "帧间明细",
+    "params": {}
+  },
+  "bitstream.interModelAffine4": {
+    "source": "4 参数仿射",
+    "params": {}
+  },
+  "bitstream.interModelAffine6": {
+    "source": "6 参数仿射",
+    "params": {}
+  },
+  "bitstream.interModelOther": {
+    "source": "其他模型",
+    "params": {}
+  },
+  "bitstream.interModelTranslation": {
+    "source": "平移",
+    "params": {}
+  },
   "bitstream.internalError": {
     "source": "分析执行出错，请重试",
     "params": {}
@@ -2416,6 +2462,66 @@
   },
   "bitstream.pauseInspect": {
     "source": "暂停后检查当前帧",
+    "params": {}
+  },
+  "bitstream.predAffine": {
+    "source": "仿射",
+    "params": {}
+  },
+  "bitstream.predBi": {
+    "source": "双向",
+    "params": {}
+  },
+  "bitstream.predChroma": {
+    "source": "CbCr 色度",
+    "params": {}
+  },
+  "bitstream.predComponent": {
+    "source": "预测分量",
+    "params": {}
+  },
+  "bitstream.predDir": {
+    "source": "方向",
+    "params": {}
+  },
+  "bitstream.predInterOnlyHevcVvc": {
+    "source": "仅 HEVC / VVC 导出帧间工具与 PU 明细",
+    "params": {}
+  },
+  "bitstream.predInterTools": {
+    "source": "帧间工具",
+    "params": {}
+  },
+  "bitstream.predIntraDir": {
+    "source": "帧内方向",
+    "params": {}
+  },
+  "bitstream.predLoadingInter": {
+    "source": "正在读取帧间预测明细…",
+    "params": {}
+  },
+  "bitstream.predLoadingIntra": {
+    "source": "正在读取帧内预测明细…",
+    "params": {}
+  },
+  "bitstream.predLuma": {
+    "source": "Y 亮度",
+    "params": {}
+  },
+  "bitstream.predMvL0": {
+    "source": "L0 矢量",
+    "params": {}
+  },
+  "bitstream.predMvL1": {
+    "source": "L1 矢量",
+    "params": {}
+  },
+  "bitstream.predMvOnlyHevc": {
+    "source": "仅 HEVC 导出逐 PU 运动矢量",
+    "params": {}
+  },
+  "bitstream.predPauseHint": {
+    "source": "暂停后加载预测明细",
     "params": {}
   },
   "bitstream.predictionTypes": {

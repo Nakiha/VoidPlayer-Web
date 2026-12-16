@@ -15,6 +15,8 @@ import { analyzeBlockQuality } from '../../../../shared/analysis/bitstream/quali
 import type { BlockTemporalHint } from '../../../../shared/analysis/bitstream/quality.ts';
 import { blockColor, blockKey, blockKeyInFrame, blockQualityFill, matchesBlockFilter } from './block-display.ts';
 import type { BlockFilter, FillMode } from './block-display.ts';
+import { drawPredictionInterLayer, drawPredictionIntraLayer } from './prediction-canvas.ts';
+import type { PredictionOverlayOptions } from './prediction-canvas.ts';
 type Point = { x: number; y: number };
 
 export function createAnalysisOverlay(
@@ -43,7 +45,8 @@ export function createAnalysisOverlay(
     filter: BlockFilter | null = null,
     fill: FillMode = "none",
     boundaries = true,
-    labels = false;
+    labels = false,
+    predictions: PredictionOverlayOptions | null = null;
   let lastDraw: {
     result: ReadonlyAnalysisResult;
     geometry: string;
@@ -52,6 +55,7 @@ export function createAnalysisOverlay(
     boundaries: boolean;
     labels: boolean;
     temporal: BlockTemporalHint | null;
+    predictions: string;
   } | null = null;
   let hitCells: { result: ReadonlyAnalysisResult; columns: number; cells: Uint32Array } | null = null;
   const metrics = {
@@ -94,12 +98,16 @@ export function createAnalysisOverlay(
     const signature = JSON.stringify([g, token.geometry, labels ? document.documentElement.lang : ""]);
     const temporal = fill === 'quality' || (filter?.picture === result && filter.dimension === 'quality')
       ? session.bitstreamQualityTemporal(slot, result.picture) : null;
+    const activePredictions = fill === 'modes' ? predictions : null;
+    const hasIntraLayer = !!activePredictions?.intraFrame && (activePredictions.plane === 'CbCr' || activePredictions.intraDirections);
+    const hasInterLayer = !!activePredictions?.interFrame && (activePredictions.interTools || activePredictions.mvL0 || activePredictions.mvL1);
+    const predSig = `${hasIntraLayer ? `${activePredictions!.plane}:${activePredictions!.intraDirections}:${activePredictions!.intraFrame!.yRecords.length}:${activePredictions!.intraFrame!.chromaRecords.length}` : ''}|${hasInterLayer ? `${activePredictions!.mvL0}:${activePredictions!.mvL1}:${activePredictions!.interTools}:${activePredictions!.interFrame!.allRecords().length}` : ''}`;
     if (
       lastDraw?.result === result &&
       lastDraw.geometry === signature &&
       lastDraw.fill === fill && lastDraw.filter === filter &&
       lastDraw.boundaries === boundaries && lastDraw.labels === labels &&
-      lastDraw.temporal === temporal
+      lastDraw.temporal === temporal && lastDraw.predictions === predSig
     ) {
       metrics.skippedDraws++;
       canvas.dataset.commit = String(token.commit);
@@ -148,9 +156,13 @@ export function createAnalysisOverlay(
     const colors = new Map<string, string>();
     const highlight = filter?.picture === result ? filter : null;
     const qualityMap = fill === 'quality' || highlight?.dimension === 'quality' ? analyzeBlockQuality(result, temporal) : null;
+    const chromaOnlyIntra = hasIntraLayer && activePredictions!.plane === 'CbCr';
+    const suppressIntraBaseLabels = hasIntraLayer;
+    const suppressInterBaseLabels = hasInterLayer && activePredictions!.interTools;
     let blockIndex = 0;
     for (const b of result.blocks) {
       const idx = blockIndex++;
+      if (chromaOnlyIntra && b.mode === 'intra' && !highlight) continue;
       const a = codedToViewport(b.x, b.y, token, g),
         z = codedToViewport(b.x + b.width, b.y + b.height, token, g),
         x = Math.min(a.x, z.x),
@@ -163,7 +175,10 @@ export function createAnalysisOverlay(
         ctx.fillStyle = 'rgb(255,224,76)';
         ctx.fillRect(x, y, w, h);
       } else if (!highlight && key !== null && fill !== 'none') {
-        if (fill === 'quality' && qualityMap?.summary.state === 'ready') {
+        if (chromaOnlyIntra) {
+          ctx.fillStyle = 'rgba(42,48,60,0.52)';
+          ctx.fillRect(x, y, w, h);
+        } else if (fill === 'quality' && qualityMap?.summary.state === 'ready') {
           ctx.fillStyle = blockQualityFill(qualityMap.degradation[idx]);
           ctx.fillRect(x, y, w, h);
         } else {
@@ -175,6 +190,7 @@ export function createAnalysisOverlay(
       }
       if (boundaries) ctx.rect(x, y, w, h);
       if (labels && h >= 18) {
+        if (fill === 'modes' && ((suppressIntraBaseLabels && b.mode === 'intra') || (suppressInterBaseLabels && b.mode !== 'intra'))) continue;
         const text = fill === 'none' ? blockKey(b, 'sizes') : fill === 'modes' ? modeLabels[b.mode] :
           fill === 'bits' && b.bits !== undefined ? `${b.bits} bit` :
           fill === 'quality' && qualityMap?.summary.state === 'ready' ? String(Math.round(qualityMap.degradation[idx])) : key;
@@ -193,6 +209,12 @@ export function createAnalysisOverlay(
       }
     }
     if (boundaries) ctx.stroke();
+    if (hasIntraLayer) {
+      drawPredictionIntraLayer(ctx, activePredictions!.intraFrame!, activePredictions!, token, g, rect, boundaries, labels, !!highlight, textWidths, textLabels);
+    }
+    if (hasInterLayer) {
+      drawPredictionInterLayer(ctx, activePredictions!.interFrame!, activePredictions!, token, g, rect, boundaries, labels, !!highlight, textWidths, textLabels);
+    }
     // Paint after all fills/edges so adjacent blocks cannot cover the text.
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
     ctx.strokeStyle = '#000'; ctx.fillStyle = '#fff'; ctx.lineWidth = 2.5;
@@ -208,7 +230,14 @@ export function createAnalysisOverlay(
     canvas.dataset.labels = String(textLabels.length);
     canvas.dataset.fill = fill;
     canvas.dataset.filter = highlight ? `${highlight.dimension}:${highlight.key}` : '';
-    lastDraw = { result, geometry: signature, fill, boundaries, labels, filter, temporal };
+    canvas.dataset.predictionPlane = hasIntraLayer ? activePredictions!.plane : '';
+    canvas.dataset.predictionDetail = [
+      hasIntraLayer && activePredictions!.intraDirections && 'intra',
+      hasInterLayer && activePredictions!.mvL0 && 'l0',
+      hasInterLayer && activePredictions!.mvL1 && 'l1',
+      hasInterLayer && activePredictions!.interTools && 'inter',
+    ].filter(Boolean).join(',');
+    lastDraw = { result, geometry: signature, fill, boundaries, labels, filter, temporal, predictions: predSig };
     metrics.draws++;
     if (metrics.drawTimesMs.length >= 2048) metrics.drawTimesMs.shift();
     metrics.drawTimesMs.push(performance.now() - started);
@@ -241,7 +270,7 @@ export function createAnalysisOverlay(
   function imageCenter() {
     return geometry ? { x: geometry.width / 2 + geometry.offsetX, y: geometry.height / 2 + geometry.offsetY } : null;
   }
-  function setHoveredBlock(block: AnalysisBlock | null) {
+  function setHoveredBlock(block: Pick<AnalysisBlock, 'x' | 'y' | 'width' | 'height'> | null) {
     if (!block || !boundaries || canvas.hidden || !token || !geometry) { hover.hidden = true; return; }
     const rect = presentationRect(geometry);
     const a = codedToViewport(block.x, block.y, token, geometry);
@@ -309,12 +338,19 @@ export function createAnalysisOverlay(
       result = session.cachedBitstreamAnalysis(slot, current);
       draw();
     },
-    setDisplay(value: { fill: FillMode; boundaries: boolean; labels: boolean; filter?: BlockFilter | null }) {
+    setDisplay(value: {
+      fill: FillMode;
+      boundaries: boolean;
+      labels: boolean;
+      filter?: BlockFilter | null;
+      predictions?: PredictionOverlayOptions | null;
+    }) {
       filter = value.filter ?? null;
       fill = value.fill;
       boundaries = value.boundaries;
       if (!boundaries) hover.hidden = true;
       labels = value.labels;
+      predictions = value.predictions ?? null;
       draw();
     },
     hit: (x: number, y: number) => findBlock(x, y)?.block ?? null,

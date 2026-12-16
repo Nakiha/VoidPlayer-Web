@@ -444,3 +444,92 @@ test('exact prediction products reject corrupt records, bad references and strea
   const target = {mode: 'stream', product: 'prediction-intra', sourceVersion: 'A', firstPtsUs: 0, startUs: 0, endUs: 1};
   for (const checkTarget of [validateRange, validateStream]) assert.throws(() => checkTarget(target as never), {code: 'invalid-request'});
 });
+
+test('Elecard prediction model derives exact intra directions, dual-tree chroma lookup, GPM split lines and inter details', async () => {
+  const {
+    describeInterRecord,
+    describeIntraRecord,
+    gpmSplitSegment,
+    interVisualCategory,
+    intraCategory,
+    intraDirectionVector,
+    readIntraFrame,
+  } = await import('../../src/ui/analysis/picture-overlay/prediction-model.ts');
+  const { readInterFrame } = await import('../../src/ui/analysis/picture-overlay/inter-prediction.ts');
+
+  // AVC 4x4, 16x16 and CbCr direction vectors.
+  assert.deepEqual(intraDirectionVector('h264', { components: 'Y', width: 4, family: 'direction', mode: 0 }), { dx: 0, dy: 1 });
+  assert.deepEqual(intraDirectionVector('h264', { components: 'Y', width: 4, family: 'direction', mode: 1 }), { dx: 1, dy: 0 });
+  assert.equal(intraDirectionVector('h264', { components: 'Y', width: 4, family: 'direction', mode: 2 }), null);
+  assert.deepEqual(intraDirectionVector('h264', { components: 'CbCr', width: 16, family: 'direction', mode: 1 }), { dx: 1, dy: 0 });
+  assert.deepEqual(intraDirectionVector('h264', { components: 'CbCr', width: 16, family: 'direction', mode: 2 }), { dx: 0, dy: 1 });
+  assert.equal(intraDirectionVector('h264', { components: 'CbCr', width: 16, family: 'direction', mode: 3 }), null);
+
+  // HEVC Planar, DC, Horz (10), Diag (18), Vert (26), BL->TR (2), TR->BL (34).
+  assert.equal(intraDirectionVector('hevc', { components: 'Y', width: 8, family: 'direction', mode: 0 }), null);
+  assert.equal(intraDirectionVector('hevc', { components: 'Y', width: 8, family: 'direction', mode: 1 }), null);
+  assert.deepEqual(intraDirectionVector('hevc', { components: 'Y', width: 8, family: 'direction', mode: 10 }), { dx: 1, dy: 0 });
+  assert.deepEqual(intraDirectionVector('hevc', { components: 'Y', width: 8, family: 'direction', mode: 26 }), { dx: 0, dy: 1 });
+  const hevcBlTr = intraDirectionVector('hevc', { components: 'Y', width: 8, family: 'direction', mode: 2 })!;
+  assert.ok(hevcBlTr.dx > 0.7 && hevcBlTr.dy < -0.7);
+  const hevcTrBl = intraDirectionVector('hevc', { components: 'Y', width: 8, family: 'direction', mode: 34 })!;
+  assert.ok(hevcTrBl.dx < -0.7 && hevcTrBl.dy > 0.7);
+
+  // VVC directions, MIP, CCLM, BDPCM and dual-tree Y/CbCr indexing.
+  assert.deepEqual(intraDirectionVector('vvc', { components: 'Y', width: 8, family: 'direction', mode: 18 }), { dx: 1, dy: 0 });
+  assert.deepEqual(intraDirectionVector('vvc', { components: 'Y', width: 8, family: 'direction', mode: 50 }), { dx: 0, dy: 1 });
+  assert.equal(intraDirectionVector('vvc', { components: 'Y', width: 8, family: 'MIP', mode: 3 }), null);
+  assert.equal(intraDirectionVector('vvc', { components: 'CbCr', width: 16, family: 'CCLM', mode: 69 }), null);
+  assert.deepEqual(intraDirectionVector('vvc', { components: 'Y', width: 8, family: 'BDPCM', mode: 50 }), { dx: 0, dy: 1 });
+
+  const vvcBase = { ...summaryOf({ ...result(), codec: 'vvc' as const }), product: 'prediction-intra' as const, encoding: 'intra-le16-v1' as const };
+  const intraBytes = new Uint8Array(48), dv = new DataView(intraBytes.buffer);
+  // Record 0: Y luma tree 8x8 at (0,0), VVC mode 18 Horz, ISP-H (1), MRL #1.
+  dv.setUint16(0, 0, true); dv.setUint16(2, 0, true); intraBytes.set([8, 8, 1, 1, 0, 18, 0, 255, 1, 1, 0, 0], 4);
+  // Record 1: Y luma tree 8x8 at (8,0), MIP #4.
+  dv.setUint16(16, 8, true); dv.setUint16(18, 0, true); intraBytes.set([8, 8, 1, 1, 1, 4, 0, 255, 0, 0, 0, 0], 20);
+  // Record 2: CbCr chroma tree 16x16 at (0,0), DM selector=4 -> mode 18 Horz, ACT=1.
+  dv.setUint16(32, 0, true); dv.setUint16(34, 0, true); intraBytes.set([16, 16, 6, 2, 0, 18, 1, 4, 0, 0, 1, 0], 36);
+  const intraFrame = readIntraFrame({ ...vvcBase, payload: intraBytes.buffer });
+  assert.equal(intraFrame.hasDualTree, true);
+  assert.equal(intraFrame.yRecords.length, 2);
+  assert.equal(intraFrame.chromaRecords.length, 1);
+  const yHit = intraFrame.recordAt('Y', { x: 10, y: 2 })!;
+  const cHit = intraFrame.recordAt('CbCr', { x: 10, y: 2 })!;
+  assert.equal(yHit.family, 'MIP');
+  assert.equal(intraCategory('vvc', yHit), 'mip');
+  assert.equal(cHit.width, 16);
+  assert.equal(cHit.tree, 'chroma');
+  const cDesc = describeIntraRecord('vvc', cHit);
+  assert.match(cDesc.modeText, /^DM → /);
+  assert.ok(cDesc.tags.includes('ACT'));
+  const y0Desc = describeIntraRecord('vvc', intraFrame.recordAt('Y', { x: 2, y: 2 })!);
+  assert.ok(y0Desc.tags.includes('ISP-H') && y0Desc.tags.includes('MRL #1'));
+
+  // All 64 VVC GPM partition indices produce valid clipped segments inside the CU rectangle.
+  for (let p = 0; p < 64; p++) {
+    const seg = gpmSplitSegment(32, 64, 32, 32, p);
+    assert.ok(seg, `GPM partition ${p} produces a split segment`);
+    for (const pt of seg) {
+      assert.ok(pt.x >= 32 - 1e-3 && pt.x <= 64 + 1e-3 && pt.y >= 64 - 1e-3 && pt.y <= 96 + 1e-3);
+    }
+  }
+  const diagGpm = gpmSplitSegment(0, 0, 32, 32, 10)!; // angleIdx=4, distanceIdx=0 -> exact 45 deg diagonal.
+  assert.ok(Math.abs((diagGpm[0].x + diagGpm[1].x) / 2 - 16) < 0.01 && Math.abs((diagGpm[0].y + diagGpm[1].y) / 2 - 16) < 0.01);
+
+  // HEVC inter MV & VVC affine/GPM descriptions.
+  const hevcInterBase = { ...summaryOf({ ...result(), codec: 'hevc' as const }), product: 'prediction-inter' as const, encoding: 'inter-le32-v1' as const };
+  const interBytes = new Uint8Array(32), idv = new DataView(interBytes.buffer);
+  idv.setUint16(0, 0, true); idv.setUint16(2, 0, true); interBytes[4] = 8; interBytes[5] = 16;
+  interBytes[6] = 2; interBytes[7] = 3; // merge + L0 & L1
+  idv.setInt32(8, 0, true); idv.setInt32(12, 1, true);
+  idv.setInt16(16, -1, true); idv.setInt16(18, 0, true); idv.setInt16(20, 2, true); idv.setInt16(22, -4, true);
+  idv.setInt8(24, 0); idv.setInt8(25, 0); interBytes[26] = 2; interBytes[27] = 1; interBytes[28] = 255;
+  const interFrame = readInterFrame({ ...hevcInterBase, payload: interBytes.buffer });
+  const pu = interFrame.recordAt({ x: 4, y: 8 })!;
+  assert.equal(interVisualCategory('hevc', pu), 'bi');
+  const lines = describeInterRecord('hevc', pu);
+  assert.ok(lines.some(s => s.includes('L0[0]→AU 0 (-0.25, 0)')));
+  assert.ok(lines.some(s => s.includes('L1[0]→AU 1 (+0.5, -1)')));
+  assert.ok(lines.some(s => s === 'Merge #2'));
+});

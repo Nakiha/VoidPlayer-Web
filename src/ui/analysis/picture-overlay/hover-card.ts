@@ -14,6 +14,8 @@ export interface BlockHoverTrack {
   block: Readonly<AnalysisBlock>;
   depth?: BlockDepth;
   interTools?: readonly string[];
+  intraDetail?: { plane: 'Y' | 'CbCr'; rect: { x: number; y: number; width: number; height: number }; modeText: string; tags: readonly string[] } | null;
+  interDetail?: { rect: { x: number; y: number; width: number; height: number }; details: readonly string[] } | null;
   quality?: { degradation: number; severity: QualitySeverity; cause: QualityCause } | null;
 }
 
@@ -34,6 +36,12 @@ function createTrackDetails(slot: Slot) {
       <div><dt>QP</dt><dd data-field="qp"></dd></div>
       <div data-depth hidden><dt data-label="depth"></dt><dd data-field="depth"></dd></div>
     </dl>
+    <dl class="bitstream-hit-line bitstream-hit-intra" hidden>
+      <div><dt data-label="intra-detail"></dt><dd data-field="intra-detail"></dd><dd data-field="intra-tags" hidden></dd></div>
+    </dl>
+    <dl class="bitstream-hit-line bitstream-hit-inter-detail" hidden>
+      <div><dt data-label="inter-detail"></dt><dd data-field="inter-detail"></dd></div>
+    </dl>
     <div class="bitstream-hit-coding" hidden>
       <span data-label="coding"></span><span data-field="bits"></span><span data-field="kib"></span>
     </div>
@@ -48,15 +56,19 @@ function createTrackDetails(slot: Slot) {
   const qp = select('[data-field=qp]'), depth = select('[data-field=depth]'), depthTitle = select('[data-label=depth]');
   const depthPair = select('[data-depth]'), coding = select('.bitstream-hit-coding');
   const bits = select('[data-field=bits]'), kib = select('[data-field=kib]');
+  const intraRow = select('.bitstream-hit-intra'), intraLabel = select('[data-label=intra-detail]'), intraValue = select('[data-field=intra-detail]'), intraTags = select('[data-field=intra-tags]');
+  const interRow = select('.bitstream-hit-inter-detail'), interLabel = select('[data-label=inter-detail]'), interValue = select('[data-field=inter-detail]');
   const qualityRow = select('.bitstream-hit-quality'), qualityValue = select('[data-field=quality]');
   let previousBits: number | undefined;
   let previousTools: readonly string[] | undefined;
+  let previousIntraTags = '';
   const updateText = (node: HTMLElement, value: string) => { if (node.textContent !== value) node.textContent = value; };
 
   function localize() {
     select('[data-label=position]').textContent = t(msg('bitstream.blockPosition', '坐标'));
     select('[data-label=size]').textContent = t(msg('bitstream.blockSize', '块尺寸'));
     select('[data-label=prediction]').textContent = t(msg('bitstream.predictionTypes', '预测类型'));
+    select('[data-label=inter-detail]').textContent = t(msg('bitstream.interDetail', '帧间明细'));
     select('[data-label=coding]').textContent = t(msg('bitstream.estimatedCodedSize', '估算编码大小'));
     select('[data-label=quality]').textContent = t(msg('bitstream.qualityDegradation', '质量劣化'));
   }
@@ -88,6 +100,32 @@ function createTrackDetails(slot: Slot) {
       previousBits = block.bits;
       bits.textContent = `${block.bits} bit · ${block.bits / 8} B`;
       analysisMetricValue(kib, (block.bits / 8192).toFixed(4), 'KiB');
+    }
+    intraRow.hidden = !track.intraDetail;
+    if (track.intraDetail) {
+      const detail = track.intraDetail;
+      const sameRect = detail.rect.x === block.x && detail.rect.y === block.y &&
+        detail.rect.width === block.width && detail.rect.height === block.height;
+      updateText(intraLabel, sameRect ? `${detail.plane} ${t(msg('bitstream.intra', '帧内'))}` : `${detail.plane} ${detail.rect.width}×${detail.rect.height}`);
+      updateText(intraValue, detail.modeText);
+      const tagSig = detail.tags.join('|');
+      if (tagSig !== previousIntraTags) {
+        previousIntraTags = tagSig;
+        intraTags.replaceChildren(...detail.tags.map(text => {
+          const tag = document.createElement('span');
+          tag.textContent = text;
+          return tag;
+        }));
+      }
+      intraTags.hidden = !detail.tags.length;
+    }
+    interRow.hidden = !track.interDetail?.details.length;
+    if (track.interDetail?.details.length) {
+      const detail = track.interDetail;
+      const sameRect = detail.rect.x === block.x && detail.rect.y === block.y &&
+        detail.rect.width === block.width && detail.rect.height === block.height;
+      updateText(interLabel, sameRect ? t(msg('bitstream.interDetail', '帧间明细')) : `PU ${detail.rect.width}×${detail.rect.height}`);
+      updateText(interValue, detail.details.join(' · '));
     }
     qualityRow.hidden = !track.quality;
     if (track.quality) {

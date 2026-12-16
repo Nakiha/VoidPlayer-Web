@@ -2139,9 +2139,33 @@
     "source": "CU 深度",
     "translation": "CU depth"
   },
+  "bitstream.dirAngular": {
+    "source": "角度 {mode}",
+    "translation": "Angular {mode}"
+  },
+  "bitstream.dirDiagonal": {
+    "source": "对角",
+    "translation": "Diagonal"
+  },
+  "bitstream.dirHorizontal": {
+    "source": "水平",
+    "translation": "Horizontal"
+  },
+  "bitstream.dirVertical": {
+    "source": "垂直",
+    "translation": "Vertical"
+  },
   "bitstream.displayTab": {
     "source": "画面显示",
     "translation": "Display"
+  },
+  "bitstream.dualTreeChroma": {
+    "source": "独立色度树",
+    "translation": "Chroma tree"
+  },
+  "bitstream.dualTreeLuma": {
+    "source": "独立亮度树",
+    "translation": "Luma tree"
   },
   "bitstream.editOpacity": {
     "source": "编辑不透明度",
@@ -2204,6 +2228,26 @@
     "source": "帧间",
     "translation": "Inter"
   },
+  "bitstream.interDetail": {
+    "source": "帧间明细",
+    "translation": "Inter details"
+  },
+  "bitstream.interModelAffine4": {
+    "source": "4 参数仿射",
+    "translation": "4-param affine"
+  },
+  "bitstream.interModelAffine6": {
+    "source": "6 参数仿射",
+    "translation": "6-param affine"
+  },
+  "bitstream.interModelOther": {
+    "source": "其他模型",
+    "translation": "Other model"
+  },
+  "bitstream.interModelTranslation": {
+    "source": "平移",
+    "translation": "Translation"
+  },
   "bitstream.internalError": {
     "source": "分析执行出错，请重试",
     "translation": "Analysis execution failed; please try again."
@@ -2256,6 +2300,66 @@
   "bitstream.pauseInspect": {
     "source": "暂停后检查当前帧",
     "translation": "Pause to inspect this frame"
+  },
+  "bitstream.predAffine": {
+    "source": "仿射",
+    "translation": "Affine"
+  },
+  "bitstream.predBi": {
+    "source": "双向",
+    "translation": "Bi"
+  },
+  "bitstream.predChroma": {
+    "source": "CbCr 色度",
+    "translation": "CbCr"
+  },
+  "bitstream.predComponent": {
+    "source": "预测分量",
+    "translation": "Plane"
+  },
+  "bitstream.predDir": {
+    "source": "方向",
+    "translation": "Angular"
+  },
+  "bitstream.predInterOnlyHevcVvc": {
+    "source": "仅 HEVC / VVC 导出帧间工具与 PU 明细",
+    "translation": "Inter tools and PU details are only available for HEVC and VVC"
+  },
+  "bitstream.predInterTools": {
+    "source": "帧间工具",
+    "translation": "Inter tools"
+  },
+  "bitstream.predIntraDir": {
+    "source": "帧内方向",
+    "translation": "Intra dir"
+  },
+  "bitstream.predLoadingInter": {
+    "source": "正在读取帧间预测明细…",
+    "translation": "Loading inter prediction details…"
+  },
+  "bitstream.predLoadingIntra": {
+    "source": "正在读取帧内预测明细…",
+    "translation": "Loading intra prediction details…"
+  },
+  "bitstream.predLuma": {
+    "source": "Y 亮度",
+    "translation": "Y Luma"
+  },
+  "bitstream.predMvL0": {
+    "source": "L0 矢量",
+    "translation": "L0 MV"
+  },
+  "bitstream.predMvL1": {
+    "source": "L1 矢量",
+    "translation": "L1 MV"
+  },
+  "bitstream.predMvOnlyHevc": {
+    "source": "仅 HEVC 导出逐 PU 运动矢量",
+    "translation": "Per-PU motion vectors are only available for HEVC"
+  },
+  "bitstream.predPauseHint": {
+    "source": "暂停后加载预测明细",
+    "translation": "Pause to load prediction details"
   },
   "bitstream.predictionTypes": {
     "source": "预测类型",
