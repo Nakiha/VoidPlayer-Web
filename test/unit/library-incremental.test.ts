@@ -394,3 +394,110 @@ test('unchecked directories and recent observations preempt older background rec
     assert.ok(Date.now() - startedAt < 500, `expected idle observation wakeup under 500ms, got ${Date.now() - startedAt}ms`);
   } finally { await index.close(); }
 }));
+
+test('settled pending directories bypass observation cooldown, preempt unchecked bursts fairly and honor failure backoff', async () => fixture(async (_root, media) => {
+  const store = new LibraryStore(); store.configure(normalizeRoots([{ id: 'archive', path: media }]));
+  let now = 100000;
+  const scheduler = new LibraryScanScheduler(store.db, () => now, 1800000, 1000);
+  const scope = (directory: string) => ({ rootId: 'archive', directory });
+  const putPending = (directory: string, observedAt: number) => {
+    store.db.prepare("INSERT OR REPLACE INTO media(id,root_id,path,parent,size,modified,version,fingerprint,state,generation,observed_at) VALUES(?,?,?,?,10,?,'v1','v1','pending',1,?)")
+      .run(`id-${directory}`, 'archive', `${directory}/clip.mp4`, directory, observedAt, observedAt);
+  };
+  const markReady = (directory: string) => {
+    store.db.prepare("UPDATE media SET state='ready' WHERE root_id='archive' AND parent=?").run(directory);
+  };
+  try {
+    scheduler.finish(scope(''), true);
+    for (const directory of ['other', 'settle-1', 'settle-2', 'settle-3', 'settle-4']) {
+      scheduler.remember(scope(directory));
+      if (directory.startsWith('settle-')) putPending(directory, now);
+      scheduler.finish(scope(directory), true);
+    }
+    for (const directory of ['new-1', 'new-2']) scheduler.remember(scope(directory));
+    // Before settleMs elapses, observed settling directories wait instead of churning early.
+    now += 500;
+    scheduler.observe(scope('settle-1'), false);
+    assert.deepEqual(scheduler.next(), scope('new-1'), 'unexpired pending directory must not recheck before settleMs');
+    scheduler.finish(scope('new-1'), true);
+    // Once settleMs elapses (well inside the 30s cooldown), observed settling runs ahead of unrelated hints.
+    now += 501;
+    scheduler.hint(scope('other'));
+    assert.deepEqual(scheduler.next(), scope('settle-1'), 'due observed pending directory bypasses 30s cooldown and unrelated hints');
+    markReady('settle-1'); scheduler.finish(scope('settle-1'), true);
+    // Drain unrelated hint, then check background fairness between due settling dirs and unchecked dirs.
+    assert.deepEqual(scheduler.next(), scope('other')); scheduler.finish(scope('other'), true);
+    scheduler.clear();
+    for (const directory of ['settle-5', 'settle-6']) {
+      scheduler.remember(scope(directory)); putPending(directory, now - 1001); scheduler.finish(scope(directory), true);
+    }
+    assert.deepEqual(scheduler.next(), scope('settle-2'), 'background settling turn 1 preempts unchecked burst');
+    markReady('settle-2'); scheduler.finish(scope('settle-2'), true);
+    assert.deepEqual(scheduler.next(), scope('settle-3'), 'background settling turn 2 preempts unchecked burst');
+    markReady('settle-3'); scheduler.finish(scope('settle-3'), true);
+    assert.deepEqual(scheduler.next(), scope('settle-4'), 'background settling turn 3 preempts unchecked burst');
+    // Failure on a settling directory still enforces failure backoff.
+    scheduler.finish(scope('settle-4'), false);
+    assert.deepEqual(scheduler.next(), scope('new-2'), 'fourth background turn yields to unchecked directories');
+    scheduler.finish(scope('new-2'), true);
+    assert.deepEqual(scheduler.next(), scope('settle-5'), 'remaining due settling directories continue after yielding');
+    markReady('settle-5'); scheduler.finish(scope('settle-5'), true);
+    assert.deepEqual(scheduler.next(), scope('settle-6'));
+    markReady('settle-6'); scheduler.finish(scope('settle-6'), true);
+    assert.equal(scheduler.next(), undefined, 'failed settling directory retains its retry backoff');
+  } finally { store.close(); }
+}));
+
+test('reusing a historical missing folder path stays ready while due pending files settle ahead of renamed folder bursts', async () => fixture(async (root, media) => {
+  const past = new Date(Date.now() - 60_000);
+  await fs.mkdir(path.join(media, 'slot-a'));
+  await fs.mkdir(path.join(media, 'slot-b'));
+  await fs.writeFile(path.join(media, 'slot-a/clip.mp4'), 'old-slot-a');
+  await fs.writeFile(path.join(media, 'slot-b/clip.mp4'), 'old-slot-b-longer');
+  await fs.utimes(path.join(media, 'slot-a/clip.mp4'), past, past);
+  await fs.utimes(path.join(media, 'slot-b/clip.mp4'), past, past);
+  let clock = Date.now();
+  const database = path.join(root, 'library.sqlite');
+  const index = new MediaLibraryIndex([{ id: 'archive', path: media }], { database, watch: false, settleMs: 1000, now: () => clock, scanDelayMs: 5 });
+  try {
+    await index.refresh();
+    assert.deepEqual(index.browse({ recursive: true }).entries.map(e => [e.name, e.state]), [['slot-a/clip.mp4', 'ready'], ['slot-b/clip.mp4', 'ready']]);
+    // External rename leaves slot-a/clip.mp4 marked missing, then slot-b moves into slot-a with an already-settled old mtime.
+    await fs.rename(path.join(media, 'slot-a'), path.join(media, 'slot-a-archive'));
+    await index.refresh();
+    await fs.rename(path.join(media, 'slot-b'), path.join(media, 'slot-a'));
+    await index.refreshDirectories([{ rootId: 'archive', directory: 'slot-a' }]);
+    assert.equal(index.browse({ rootId: 'archive', directory: 'slot-a' }).entries[0]?.state, 'ready',
+      'settled file moved onto a historical missing path must not falsely enter pending');
+    // Negative control: replacing a live ready file in place still requires stability even with an old mtime.
+    await fs.writeFile(path.join(media, 'slot-a/clip.mp4'), 'in-place-replacement-bytes');
+    await fs.utimes(path.join(media, 'slot-a/clip.mp4'), past, past);
+    await index.refreshDirectories([{ rootId: 'archive', directory: 'slot-a' }]);
+    assert.equal(index.browse({ rootId: 'archive', directory: 'slot-a' }).entries[0]?.state, 'pending',
+      'in-place replacement of a live file must still enter pending');
+    // Queue a burst of 15 unchecked renamed folders while slot-a is pending, then advance past settleMs (< 30s).
+    const db = openIndexDatabase(database);
+    try {
+      for (let i = 0; i < 15; i++) {
+        const dir = `renamed-${String(i).padStart(2, '0')}`;
+        await fs.mkdir(path.join(media, dir));
+        await fs.writeFile(path.join(media, dir, 'clip.mp4'), 'settled');
+        await fs.utimes(path.join(media, dir, 'clip.mp4'), past, past);
+        db.prepare('INSERT OR IGNORE INTO directories(root_id,path,parent,name,generation) VALUES(?,?,?,?,1)').run('archive', dir, '', dir);
+        db.prepare('INSERT OR IGNORE INTO library_directory_checks(root_id,path,next_check_at) VALUES(?,?,?)').run('archive', dir, clock);
+      }
+    } finally { db.close(); }
+    clock += 1001;
+    index.start();
+    assert.equal(index.browse({ rootId: 'archive', directory: 'slot-a' }).directoryChecking, true,
+      'directoryChecking reflects a due pending recheck before the 30s cooldown');
+    const checkedUncheckedBeforeReady = () => {
+      const checkDb = openIndexDatabase(database);
+      try {
+        return Number(checkDb.prepare("SELECT COUNT(*) AS count FROM library_directory_checks WHERE path LIKE 'renamed-%' AND checked_at IS NOT NULL").get()?.count ?? 0);
+      } finally { checkDb.close(); }
+    };
+    await until(() => index.browse({ rootId: 'archive', directory: 'slot-a' }).entries[0]?.state === 'ready', 'pending directory did not settle ahead of renamed burst');
+    assert.ok(checkedUncheckedBeforeReady() < 15, 'due pending directory must settle before scanning the entire unchecked burst');
+  } finally { await index.close(); }
+}));

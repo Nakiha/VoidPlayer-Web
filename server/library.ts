@@ -175,7 +175,7 @@ export class MediaLibraryIndex {
     const canSchedule = this.started && !this.closed && !this.configuring && this.now() >= this.resumeAt;
     const now = this.now(), cooldown = Math.min(30000, this.options.ttlMs ?? LIBRARY_RECHECK_MS);
     const due = canSchedule && !!row && (row.rootState !== 'offline' || directory === '')
-      && (row.attemptedAt === null || Number(row.attemptedAt) <= now - cooldown)
+      && (row.attemptedAt === null || Number(row.attemptedAt) <= now - cooldown || Number(row.nextCheckAt) <= now)
       && (Number(row.failed) === 0 || Number(row.nextCheckAt) <= now);
     return { directoryChecked, directoryChecking: active || due };
   }
@@ -487,7 +487,8 @@ export class MediaLibraryIndex {
                 if (!storageVerified && prior?.fingerprint === version) storageVerified = await this.checkStorage(root, signal, true);
                 if (!storageVerified) { unverifiedFiles = true; continue; }
                 const relocated=this.relocations?.find(root.id,name,version);
-                const pending = !relocated && settleMs > 0 && (prior?.fingerprint === version ? prior.state === 'pending' && this.now() - prior.observed_at < settleMs : !!prior || this.now() - stat.mtimeMs < settleMs);
+                const replacedLive = !!prior && prior.state !== 'missing';
+                const pending = !relocated && settleMs > 0 && (prior?.fingerprint === version ? prior.state === 'pending' && this.now() - prior.observed_at < settleMs : replacedLive || this.now() - stat.mtimeMs < settleMs);
                 if (pending) this.settling.add({ rootId: root.id, directory: relative });
                 // Database errors fail the job, rather than being treated as a bad file.
                 const state = pending ? 'pending' : 'ready';

@@ -13,6 +13,7 @@ export class LibraryScanScheduler {
   private observations = new Map<string, Observation>();
   private hints = new Map<string, DirectoryScope>();
   private foreground = 0;
+  private settlingTurns = 0;
   private db: IndexDatabase;
   private now: () => number;
   private ttlMs: number;
@@ -35,8 +36,34 @@ export class LibraryScanScheduler {
     this.db.prepare('INSERT OR IGNORE INTO library_directory_checks(root_id,path,next_check_at) VALUES(?,?,?)')
       .run(scope.rootId, scope.directory, this.now());
   }
+  private settlingCandidate(scope?: DirectoryScope, recursive = false): DirectoryScope | undefined {
+    const now = this.now(), values: (string | number)[] = [now, now - this.settleMs];
+    let filter = "m.state='pending' AND r.active=1 AND (r.state!='offline' OR c.path='') AND c.next_check_at<=? AND m.observed_at<=?";
+    if (scope) {
+      filter += ' AND c.root_id=?'; values.push(scope.rootId);
+      filter += recursive ? within(scope.directory) : ' AND c.path=?';
+      values.push(...(recursive ? parameters(scope.directory) : [scope.directory]));
+    }
+    const row = this.db.prepare(`SELECT c.root_id AS rootId,c.path AS directory FROM media m
+      JOIN library_directory_checks c ON c.root_id=m.root_id AND c.path=m.parent
+      JOIN roots r ON r.id=c.root_id WHERE ${filter}
+      ORDER BY c.next_check_at,c.root_id,c.path LIMIT 1`).get(...values);
+    return row ? { rootId: String(row.rootId), directory: String(row.directory) } : undefined;
+  }
+  private backgroundCandidate(): DirectoryScope | undefined {
+    const settling = this.settlingCandidate();
+    if (settling) {
+      if (this.settlingTurns < 3) { this.settlingTurns++; return settling; }
+      const unchecked = this.queryCandidate(undefined, false, false, true);
+      if (unchecked) { this.settlingTurns = 0; return unchecked; }
+      this.settlingTurns = 1;
+      return settling;
+    }
+    this.settlingTurns = 0;
+    return this.queryCandidate(undefined, false, false, true) ?? this.queryCandidate(undefined, false, false, false);
+  }
   private candidate(scope?: DirectoryScope, recursive = false, hinted = false, uncheckedOnly = false): DirectoryScope | undefined {
-    if (!scope && !uncheckedOnly) return this.candidate(undefined, false, false, true) ?? this.queryCandidate(undefined, false, false, false);
+    if (!scope && !uncheckedOnly) return this.backgroundCandidate();
     return this.queryCandidate(scope, recursive, hinted, uncheckedOnly);
   }
   private queryCandidate(scope?: DirectoryScope, recursive = false, hinted = false, uncheckedOnly = false): DirectoryScope | undefined {
@@ -47,8 +74,8 @@ export class LibraryScanScheduler {
       filter += ' AND c.root_id=?'; values.push(scope.rootId);
       filter += recursive ? within(scope.directory) : ' AND c.path=?';
       values.push(...(recursive ? parameters(scope.directory) : [scope.directory]));
-      filter += ' AND (c.attempted_at IS NULL OR c.attempted_at<=?)';
-      values.push(now - (hinted ? 350 : Math.min(30000, this.ttlMs)));
+      filter += ' AND (c.attempted_at IS NULL OR c.attempted_at<=? OR c.next_check_at<=?)';
+      values.push(now - (hinted ? 350 : Math.min(30000, this.ttlMs)), now);
       // A failed attempt retains its retry deadline even under constant browsing.
       filter += ' AND (c.failed=0 OR c.next_check_at<=?)'; values.push(now);
     } else { filter += ' AND c.next_check_at<=?'; values.push(now); }
@@ -70,17 +97,18 @@ export class LibraryScanScheduler {
       if (observation.expires < this.now()) { this.observations.delete(id); continue; }
       active.push(observation);
     }
-    let unchecked: DirectoryScope | undefined, fallback: DirectoryScope | undefined;
+    let unchecked: DirectoryScope | undefined, settling: DirectoryScope | undefined, fallback: DirectoryScope | undefined;
     for (let i = active.length - 1; i >= 0; i--) {
       const observation = active[i];
       if (!unchecked) unchecked = this.candidate(observation, observation.recursive, false, true);
+      if (!settling) settling = this.settlingCandidate(observation, observation.recursive);
       if (!preferred && !fallback) fallback = this.candidate(observation, observation.recursive);
       if (unchecked) break;
     }
-    preferred = unchecked ?? preferred ?? fallback;
+    preferred = unchecked ?? settling ?? preferred ?? fallback;
     if (preferred && this.foreground < 3) { this.foreground++; this.hints.delete(key(preferred)); return preferred; }
     const background = this.candidate();
-    if (background) { this.foreground = 0; return background; }
+    if (background) { this.foreground = 0; this.hints.delete(key(background)); return background; }
     if (preferred) { this.foreground = 1; this.hints.delete(key(preferred)); return preferred; }
     return undefined;
   }
@@ -104,6 +132,6 @@ export class LibraryScanScheduler {
       AND NOT EXISTS(SELECT 1 FROM directories d WHERE d.root_id=c.root_id AND d.path=c.path)`)
       .run(scope.rootId, ...parameters(scope.directory));
   }
-  clear() { this.observations.clear(); this.hints.clear(); this.foreground = 0; }
+  clear() { this.observations.clear(); this.hints.clear(); this.foreground = 0; this.settlingTurns = 0; }
   get queuedHints() { return this.hints.size; }
 }

@@ -79,6 +79,7 @@ export class LibraryStore {
         CREATE INDEX IF NOT EXISTS library_directory_unchecked ON library_directory_checks(next_check_at,root_id,path) WHERE checked_at IS NULL;
         CREATE TABLE IF NOT EXISTS media (id TEXT PRIMARY KEY, root_id TEXT NOT NULL REFERENCES roots(id), path TEXT NOT NULL, parent TEXT NOT NULL, size INTEGER NOT NULL, modified INTEGER NOT NULL, version TEXT NOT NULL, fingerprint TEXT NOT NULL DEFAULT '', state TEXT NOT NULL, generation INTEGER NOT NULL, observed_at INTEGER NOT NULL, UNIQUE(root_id,path));
         CREATE INDEX IF NOT EXISTS media_parent ON media(root_id,parent,path);
+        CREATE INDEX IF NOT EXISTS media_pending ON media(root_id,parent,observed_at) WHERE state='pending';
         ${addFingerprint ? "ALTER TABLE media ADD COLUMN fingerprint TEXT NOT NULL DEFAULT '';" : ''}
         UPDATE media SET fingerprint=version WHERE fingerprint='';
         DROP TABLE IF EXISTS aliases;
