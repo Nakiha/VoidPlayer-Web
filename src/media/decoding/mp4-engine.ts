@@ -48,7 +48,6 @@ export class Mp4Engine {
       const { index, rotation, displayBounds, nativeConfig, recovered } = playback;
       this.index = index; this.rotation = rotation; this.displayBounds = displayBounds; this.nativeConfig = nativeConfig;
       const { codec, firstPts, duration, durations } = index;
-      const pts = index.order.map(i => index.packets[i].pts);
       const plan = await preparePacketThreads(index, !index.truncatedAt, threads, p => this.reader.read(p.offset, p.size));
       onProgress?.('decoder');
       const native=!forceWasm&&this.nativeConfig?await nativePacketDecoder(this.index,this.nativeConfig):null;
@@ -64,6 +63,16 @@ export class Mp4Engine {
         this.primed=await this.timeline.at(recovered?firstPts:Math.max(0,firstPts));
       }
       const firstPtsUs=this.primed.pts;
+      const displayTimes: number[] = [], displayDurations: number[] = [];
+      for (let i = 0; i < index.order.length; i++) {
+        const p = index.packets[index.order[i]].pts;
+        if (p < firstPtsUs) continue;
+        const relative = p - firstPtsUs;
+        if (!displayTimes.length || relative !== displayTimes.at(-1)) {
+          displayTimes.push(relative);
+          displayDurations.push(durations[i]);
+        }
+      }
       const activeDecoder=this.timeline.decoder;
       const color=activeDecoder.kind==='webcodecs'?playback.color:null;
       return { lightweight: plan.lightweight, codecFeatures: plan.features && { ...plan.features, firstPacket: this.timeline.firstPacket },
@@ -73,7 +82,7 @@ export class Mp4Engine {
         indexIntegrity: playback.indexIntegrity, indexTruncatedAt: playback.indexTruncatedAt, indexWarning: playback.indexWarning,
         trackMetadata: playback.trackMetadata,
         indexSource: 'url' in this.reader.input && this.reader.input.library ? 'server' as const : 'client' as const,
-        firstPtsUs,durationUs:firstPts+duration-firstPtsUs,times:pts.filter(p=>p>=firstPtsUs).map(p=>p-firstPtsUs),durations};
+        firstPtsUs,durationUs:firstPts+duration-firstPtsUs,times:displayTimes,durations:displayDurations};
     }catch(error){this.close();throw error;}
   }
   tuneVvc(axis?: import('../contract.ts').VvcTuningAxis) { return this.timeline?.decoder.tuneVvc?.(axis) ?? null; }
@@ -94,7 +103,7 @@ export class Mp4Engine {
     if(this.timeline?.decoder.kind!=='webcodecs'||!this.timeline)throw new MediaOpenError('decode','MP4 原生解码器尚未就绪。');
     const decoder=await wasmPacketDecoder(this.index,glueURL,wasmBinary,threads);
     const timeline=new PacketTimeline(this.index,decoder,packet=>this.reader.read(packet.offset,packet.size),true);
-    try{return this.displayed(await timeline.at(this.primed?.pts??this.index.packets[this.index.order[0]].pts));}
+    try{return this.displayed(await timeline.at(this.primed?.pts??this.index.packets[(this.index.displayOrder??this.index.order)[0]].pts));}
     finally{timeline.close();}
   }
   /** Replace the active decoder without rebuilding the MP4 sample table. */
@@ -103,7 +112,7 @@ export class Mp4Engine {
     if(replace||this.timeline?.decoder.kind==='webcodecs'){
       const decoder=await wasmPacketDecoder(this.index,glueURL,wasmBinary,threads);
       const timeline=new PacketTimeline(this.index,decoder,packet=>this.reader.read(packet.offset,packet.size),true);
-      const target=pts??this.primed?.pts??this.index.packets[this.index.order[0]].pts;
+      const target=pts??this.primed?.pts??this.index.packets[(this.index.displayOrder??this.index.order)[0]].pts;
       let primed:PacketFrame;
       try{primed=await timeline.at(target);}catch(error){timeline.close();throw error;}
       this.primed?.frame?.close();this.timeline!.close();this.timeline=timeline;this.primed=primed;
@@ -117,7 +126,7 @@ export class Mp4Engine {
       const decoder=await nativePacketDecoder(this.index,this.nativeConfig);
       if(decoder){
         const timeline=new PacketTimeline(this.index,decoder,packet=>this.reader.read(packet.offset,packet.size),true);
-        const target=this.primed?.pts??this.index.packets[this.index.order[0]].pts;
+        const target=this.primed?.pts??this.index.packets[(this.index.displayOrder??this.index.order)[0]].pts;
         let primed:PacketFrame;
         try{primed=await timeline.at(target);}catch(error){timeline.close();if(error instanceof MediaOpenError&&error.stage==='decode')return this.decoderInfo();throw error;}
         this.primed?.frame?.close();this.timeline.close();this.timeline=timeline;this.primed=primed;
@@ -132,8 +141,9 @@ export class Mp4Engine {
       decodedPixelFormat:this.primed!.frame?.format??this.primed!.description.format??null};
   }
   extract(position:number,recycle?:ArrayBuffer){
-    if(!Number.isInteger(position)||position<0||position>=this.index.order.length)throw new MediaOpenError('input','MP4 帧位置越界。');
-    return this.at(this.index.packets[this.index.order[position]].pts,recycle);
+    const order=this.index.displayOrder??this.index.order;
+    if(!Number.isInteger(position)||position<0||position>=order.length)throw new MediaOpenError('input','MP4 帧位置越界。');
+    return this.at(this.index.packets[order[position]].pts,recycle);
   }
   close(){this.primed?.frame?.close();this.primed=null;this.timeline?.close();this.timeline=undefined;this.controller.abort();this.reader.close();}
 }

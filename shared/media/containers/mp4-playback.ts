@@ -79,12 +79,39 @@ export async function inspectMp4Playback(reader: Mp4Reader, onIndex?: () => void
     const recovered=displayOrder&&recoveredHevcTimes(displayOrder,packets.map(p=>p.pts),metadata.map(p=>Math.round(p.duration*1e6)));
     if(displayOrder&&!recovered)throw new MediaOpenError('container','HEVC 图片顺序与容器时间不一致，但无法从非等距时间线恢复显示时间。');
     if(recovered)packets.forEach((p,i)=>{p.originalPts=p.pts;p.pts=recovered[i];});
-    const order=packets.map((_,i)=>i).sort((a,b)=>packets[a].pts-packets[b].pts),pts=order.map(i=>packets[i].pts);
-    if(pts.some((p,i)=>i>0&&p<=pts[i-1]))throw new MediaOpenError('container','MP4 包时间戳存在歧义，需要容器解码路径。');
-    const durations=order.map((p,i)=>(recovered||configs.fragmentSequenceNumbers)&&i+1<pts.length?pts[i+1]-pts[i]:Math.round((configs.sampleDurations?.[p] !== undefined ? configs.sampleDurations[p]/resolution : metadata[p].duration)*1e6)||(i+1<pts.length?pts[i+1]-pts[i]:i?pts[i]-pts[i-1]:40000));
-    const firstPts=pts[0],duration=pts.at(-1)!-firstPts+durations.at(-1)!;
-    const index:PacketDecodeIndex={codec,...(['mpeg4','mjpeg','prores'].includes(codec)?{codecParameters:configs.codecParameters![0],codecConfigurations:configs.codecParameters}:{}),description:configs.descriptions[0],configurations:configs.descriptions,packets,order,firstPts,duration,durations,
-      ...(configs.indexIntegrity === 'prefix' ? { truncatedAt: configs.indexTruncatedAt } : {})};
+    const order = packets.map((_, i) => i).sort((a, b) => packets[a].pts - packets[b].pts || a - b);
+    const pts = order.map(i => packets[i].pts);
+    if (pts.some(p => !Number.isSafeInteger(p))) throw new MediaOpenError('container', 'MP4 包时间戳无效。');
+    const uniqueOrder = order.filter((p, i) => i === 0 || packets[p].pts !== packets[order[i - 1]].pts);
+    const duplicatePtsCount = order.length - uniqueOrder.length;
+    const durations = order.map((p, i) => {
+      const direct = (recovered || configs.fragmentSequenceNumbers) && i + 1 < pts.length
+        ? pts[i + 1] - pts[i]
+        : Math.round((configs.sampleDurations?.[p] !== undefined ? configs.sampleDurations[p] / resolution : metadata[p].duration) * 1e6);
+      if (direct > 0) return direct;
+      if (i + 1 < pts.length && pts[i + 1] > pts[i]) return pts[i + 1] - pts[i];
+      if (i + 1 === pts.length && i > 0 && pts[i] > pts[i - 1]) return pts[i] - pts[i - 1];
+      return 0;
+    });
+    let interval = durations.findLast(d => d > 0) ?? 40000;
+    for (let i = durations.length - 1; i >= 0; i--) {
+      if (durations[i] > 0) interval = durations[i];
+      else durations[i] = interval;
+    }
+    let duplicateWarning: string | undefined;
+    if (duplicatePtsCount > 0) {
+      const dupAt = order.findIndex((p, i) => i > 0 && packets[p].pts === packets[order[i - 1]].pts);
+      const a = packets[order[dupAt - 1]], b = packets[order[dupAt]];
+      duplicateWarning = `视频包有 ${duplicatePtsCount} 个重复 PTS；保留全部解码包，同一时刻只展示首个输出画面。首处 PTS=${a.pts}，包偏移=${a.offset}/${b.offset}。`;
+    }
+    const firstPts = pts[0], duration = pts.at(-1)! - firstPts + durations.at(-1)!;
+    const index: PacketDecodeIndex = {
+      ...(duplicatePtsCount > 0 ? { displayOrder: uniqueOrder } : {}),
+      codec,
+      ...(['mpeg4', 'mjpeg', 'prores'].includes(codec) ? { codecParameters: configs.codecParameters![0], codecConfigurations: configs.codecParameters } : {}),
+      description: configs.descriptions[0], configurations: configs.descriptions, packets, order, firstPts, duration, durations,
+      ...(configs.indexIntegrity === 'prefix' ? { truncatedAt: configs.indexTruncatedAt } : {}),
+    };
     const containerCrop=codec==='h264'&&configs.descriptions.some((description,i)=>{const g=avcGeometry(description),bounds=displayBounds[i];return g&&bounds&&(bounds.width<g.width||bounds.height<g.height);});
     // Multi-stsd previously used software decoding. Track-level WebCodecs
     // metadata describes the last entry, and reconfiguring from descriptions
@@ -94,7 +121,7 @@ export async function inspectMp4Playback(reader: Mp4Reader, onIndex?: () => void
     return { index, rotation, displayBounds, nativeConfig, trackMetadata: await mp4TrackMetadata(input),
       color: nativeConfig ? await track.getColorSpace() : null,
       recovered: !!recovered, indexIntegrity: configs.indexIntegrity, indexTruncatedAt: configs.indexTruncatedAt,
-      indexWarning: [configs.warning, recovered ? '容器未记录图片重排时间，已按 HEVC 图片顺序恢复等距时间线。' : undefined].filter(Boolean).join(' ') || undefined };
+      indexWarning: [configs.warning, recovered ? '容器未记录图片重排时间，已按 HEVC 图片顺序恢复等距时间线。' : undefined, duplicateWarning].filter(Boolean).join(' ') || undefined };
   } finally { input.dispose(); }
 }
 export type Mp4Playback = Awaited<ReturnType<typeof inspectMp4Playback>>;

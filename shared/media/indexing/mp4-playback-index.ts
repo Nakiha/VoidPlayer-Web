@@ -41,15 +41,27 @@ export function parseMp4Playback(value: unknown, size: number, sourceVersion: st
     || (nativeConfig && (typeof nativeConfig.codec !== 'string' || (nativeConfig.description !== undefined && !byteArray(nativeConfig.description)))))
     return bad();
   let previous = -Infinity;
+  const seenOrder = new Uint8Array(index.packets.length);
+  const expectedDisplayOrder: number[] = [];
   for (let i = 0; i < index.packets.length; i++) {
     const p = index.packets[i];
-    const sorted = index.packets[index.order[i]];
+    const orderIndex = index.order[i];
+    const sorted = Number.isSafeInteger(orderIndex) ? index.packets[orderIndex] : undefined;
     if (!p || !Number.isSafeInteger(p.offset) || p.offset < 0 || !Number.isSafeInteger(p.size) || p.size <= 0 || p.size > size - p.offset
       || !Number.isSafeInteger(p.pts) || !Number.isSafeInteger(p.dts) || typeof p.key !== 'boolean' || (!i && !p.key)
       || p.sequenceNumber !== i || !Number.isSafeInteger(p.configuration) || p.configuration! < 0 || p.configuration! >= index.configurations.length
-      || !Number.isSafeInteger(index.order[i]) || !sorted || sorted.pts <= previous
+      || !Number.isSafeInteger(orderIndex) || orderIndex < 0 || orderIndex >= index.packets.length || seenOrder[orderIndex]
+      || !sorted || sorted.pts < previous
       || !Number.isSafeInteger(index.durations[i]) || index.durations[i] <= 0) return bad();
+    seenOrder[orderIndex] = 1;
+    if (i === 0 || sorted.pts !== previous) expectedDisplayOrder.push(orderIndex);
     previous = sorted.pts;
+  }
+  if (expectedDisplayOrder.length === index.order.length) {
+    if (index.displayOrder !== undefined) return bad();
+  } else if (!Array.isArray(index.displayOrder) || index.displayOrder.length !== expectedDisplayOrder.length
+    || index.displayOrder.some((v, i) => v !== expectedDisplayOrder[i])) {
+    return bad();
   }
   if (index.packets[index.order[0]].pts !== index.firstPts || previous - index.firstPts + index.durations.at(-1)! !== index.duration) return bad();
   return { ...doc, nativeConfig: nativeConfig && { ...nativeConfig, description: nativeConfig.description && new Uint8Array(nativeConfig.description) },

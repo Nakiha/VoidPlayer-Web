@@ -179,3 +179,49 @@ test('MPEG-2 preroll discard keeps actual floor/EOF when an indexed picture prod
   }finally{timeline.close();}
  }
 });
+
+test('non-monotonic decoder output fails on clean indexes and skips safely on colliding-PTS indexes', async () => {
+  const closed: number[] = [];
+  const makeFrame = (pts: number): FlvFrame => ({
+    pts, width: 2, height: 2, description: rgbaDescription(2, 2),
+    frame: { close() { closed.push(pts); } } as VideoFrame,
+  });
+  // Clean index (no displayOrder): backward output PTS must still fail decode.
+  {
+    const packets = [0, 40, 80, 120].map((pts, offset) => ({ pts, dts: offset * 40, offset, size: 1, key: offset === 0 }));
+    const index = buildFlvIndex('vvc', new Uint8Array([0]), packets);
+    const out = [0, 80, 40, 120];
+    let emitted = 0;
+    const decoder: PacketDecoder = {
+      kind: 'ffmpeg-wasm', reset() { emitted = 0; }, close() {}, async drain() {},
+      async send() {}, receive() { return emitted < out.length ? makeFrame(out[emitted++]) : null; },
+    };
+    const timeline = new PacketTimeline(index, decoder, async () => new Uint8Array(1));
+    try {
+      (await timeline.at(0)).frame!.close();
+      (await timeline.next(0))!.frame!.close();
+      await assert.rejects(timeline.next(80), (e: any) => e.stage === 'decode' && /显示顺序无效/.test(e.message));
+    } finally { timeline.close(); }
+  }
+  // Colliding-PTS index (has displayOrder): backward output PTS is closed and skipped.
+  {
+    closed.length = 0;
+    const packets = [0, 40, 40, 80, 120].map((pts, offset) => ({ pts, dts: offset * 20, offset, size: 1, key: offset === 0 }));
+    const index = buildFlvIndex('vvc', new Uint8Array([0]), packets);
+    assert.ok(index.displayOrder);
+    const out = [0, 80, 40, 120];
+    let emitted = 0;
+    const decoder: PacketDecoder = {
+      kind: 'ffmpeg-wasm', reset() { emitted = 0; }, close() {}, async drain() {},
+      async send() {}, receive() { return emitted < out.length ? makeFrame(out[emitted++]) : null; },
+    };
+    const timeline = new PacketTimeline(index, decoder, async () => new Uint8Array(1));
+    try {
+      const f0 = await timeline.at(0); assert.equal(f0.pts, 0); f0.frame!.close();
+      const f1 = (await timeline.next(0))!; assert.equal(f1.pts, 80); f1.frame!.close();
+      const f2 = (await timeline.next(80))!; assert.equal(f2.pts, 120); f2.frame!.close();
+      assert.equal(await timeline.next(120), null);
+      assert.ok(closed.includes(40), 'backward output frame must be released when skipped');
+    } finally { timeline.close(); }
+  }
+});

@@ -117,8 +117,8 @@ export async function readMp4Configurations(reader: Mp4Reader, trackId: number, 
     const descriptions=[],displayBounds:{width:number;height:number}[]=[],codecParameters:import('./matroska-clocks.ts').PacketCodecParameters[]=[];let kind:string|undefined;
     for(const entry of entries){
       const codec=({avc1:'avcC',avc3:'avcC',hvc1:'hvcC',hev1:'hvcC',av01:'av1C',vvc1:'vvcC',vvi1:'vvcC',mp4v:'esds',jpeg:'none',mjpa:'none',mjpb:'none',apch:'none',apcn:'none',apcs:'none',apco:'none',ap4h:'none',ap4x:'none'} as Record<string,string>)[entry.type];
-      if(!codec||entry.end-entry.data<78)return invalid('视频 sample description 需要容器解码路径。');
-      if(kind&&kind!==codec)return invalid('sample description 跨编码切换需要容器解码路径。');kind=codec;
+      if(!codec||entry.end-entry.data<78)return invalid('视频 sample description 暂不支持。');
+      if(kind&&kind!==codec)return invalid('暂不支持 sample description 跨编码切换。');kind=codec;
       const visual=await reader.read(entry.data,28),dimensions=new DataView(visual.buffer,visual.byteOffset,visual.byteLength),width=dimensions.getUint16(24),height=dimensions.getUint16(26);if(!width||!height)return invalid('sample entry 尺寸无效。');displayBounds.push({width,height});
       const entryBoxes=await boxes(reader,entry.data+78,entry.end,false,true);
       if(root.some(b=>b.type==='moof') && entryBoxes.some(b=>b.type==='sinf'))return invalid('加密分片 MP4 暂不支持。');

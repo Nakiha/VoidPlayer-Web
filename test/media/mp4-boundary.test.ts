@@ -161,3 +161,96 @@ test('co64 with B-frame reordering keeps decode-order prefix and presentation ti
     }
   } finally { engine.close(); oracle.close(); }
 });
+
+test('duplicate MP4 PTS retains all decode packets, warns, validates index roundtrip, and decodes cleanly', async () => {
+  const source = await mp4BoundaryFixture(2, true);
+  const bytes = Buffer.from(source.valid);
+  // Locate the stbl/ctts box and force one later sample's composition time to collide with its predecessor.
+  const cttsAt = bytes.indexOf(Buffer.from('ctts'));
+  assert.ok(cttsAt > 4);
+  const cttsStart = cttsAt - 4;
+  const entryCount = bytes.readUInt32BE(cttsStart + 12);
+  assert.ok(entryCount >= 5);
+  // Find two consecutive 1-sample entries (index i and i+1) and adjust sample i+1's offset down by one frame delta.
+  const sttsAt = bytes.indexOf(Buffer.from('stts'));
+  assert.ok(sttsAt > 4);
+  const sampleDelta = bytes.readUInt32BE(sttsAt - 4 + 20);
+  let patched = false;
+  for (let i = 1; i + 1 < entryCount; i++) {
+    const aPos = cttsStart + 16 + i * 8, bPos = aPos + 8;
+    const countA = bytes.readUInt32BE(aPos), countB = bytes.readUInt32BE(bPos);
+    const offA = bytes.readUInt32BE(aPos + 4), offB = bytes.readUInt32BE(bPos + 4);
+    if (countA === 1 && countB === 1 && offA >= sampleDelta && offB !== offA - sampleDelta) {
+      // Setting offB = offA - sampleDelta gives sample (i+1) the exact same PTS as sample i:
+      // (dts_i + sampleDelta) + (offA - sampleDelta) === dts_i + offA.
+      bytes.writeUInt32BE(offA - sampleDelta, bPos + 4);
+      patched = true;
+      break;
+    }
+  }
+  assert.ok(patched, 'expected consecutive single-sample ctts entries to inject a duplicate PTS');
+
+  const reader = new RangeReader({ file: new Blob([bytes]) });
+  try {
+    const playback = await inspectMp4Playback(reader);
+    assert.equal(playback.index.packets.length, 20);
+    assert.equal(playback.index.order.length, 20);
+    assert.equal(playback.index.displayOrder?.length, 19);
+    assert.ok(playback.index.durations.every(d => d > 0));
+    assert.match(playback.indexWarning!, /1 个重复 PTS/);
+
+    const doc = serializeMp4Playback(playback, reader.size, 'dup-fixture');
+    const parsed = parseMp4Playback(JSON.parse(JSON.stringify(doc)), reader.size, 'dup-fixture');
+    assert.deepEqual(parsed.index.displayOrder, playback.index.displayOrder);
+    assert.equal(parsed.indexWarning, playback.indexWarning);
+
+    // Corrupt duplicate-order index (non-permutation), missing displayOrder, or mismatched displayOrder must be rejected.
+    const dupPos = playback.index.order.findIndex((p, i) => i > 0 && playback.index.packets[p].pts === playback.index.packets[playback.index.order[i - 1]].pts);
+    assert.ok(dupPos > 0);
+    for (const mutate of [
+      (d: typeof doc) => { d.index.order[dupPos] = d.index.order[dupPos - 1]; },
+      (d: typeof doc) => { delete d.index.displayOrder; },
+      (d: typeof doc) => { d.index.displayOrder = d.index.order.slice(); },
+    ]) {
+      const corrupt = structuredClone(doc); mutate(corrupt);
+      assert.throws(() => parseMp4Playback(corrupt, reader.size, 'dup-fixture'), /播放索引无效/);
+    }
+    // Clean MP4 must reject an unexpected displayOrder field.
+    const cleanReader = new RangeReader({ file: new Blob([fixture.valid]) });
+    try {
+      const cleanDoc = serializeMp4Playback(await inspectMp4Playback(cleanReader), cleanReader.size, 'clean');
+      const corruptClean = structuredClone(cleanDoc);
+      corruptClean.index.displayOrder = corruptClean.index.order.slice();
+      assert.throws(() => parseMp4Playback(corruptClean, cleanReader.size, 'clean'), /播放索引无效/);
+    } finally { cleanReader.close(); }
+
+    const collidingPts = playback.index.packets[playback.index.order[dupPos]].pts;
+    const engine = new Mp4Engine({ file: new Blob([bytes]) });
+    try {
+      const glue = new URL('../../public/vendor/voidplayer-core/voidplayer-core.js', import.meta.url).href;
+      const wasm = await readFile(new URL('../../public/vendor/voidplayer-core/voidplayer-core.wasm', import.meta.url));
+      const info = await engine.open(glue, wasm);
+      assert.equal(info.times.length, 19);
+      assert.equal(info.durations.length, 19);
+      assert.ok(info.durations.every(d => d > 0));
+      assert.match(info.indexWarning!, /1 个重复 PTS/);
+
+      const first = await engine.at(info.firstPtsUs);
+      assert.ok(first.packetPicture, 'unique PTS frame preserves exact picture identity');
+      const hit = await engine.at(collidingPts);
+      assert.equal(hit.pts, collidingPts);
+      assert.equal(hit.packetPicture, undefined, 'colliding PTS frame must not claim exact picture identity');
+      let cur = first, steps = 1;
+      while (true) {
+        const next = await engine.next(cur.pts);
+        if (!next) break;
+        assert.ok(next.pts > cur.pts);
+        cur = next;
+        steps++;
+      }
+      assert.ok(steps >= 18);
+      const tail = await engine.extract(info.times.length - 1);
+      assert.equal(tail.pts, info.times.at(-1)! + info.firstPtsUs);
+    } finally { engine.close(); }
+  } finally { reader.close(); }
+});

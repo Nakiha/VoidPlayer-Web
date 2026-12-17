@@ -78,8 +78,8 @@ export class PacketTimeline {
       if(frame){
         if (blocked) blocked.received = true;
         if (frame.pts < minimum) { frame.frame?.close(); continue; }
-        if(!Number.isSafeInteger(frame.pts)||frame.pts<this.lastPts){frame.frame?.close();throw new MediaOpenError('decode',`解码输出显示顺序无效：${frame.pts} < ${this.lastPts}`);}
-        if(frame.pts===this.lastPts){frame.frame?.close();continue;}
+        if(!Number.isSafeInteger(frame.pts)||(!this.index.displayOrder&&frame.pts<this.lastPts)){frame.frame?.close();throw new MediaOpenError('decode',`解码输出显示顺序无效：${frame.pts} < ${this.lastPts}`);}
+        if(frame.pts<=this.lastPts){frame.frame?.close();continue;}
         this.lastPts=frame.pts;
         if (this.inputWaitMs) { frame.inputWaitMs = this.inputWaitMs; this.inputWaitMs = 0; }
         const picture=this.pictures.get(frame.pts);frame.packetPicture=picture&&this.validPicture(frame.pts,picture)?picture:undefined;this.pictures.delete(frame.pts);return frame;

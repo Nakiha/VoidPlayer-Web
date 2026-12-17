@@ -25,6 +25,8 @@ test('media index identity validates format, stream, schema, and indexer build',
   assert.throws(() => parseMediaIndexIdentity('mp4-playback', oldMp4), /不受支持/, 'indexes without demux metadata must rebuild');
   const oldClock = new URLSearchParams({ stream: 'video:0', schema: '2', indexer: `mediabunny-${MEDIABUNNY_VERSION}-mp4-playback-v2` });
   assert.throws(() => parseMediaIndexIdentity('mp4-playback', oldClock), /不受支持/, 'indexes with the old MOV clock must rebuild');
+  const oldStrictPts = new URLSearchParams({ stream: 'video:0', schema: '2', indexer: `mediabunny-${MEDIABUNNY_VERSION}-mp4-playback-v3` });
+  assert.throws(() => parseMediaIndexIdentity('mp4-playback', oldStrictPts), /不受支持/, 'indexes before duplicate-PTS support must rebuild');
   const flv = new URLSearchParams('stream=video%3A0&schema=3&indexer=flv-demux-v3');
   assert.deepEqual(parseMediaIndexIdentity('flv', flv), FLV_MEDIA_INDEX_IDENTITY);
 
