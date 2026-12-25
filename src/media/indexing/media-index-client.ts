@@ -26,6 +26,7 @@ export class MediaIndexClient {
   private ffmpegConsumer?: FfmpegIndexConsumer;
   private readonly kind: MediaIndexKind;
   private readonly maxBytes: number;
+  onTsBatch?: (value: unknown, buildId: string, size: number) => void;
   private readonly onScanProgress?: (progress: MediaIndexScanProgress) => void;
   private readonly traceStartedAt = performance.now();
   private trace: Partial<MediaIndexClientTrace> = {};
@@ -119,6 +120,8 @@ export class MediaIndexClient {
               || !Number.isSafeInteger(event.scannedBytes) || event.scannedBytes < 0
               || !Number.isSafeInteger(event.totalBytes) || event.totalBytes < event.scannedBytes
               || (buildingManifest && event.totalBytes <= 0)) throw new Error('索引扫描 progress 无效。');
+            if (this.kind === 'js-ts' && event.tsBatch && buildingManifest && !manifest && typeof buildingManifest.buildId === 'string')
+              this.onTsBatch?.(event.tsBatch, buildingManifest.buildId, event.totalBytes);
             try {
               this.onScanProgress?.({ packets: event.packets, scannedBytes: event.scannedBytes, totalBytes: event.totalBytes });
             } catch { /* Progress reporting must not interrupt index transfer. */ }

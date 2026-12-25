@@ -19,7 +19,7 @@ import type { MediaOpenProgress } from '../progress.ts';
 import type { IndexProgress } from '../workers/worker-protocol.ts';
 import { MediaOpenError } from '../../../shared/media/io/media-errors.ts';
 import { inspectCachedTracks } from '../../../shared/media/containers/cached-track-metadata.ts';
-import { staticTsPsi } from '../../../shared/media/containers/ts-static-psi.ts';
+import { TS_PACKET_BUILD, TS_STARTUP_BYTES } from '../../../shared/media/indexing/ts-packet-index.ts';
 import type { TsPacketIndex } from '../../../shared/media/indexing/ts-packet-index.ts';
 import {loadServerJsIndex} from '../indexing/js-packet-index-client.ts';
 
@@ -43,12 +43,12 @@ export class JsContainerEngine {
   private createNative:typeof nativePacketDecoder;
   private createSoftware:typeof wasmPacketDecoder;
   private prefix?:Uint8Array;
-  private startup?: TsPacketIndex;
+  private startup?: TsPlaybackPrefix;
+  private tsScan?: Promise<TsPacketIndex>;
+  private resumeTs?: () => void;
+  private tsProgress?: (data: IndexProgress) => void;
   private annexBStartup?: AnnexBPlaybackBatch['track'];
-  private startupSource?: TsContainerPacketSource;
-  private startupReader?: RangeReader;
   private firstPtsUs?: number;
-  private published?: TsPlaybackPrefix;
   private waiters = new Set<()=>void>();
   onIndexWaiting?: (waiting: boolean)=>void;
 
@@ -67,57 +67,93 @@ export class JsContainerEngine {
   private indexTask?: Promise<ReturnType<JsContainerEngine['completedTiming']>>;
   private singleSliceLayout = false;
   get indexComplete() { return !this.startup && !this.annexBStartup; }
-  get playbackSourceVersion() { return (this.document ?? this.annexBStartup)?.sourceVersion; }
+  private get track() {
+    return this.document ?? this.annexBStartup ?? (this.startup && {
+      kind: 'js-ts-packets' as const, sourceVersion: this.sourceVersion, streamKey: 'video:0' as const, build: TS_PACKET_BUILD,
+      codec: this.startup.codec, pid: this.startup.pid, recovery: undefined, indexIntegrity: undefined, indexTruncatedAt: undefined,
+    });
+  }
+  get playbackSourceVersion() { return this.track?.sourceVersion; }
   tuneVvc(axis?: import('../contract.ts').VvcTuningAxis) { return this.timeline?.decoder.tuneVvc?.(axis) ?? null; }
 
-  private tsSource(reader: RangeReader, size = reader.size) {
-    return new TsContainerPacketSource({size,read:(at,length)=>reader.read(at,length),close:()=>reader.close()},
-      this.sourceVersion,this.controller.signal);
+  private async retainTsAudioPrefix() {
+    let prefix = await this.reader.read(0, Math.min(65536, this.reader.size));
+    const tracks = await inspectCachedTracks(this.reader.size, async (at, n) => this.reader.peek(at, n));
+    if (tracks.audio.presence === 'present') prefix = await this.reader.read(0, Math.min(1024 * 1024, this.reader.size));
+    this.prefix = prefix;
   }
 
-  /** The bounded reader ends at a video PES boundary. Keep only GOPs
-   * closed by a subsequent verified anchor from that reader. */
-  private async prepareTsStartup() {
-    if (!this.persistent || this.format !== 'ts' || !('file' in this.input) || this.reader.size <= 4*1024*1024) return;
-    const reader = new RangeReader(this.input);
-    let candidate: TsContainerPacketSource | undefined;
-    try {
-      const limit = Math.floor(4*1024*1024/188)*188;
-      const psi = staticTsPsi(await reader.read(0,188*348));
-      if (psi.videoStreams.length !== 1) return;
-      const {pid,type} = psi.videoStreams[0];
-      // MPEG-2 I pictures alone do not prove a closed startup GOP.
-      if (type !== 27 && type !== 36) return;
-      const tail = await reader.read(limit-188*1024,188*1024);
-      let end = tail.length-188;
-      for (; end >= 0; end -= 188) {
-        if (tail[end] === 0x47 && (tail[end+1]&64) && ((tail[end+1]&31)*256+tail[end+2]) === pid) break;
-      }
-      if (end < 0) return;
-      candidate = this.tsSource(reader,limit-tail.length+end);
-      const prefix = await candidate.open();
-      const lastKey = prefix.packets.findLastIndex(packet=>packet.key);
-      if (prefix.recovery || prefix.indexIntegrity || lastKey < 1) return;
-      const packets = prefix.packets.slice(0,lastKey);
-      const decode = jsDecodeIndex(prefix);
-      const order = decode.order.filter(au=>au<lastKey);
-      if (order.some((au,i)=>decode.order[i]!==au)) return;
-      this.index = {...decode,packets:decode.packets.slice(0,lastKey),order,durations:decode.durations.slice(0,lastKey),
-        duration:decode.packets[decode.order[lastKey]].pts-decode.firstPts};
-      this.indexPacketsScanned = candidate.packetsRead;
-      this.startup = prefix;
-      this.source = this.startupSource = candidate;
-      this.startupReader = reader;
-      this.updateStatistics({packets});
-      return prefix;
-    } catch (error) {
-      this.controller.signal.throwIfAborted();
-      if (!(error instanceof MediaOpenError) || error.stage !== 'container') throw error;
-      // Broadcast recovery and unusual short startup layouts use the complete parser.
-      return;
-    } finally {
-      if (!this.startup) { candidate?.close(); reader.close(); }
+  private async prepareServerTsPlayback(input: Extract<RandomAccessInput, { url: string }>, progress?: (data: IndexProgress) => void) {
+    const source = new TsContainerPacketSource(this.reader, this.sourceVersion, this.controller.signal);
+    this.source = source;
+    this.indexOrigin = 'server';
+    this.tsProgress = progress;
+    let ready!: (value: TsPlaybackPrefix) => void;
+    const first = new Promise<TsPlaybackPrefix>(resolve => { ready = resolve; });
+    let playing = false, latest: IndexProgress | undefined;
+    this.tsScan = loadServerJsIndex(input.url, this.sourceVersion, input.size, 'ts', this.controller.signal,
+      data => {
+        latest = data;
+        this.tsProgress?.(data);
+      }, input.library, prefix => {
+        if (playing) this.extendPlayback(prefix);
+        else ready(prefix);
+      }).then(document => {
+        if (document?.kind !== 'js-ts-packets') throw new MediaOpenError('input', 'Server TS index unavailable');
+        return document;
+      });
+    const initial = await Promise.race([first, this.tsScan]);
+    this.check();
+    if ('nextPtsUs' in initial) {
+      this.tsProgress = undefined;
+      await source.startServerPlayback(initial);
+      this.check();
+      this.extendPlayback(initial);
+      // Transfer can continue during decoder setup. Publish any intervening
+      // groups only after startup, so the primed decoder sees a stable index.
+      this.resumeTs = () => {
+        playing = true;
+        this.extendPlayback(initial);
+        if (latest) this.tsProgress?.(latest);
+      };
+    } else {
+      this.document = await source.open(initial, progress, true);
+      this.index = jsDecodeIndex(this.document);
+      this.updateStatistics(this.document);
+      this.tsScan = this.tsProgress = undefined;
     }
+  }
+
+  /** Suspend this very scan at the first displayable prefix. A finite result
+   * (e.g. late PSI recovery) can also win the race without a second open. */
+  private async prepareTsPlayback(progress?: (data: IndexProgress) => void) {
+    await this.retainTsAudioPrefix();
+    this.check();
+    const source = new TsContainerPacketSource(this.reader, this.sourceVersion, this.controller.signal);
+    this.source = source;
+    this.tsProgress = progress;
+    let ready!: () => void;
+    const first = new Promise<void>(resolve => { ready = resolve; });
+    this.tsScan = source.open(undefined, data => this.tsProgress?.(data), false, prefix => {
+      this.check();
+      const initial = !this.startup;
+      this.extendPlayback(prefix);
+      if (initial) {
+        this.tsProgress = undefined;
+        const paused = new Promise<void>(resolve => { this.resumeTs = resolve; });
+        ready();
+        return paused;
+      }
+    });
+    const document = await Promise.race([this.tsScan, first]);
+    this.check();
+    if (document) {
+      this.document = document;
+      this.index = jsDecodeIndex(document);
+      this.updateStatistics(document);
+      this.tsScan = this.tsProgress = undefined;
+    }
+    this.indexPacketsScanned = source.packetsRead;
   }
 
   private updateStatistics(index: JsPacketIndex | Pick<JsPacketIndex, 'packets'>) {
@@ -132,7 +168,7 @@ export class JsContainerEngine {
   }
 
   private timing() {
-    const index = this.index!, document = (this.document ?? this.annexBStartup)!, origin = this.firstPtsUs!;
+    const index = this.index!, document = this.track!, origin = this.firstPtsUs!;
     return { firstPtsUs:origin,durationUs:index.firstPts+index.duration-origin,
       times:index.order.map(au=>index.packets[au].pts-origin),durations:index.durations,indexSource:this.indexOrigin,
       seekAnchorCount:index.packets.filter(packet=>packet.key).length,jsIndexPacketsScanned:this.indexPacketsScanned,
@@ -144,9 +180,9 @@ export class JsContainerEngine {
   }
 
   private checkContinuation(document: Pick<TsPacketIndex,'codec'|'pid'|'configuration'|'packets'>, index: PacketDecodeIndex) {
-    const previous = this.index!, prefix = this.startup!, records = this.published?.packets ?? prefix.packets;
+    const previous = this.index!, prefix = this.startup!, records = prefix.packets;
     const samePacket = (a: TsPacketIndex['packets'][number], b: TsPacketIndex['packets'][number]) =>
-      a.locator===b.locator && a.pesOffset===b.pesOffset && a.size===b.size && a.ptsUs===b.ptsUs && a.key===b.key &&
+      a.locator===b.locator && a.pesOffset===b.pesOffset && a.transportEnd===b.transportEnd && a.size===b.size && a.ptsUs===b.ptsUs && a.key===b.key &&
       a.timing.pts===b.timing.pts && a.timing.dts===b.timing.dts;
     if (document.codec!==prefix.codec || document.pid!==prefix.pid ||
       JSON.stringify(document.configuration)!==JSON.stringify(prefix.configuration) ||
@@ -154,21 +190,30 @@ export class JsContainerEngine {
       previous.order.some((au,i)=>index.order[i]!==au)) throw new MediaOpenError('container','TS 完整索引与已播放前段不一致。');
   }
 
-  private extendPlayback(prefix: TsPlaybackPrefix, source: TsContainerPacketSource) {
-    if (prefix.packets.length <= this.index!.packets.length) return;
-    const previous = this.index!;
-    const packets = prefix.packets.map(p=>({sequenceNumber:p.au,offset:p.locator,size:p.size,pts:p.ptsUs,
-      dts:p.timing.dts===null?null:Math.round(p.timing.dts*1e6/90000),key:p.key,identityKnown:false}));
-    const order = packets.map((_,i)=>i).sort((a,b)=>packets[a].pts-packets[b].pts);
-    const durations = order.map((au,i)=>(i+1<order.length?packets[order[i+1]].pts:prefix.nextPtsUs)-packets[au].pts);
-    const index = {...previous,packets,order,durations,duration:prefix.nextPtsUs-previous.firstPts};
-    this.checkContinuation(prefix,index);
-    this.startupReader?.setPlaybackReadAhead(false);
-    this.source = source;
-    this.published = prefix;
-    this.index = index;
-    this.updateStatistics(prefix);
-    this.timeline!.appendIndex(index);
+  private extendPlayback(prefix: TsPlaybackPrefix) {
+    const start = this.index?.packets.length ?? 0;
+    const added = prefix.packets.slice(start);
+    if (!added.length) return;
+    const order = added.map(p => p.au).sort((a, b) => prefix.packets[a].ptsUs - prefix.packets[b].ptsUs);
+    const firstPts = prefix.packets[order[0]].ptsUs;
+    if (this.index && firstPts < this.index.firstPts + this.index.duration) throw new MediaOpenError('container', 'TS display order crossed playback coverage');
+    if (!this.index) {
+      const description = Uint8Array.from(prefix.configuration);
+      this.index = { codec: prefix.codec, description, configurations: [description], packets: [], order: [], durations: [], firstPts, duration: 0 };
+      this.statistics = { packets: [] };
+    }
+    const index = this.index;
+    for (const p of added) {
+      index.packets.push({ sequenceNumber: p.au, configuration: p.configuration, offset: p.locator, size: p.size, pts: p.ptsUs,
+        dts: p.timing.dts === null ? null : Math.round(p.timing.dts * 1e6 / 90000), key: p.key, identityKnown: false });
+      this.statistics!.packets.push(this.packetStatistics(p, null));
+    }
+    for (const [i, au] of order.entries()) {
+      index.order.push(au);
+      index.durations.push((prefix.packets[order[i + 1]]?.ptsUs ?? prefix.nextPtsUs) - prefix.packets[au].ptsUs);
+    }
+    index.duration = prefix.nextPtsUs - index.firstPts;
+    this.startup = prefix;
     this.wakeIndex();
   }
 
@@ -179,39 +224,39 @@ export class JsContainerEngine {
     this.check();
     if (this.annexBStartup) return this.indexTask ??= this.completeAnnexBIndex(publish);
     if (!this.startup) return this.completedTiming();
-    if (!this.indexTask) {
-      const source = this.tsSource(this.reader);
-      this.indexTask = (async()=>{
-        try {
-          const document = await source.open(undefined,data=>publish?.({...data,durationUs:this.index!.firstPts+this.index!.duration-this.firstPtsUs!}),
-            false,prefix=>this.extendPlayback(prefix,source));
-          this.check();
-          const index = jsDecodeIndex(document);
-          if (document.kind!=='js-ts-packets' || document.recovery) throw new MediaOpenError('container','TS 后台索引改变了封装读取方式。');
-          this.checkContinuation(document,index);
-          this.startupReader?.setPlaybackReadAhead(false);
-          this.source = source;
-          this.document = document;
-          this.index = index;
-          this.indexPacketsScanned = source.packetsRead;
-          this.startup = this.published = undefined;
-          this.updateStatistics(document);
-          this.timeline!.appendIndex(index);
-          this.timeline!.setGrowth();
-          this.wakeIndex();
-          return this.completedTiming();
-        } catch (error) {
-          if (this.source !== source) source.close();
-          this.timeline?.setGrowth();
-          this.wakeIndex();
-          throw error;
-        }
-      })();
+    return this.indexTask ??= this.completeTsIndex(publish);
+  }
+
+  private async completeTsIndex(publish?: (progress: IndexProgress) => void) {
+    this.tsProgress = data => publish?.({ ...data, durationUs: this.index!.firstPts + this.index!.duration - this.firstPtsUs! });
+    try {
+      this.resumeTs!();
+      this.resumeTs = undefined;
+      const document = await this.tsScan!;
+      this.check();
+      const index = jsDecodeIndex(document);
+      this.checkContinuation(document, index);
+      if (this.indexOrigin === 'server') (this.source as TsContainerPacketSource).finishServerPlayback(document);
+      this.document = document;
+      this.index = index;
+      this.indexPacketsScanned = this.indexOrigin === 'server' ? 0 : document.packets.length;
+      this.startup = undefined;
+      this.updateStatistics(document);
+      this.timeline?.appendIndex(index);
+      return this.completedTiming();
+    } finally {
+      this.tsProgress = this.tsScan = undefined;
+      this.timeline?.setGrowth();
+      this.wakeIndex();
     }
-    return this.indexTask;
   }
   async preparePlayback(onProgress?: (data: IndexProgress) => void) {
     this.check();
+    if (!this.document && !this.startup && this.persistent && this.format === 'ts' && this.reader.size > TS_STARTUP_BYTES) {
+      if ('url' in this.input && this.input.library) await this.prepareServerTsPlayback(this.input, onProgress);
+      else await this.prepareTsPlayback(onProgress);
+    }
+    if (this.startup) return { sourceVersion: this.sourceVersion, hasDts: this.startup.packets.some(p => p.timing.dts !== null) };
     if (!this.document && !this.annexBStartup && this.persistent && this.format === 'annexb' && 'file' in this.input
         && this.reader.size > 4 * 1024 * 1024) {
       const source = new AnnexBPacketSource(this.reader, this.sourceVersion, this.controller.signal);
@@ -278,7 +323,6 @@ export class JsContainerEngine {
   }
   setAudioObservation(enabled: boolean) {
     this.reader.setAudioObservation(enabled);
-    this.startupReader?.setAudioObservation(enabled);
   }
   cachedWindows() {
     const windows=new Map(this.reader.cachedWindows().map(w=>[w.offset,w]));
@@ -297,7 +341,7 @@ export class JsContainerEngine {
     if (this.closed) { decoder.close(); this.check(); }
     return new PacketTimeline(this.index!, decoder, read,
       true, () => !this.closed && (this.indexComplete || this.format === 'annexb'),
-      jsPictureStream((this.document ?? this.annexBStartup)!));
+      jsPictureStream(this.track!));
   }
   private async first(timeline: PacketTimeline, pts: number) {
     const frame = await timeline.at(pts);
@@ -308,18 +352,11 @@ export class JsContainerEngine {
     this.check();
     if (this.document) return this.document;
     const libraryPlayback = 'url' in this.input && !!this.input.library;
-    if(this.format==='ts' && !libraryPlayback){
-    let prefix = await this.reader.read(0, Math.min(65536, this.reader.size));
-    const tracks=await inspectCachedTracks(this.reader.size,async(at,n)=>this.reader.peek(at,n));
-    // Retain a bounded startup window already needed by video indexing, so
-    // optional AAC observation survives the full scan evicting early windows.
-    if(tracks.audio.presence==='present')prefix=await this.reader.read(0,Math.min(1024*1024,this.reader.size));
-    // TS source owns bounded synchronization/PSI recovery and validation.
-    // Decoder preference never selects a container fallback.
-    this.prefix=prefix.slice();
+    if (this.startup) {
+      await this.completeIndex(onIndexProgress);
+      return this.document!;
     }
-    const startup = await this.prepareTsStartup();
-    if (startup) return this.document = startup;
+    if (this.format === 'ts' && !libraryPlayback) await this.retainTsAudioPrefix();
     let cached:JsPacketIndex|undefined;
     if ('url' in this.input && (this.persistent || libraryPlayback)) {
       cached=await loadServerJsIndex(this.input.url,this.sourceVersion,this.reader.size,this.format,this.controller.signal,onIndexProgress,this.input.library);
@@ -342,7 +379,7 @@ export class JsContainerEngine {
     try {
       this.check();
       onProgress?.('index');
-      if (!this.document && !this.annexBStartup) await this.preparePlayback(onIndexProgress);
+      if (!this.track) await this.preparePlayback(onIndexProgress);
       const index = this.index!;
       const plan = await preparePacketThreads(index, this.indexComplete, threads, p => this.source!.readUnit(p.sequenceNumber!));
       this.singleSliceLayout = plan.singleSliceLayout;
@@ -375,7 +412,7 @@ export class JsContainerEngine {
   }
   private decoderInfo() {
     const decoder = this.timeline!.decoder;
-    const track = (this.document ?? this.annexBStartup)!;
+    const track = this.track!;
     return { codec: track.codec,demuxBackend:track.kind,indexBackend:`js-${this.format}-packet-index`, decoder: decoder.kind, hardwareAcceleration: decoder.hardwareAcceleration,
       width: this.outputSize!.width, height: this.outputSize!.height, ...decoder.metadata?.() };
   }
@@ -396,7 +433,7 @@ export class JsContainerEngine {
     this.primed?.frame?.close(); this.primed = null;
     // A buffered decoder may need a drain to return the last verified picture.
     // A seek inside that coverage can finish even if the scanner is stalled.
-    const withinPrefix = this.annexBStartup && pts < this.index!.duration;
+    const withinPrefix = !this.indexComplete && pts < this.index!.firstPts + this.index!.duration;
     return this.timed(await this.timeline!.at(pts, recycle, !withinPrefix));
   }
   async next(pts: number, recycle?: ArrayBuffer) {
@@ -449,10 +486,8 @@ export class JsContainerEngine {
     return this.decoderInfo();
   }
   private setPlaybackReadAhead(enabled: boolean) {
-    // The progressive scanner owns its IO policy until it finishes. Startup
-    // playback has a separate reader; do not turn background indexing into
-    // speculative playback IO when its prefix becomes readable.
-    this.startupReader?.setPlaybackReadAhead(enabled && this.source === this.startupSource);
+    // The scan and the first frame share cached blocks. Keep speculative IO
+    // off until the scanner relinquishes the reader.
     this.reader.setPlaybackReadAhead(enabled && this.indexComplete);
   }
   close() {
@@ -463,10 +498,11 @@ export class JsContainerEngine {
     finally {
       this.timeline = undefined; this.document = undefined; this.index = undefined; this.statistics = undefined;this.prefix=undefined;
       this.controller.abort(); this.wakeIndex();
-      try { this.startupSource?.close(); this.source?.close(); } finally {
-        this.startupSource = this.source = undefined;
-        this.startupReader = undefined;
-        this.startup = this.published = undefined;
+      if (this.indexOrigin === 'client') this.resumeTs?.();
+      try { this.source?.close(); } finally {
+        this.source = undefined;
+        this.resumeTs = this.tsProgress = this.tsScan = undefined;
+        this.startup = undefined;
         this.annexBStartup = undefined;
         this.indexTask = undefined;
         this.reader.close();

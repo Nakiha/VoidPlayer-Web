@@ -111,6 +111,36 @@ export class RangeReader {
     this.serial = task.catch(() => {});
     return task;
   }
+  /** Combine small, disjoint local sample prefixes in one Blob read. HTTP
+   * continues to coalesce adjacent samples in the regular Range cache. */
+  async localSampleHeaders(offsets: number[], sizes: number[], first: number) {
+    if (!('file' in this.input)) return;
+    const signal = this.controller.signal, file = this.input.file;
+    const slices: Blob[] = [];
+    let length = 0;
+    try {
+      signal.throwIfAborted();
+      for (let i = first; i < Math.min(first + 64, offsets.length); i++) {
+        const at = offsets[i], n = Math.min(128, sizes[i]);
+        if (!Number.isSafeInteger(at) || !Number.isSafeInteger(n) || at < 0 || n < 0 || at + n > this.size)
+          throw new MediaOpenError('input', '媒体读取范围越界。');
+        slices.push(file.slice(at, at + n));
+        length += n;
+      }
+      const bytes = new Uint8Array(await new Blob(slices).arrayBuffer());
+      signal.throwIfAborted();
+      if (bytes.length !== length) throw new MediaOpenError('input', '文件读取被截断。');
+      let at = 0;
+      return slices.map(slice => {
+        const start = at;
+        at += slice.size;
+        return bytes.subarray(start, at);
+      });
+    } catch (error) {
+      if (error instanceof MediaOpenError) throw error;
+      throw new MediaOpenError('input', `读取媒体失败：${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
   /** Sparse fragment metadata must not fetch a 256 KiB payload block for each
    * moof header. Reuse already cached bytes, otherwise load only the requested
    * range with the same version, bounds and cancellation checks. */

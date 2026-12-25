@@ -143,7 +143,8 @@ export class HevcPictureOrder {
 /** Return a complete decode-index permutation only when every closed GOP has
  * unique contiguous POCs and the container omitted all composition offsets.
  * Unsupported syntax leaves existing routing intact; IO failures still throw. */
-export async function hevcDisplayOrder(reader: Pick<RangeReader, 'read'>, configs: Mp4Configurations,
+export async function hevcDisplayOrder(reader: Pick<RangeReader, 'read'> & Partial<Pick<RangeReader, 'localSampleHeaders' | 'readMetadata'>>,
+  configs: Mp4Configurations,
   progress?: () => void): Promise<number[] | null> {
   const { sampleOffsets: offsets, sampleSizes: sizes, compositionOffsets: ctts } = configs;
   if (configs.descriptions.length !== 1 || !offsets?.length || !sizes || !ctts || ctts.some(n => n !== 0)) return null;
@@ -158,13 +159,23 @@ export async function hevcDisplayOrder(reader: Pick<RangeReader, 'read'>, config
     for (const p of group) order.push(p.index);
     group.length = 0;
   };
+  let headers: Uint8Array[] | undefined;
   for (let i = 0; i < offsets.length; i++) {
-    if (i % 64 === 0) progress?.();
+    if (i % 64 === 0) {
+      progress?.();
+      headers = await reader.localSampleHeaders?.(offsets, sizes, i);
+    }
+    const prefix = headers?.[i % 64];
+    const read = (position: number, length: number) => {
+      const relative = position - offsets[i];
+      if (prefix && relative + length <= prefix.length) return prefix.subarray(relative, relative + length);
+      return prefix && reader.readMetadata ? reader.readMetadata(position, length) : reader.read(position, length);
+    };
     let at = offsets[i], end = at + sizes[i], picture: ReturnType<HevcPictureOrder['picture']> = null;
     let nals = 0;
     while (at < end) {
       if (++nals > 1024 || end - at < parser.lengthSize + 2) return null;
-      const head = await reader.read(at, parser.lengthSize + 2);
+      const head = await read(at, parser.lengthSize + 2);
       let length = 0;
       for (let j = 0; j < parser.lengthSize; j++) length = length * 256 + head[j];
       at += parser.lengthSize;
@@ -174,7 +185,7 @@ export async function hevcDisplayOrder(reader: Pick<RangeReader, 'read'>, config
       // Skip large SEI payloads and coded slice data without materializing them.
       const bytes = type <= 31 ? Math.min(length, 64) : [32, 33, 34].includes(type) ? length : 0;
       if (bytes > 65536) return null;
-      const nal = bytes ? await reader.read(at, bytes) : undefined;
+      const nal = bytes ? await read(at, bytes) : undefined;
       try {
         if (type <= 31) { const next = parser.picture(nal!); if (next) { if (picture) return null; picture = next; } }
         else if (nal) parser.parameterSet(nal);

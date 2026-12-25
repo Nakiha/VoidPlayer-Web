@@ -1,19 +1,56 @@
-import {MediaOpenError} from '../io/media-errors.ts';
-const error=(message:string):never=>{throw new MediaOpenError('container',`JS TS PES: ${message}`);};
-/** Reassemble one bounded physical PES without a decoder or shared cursor. */
-export async function readTsPesPayload(read:(at:number,n:number)=>Promise<Uint8Array>,start:number,end:number,pid:number,checkPsi:(bytes:Uint8Array)=>void){
-    const parts:Uint8Array[]=[];let total=0,first=true,counter:number|undefined,pesLength:number|undefined;
-    for(let base=start;base<end;base+=188*1024){const bytes=await read(base,Math.min(188*1024,end-base));checkPsi(bytes);
-      for(let at=0;at<bytes.length;at+=188){if(bytes[at]!==0x47)error('sync mismatch');if(((bytes[at+1]&31)*256+bytes[at+2])!==pid)continue;
-        const control=bytes[at+3]>>4&3;if(!control||bytes[at+1]&128||bytes[at+3]&192)error('invalid transport');
-        let p=at+4;if(control&2){const length=bytes[p++];if(p+length>at+188||length&&bytes[p]&128)error('invalid/discontinuous adaptation');p+=length;}
-        if(!(control&1)||p===at+188)continue;
-        const cc=bytes[at+3]&15;if(counter!==undefined&&cc!==(counter+1)%16)error('continuity gap');counter=cc;
-        if(first){if(!(bytes[at+1]&64)||p+9>at+188||bytes[p]||bytes[p+1]||bytes[p+2]!==1||bytes[p+3]<0xe0||bytes[p+3]>0xef||bytes[p+6]>>6!==2)error('invalid PES start');
-          const header=9+bytes[p+8],declared=bytes[p+4]*256+bytes[p+5];if(p+header>at+188)error('split PES header');if(declared){pesLength=declared+6-header;if(pesLength<0)error('invalid PES length');}p+=header;first=false;
-        }else if(bytes[at+1]&64)error('multiple PES in packet range');
-        const part=bytes.slice(p,at+188);total+=part.length;if(total>8*1024*1024)throw new MediaOpenError('resource','MPEG-2 PES payload budget');parts.push(part);
+import { MediaOpenError } from '../io/media-errors.ts';
+import { TsTransportScan, TsVideoTransport, type PesClock } from './ts-transport.ts';
+import type { TsPacketReader } from './ts-packet-source.ts';
+
+function error(message: string): never { throw new MediaOpenError('container', `JS TS PES: ${message}`); }
+
+/** The one-picture-per-PES adapters assemble only the current video payload.
+ * Copy video bytes as we go so sparse video cannot pin intervening transport blocks. */
+export async function* tsPesUnits(scan: TsTransportScan, read: TsPacketReader['read'], pid: number,
+  checkPsi: (bytes: Uint8Array) => void, offset = 0, recover = true) {
+  const video = new TsVideoTransport();
+  let start = -1, clock!: PesClock, declared: number | undefined, length = 0, base = offset;
+  let buffer = new Uint8Array(65536);
+  const unit = (end: number) => {
+    if (declared !== undefined && length !== declared) error('truncated PES payload');
+    return { start, end, clock, bytes: buffer.slice(0, length) };
+  };
+  for await (const block of scan.blocks(read, pid, checkPsi, offset, recover)) {
+    for (let at = 0; at < block.length; at += 188) {
+      let p = video.payload(block, at, pid);
+      if (p === undefined) continue;
+      if (block[at + 1] & 64) {
+        if (start >= 0) yield unit(base + at);
+        start = base + at;
+        clock = video.clock(block.subarray(p, at + 188));
+        const header = 9 + block[p + 8], size = block[p + 4] * 256 + block[p + 5];
+        if (p + header > at + 188) error('split PES header');
+        declared = size ? size + 6 - header : undefined;
+        if (declared !== undefined && declared < 0) error('invalid PES length');
+        p += header;
+        length = 0;
       }
+      if (start < 0) continue;
+      const next = length + at + 188 - p;
+      if (next > 8 * 1024 * 1024) throw new MediaOpenError('resource', 'MPEG-2 PES payload budget');
+      if (next > buffer.length) {
+        const larger = new Uint8Array(buffer.length * 2);
+        larger.set(buffer);
+        buffer = larger;
+      }
+      buffer.set(block.subarray(p, at + 188), length);
+      length = next;
     }
-    if(first||pesLength!==undefined&&pesLength!==total)error('truncated PES payload');const out=new Uint8Array(total);let at=0;for(const p of parts){out.set(p,at);at+=p.length;}return out;
+    base += block.length;
+  }
+  if (start >= 0) yield unit(scan.limit);
+}
+
+export async function readTsPesUnit(read: TsPacketReader['read'], start: number, end: number, pid: number, checkPsi: (bytes: Uint8Array) => void) {
+  if ((end - start) % 188) error('unaligned PES range');
+  for await (const unit of tsPesUnits(new TsTransportScan(end), read, pid, checkPsi, start, false)) {
+    if (unit.start !== start || unit.end !== end) error('invalid PES range');
+    return unit;
+  }
+  return error('missing PES payload');
 }

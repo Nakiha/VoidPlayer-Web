@@ -1,12 +1,13 @@
 import {abortableWait} from '../io/media-abort.ts';
 import {MediaOpenError} from '../io/media-errors.ts';
-import {TsCombinationNotMigrated,readTsPesClocks} from './ts-packet-source.ts';
+import {TsCombinationNotMigrated} from './ts-packet-source.ts';
 import type {TsPacketReader} from './ts-packet-source.ts';
 import {TS_PACKET_BUILD,parseTsPacketIndex} from '../indexing/ts-packet-index.ts';
 import type {TsPacketIndex,TsPacketRecord} from '../indexing/ts-packet-index.ts';
 import {staticTsPsi} from './ts-static-psi.ts';
 import {nalRanges} from '../codecs/nal-framing.ts';
-import {readTsPesPayload} from './ts-pes-payload.ts';
+import { TsTransportScan, withTsHead } from './ts-transport.ts';
+import { readTsPesUnit, tsPesUnits } from './ts-pes-payload.ts';
 import {sealJsIndex,isSealedJsIndex} from '../indexing/js-index-proof.ts';
 function fail(reason:string):never{throw new MediaOpenError('container',`JS broadcast TS: ${reason}`);}
 /** Preserve finite broadcast captures beginning mid-GOP with delayed PSI.
@@ -19,7 +20,6 @@ export class RecoveredHevcTsPacketSource {
  private reader:TsPacketReader;private version:string;private signal:AbortSignal;
  constructor(reader:TsPacketReader,version:string,signal:AbortSignal){this.reader=reader;this.version=version;this.signal=signal;signal.throwIfAborted();signal.addEventListener('abort',this.abort,{once:true});}
  private async read(at:number,n:number){this.signal.throwIfAborted();if(this.closed)fail('closed');if(!Number.isSafeInteger(at)||!Number.isSafeInteger(n)||at<0||n<0||n>32*1024*1024||at+n>this.reader.size)fail('read bounds');const b=await abortableWait(this.reader.read(at,n),this.signal);this.signal.throwIfAborted();if(b.length!==n)fail('short read');this.bytesRead+=n;if(this.indexing&&this.bytesRead>this.reader.size*4+32*1024*1024)throw new MediaOpenError('resource','Broadcast index IO budget');return b;}
- private async payload(start:number,end:number,pid:number){const b=await readTsPesPayload((at,n)=>this.read(at,n),start,end,pid,this.checkPsi!);this.packetsRead++;return b;}
  async open(cached?:unknown,progress?:(p:{packets:number;scannedBytes:number;totalBytes:number;bytesRead:number})=>void, serverPlayback = false):Promise<TsPacketIndex>{
   try{
    this.indexing=true;const prefix=await this.read(0,Math.min(1024*1024,this.reader.size));let offset=-1;
@@ -31,9 +31,12 @@ export class RecoveredHevcTsPacketSource {
    const restored=parseTsPacketIndex(cached,this.version,this.reader.size);
    if(restored&&isSealedJsIndex(restored)&&restored.codec==='hevc'&&restored.transportOffset===offset&&restored.exactPictureMapping===false){if(restored.pid!==pid)fail('source PID changed');this.index=restored;const first=await this.readUnit(0),parts=nalRanges('hevc',new Uint8Array([0,0,1]),first).filter(r=>[32,33,34].includes(first[r.offset]>>1&63)).flatMap(r=>[0,0,0,1,...first.subarray(r.offset,r.offset+r.size)]);if(parts.length!==restored.configuration.length||parts.some((b,i)=>b!==restored.configuration[i]))fail('configuration changed');this.indexReused=true;return restored;}
    if (serverPlayback) throw new MediaOpenError('input', '服务端 TS 播放索引与媒体不一致。');
-   const clocks=await readTsPesClocks({size,read:(at,n)=>this.read(offset+at,n),close(){}},pid,this.signal),entries=[...clocks],packets:TsPacketRecord[]=[];let configuration:Uint8Array|undefined;
-   for(let n=0;n<entries.length;n++){
-    const [position,timing]=entries[n],start=offset+position,limit=offset+(entries[n+1]?.[0]??size),bytes=await this.payload(start,limit,pid),ranges=nalRanges('hevc',new Uint8Array([0,0,1]),bytes);
+   const packets: TsPacketRecord[] = [];
+   let configuration: Uint8Array | undefined;
+   const read = withTsHead((at, n) => this.read(at, n), prefix);
+   for await (const { start, end: limit, clock: timing, bytes } of tsPesUnits(new TsTransportScan(end), read, pid, this.checkPsi, offset, false)) {
+    this.packetsRead++;
+    const ranges = nalRanges('hevc', new Uint8Array([0, 0, 1]), bytes);
     const vcl=ranges.filter(r=>(bytes[r.offset]>>1&63)<32),key=vcl.some(r=>{const type=bytes[r.offset]>>1&63;return type>=16&&type<=23;});
     if(!vcl.length||vcl.some(r=>r.size<3)||vcl.filter(r=>bytes[r.offset+2]&128).length!==1)throw new TsCombinationNotMigrated('broadcast recovery needs one HEVC picture per PES');
     if(!configuration){
@@ -50,6 +53,14 @@ export class RecoveredHevcTsPacketSource {
    this.index=sealJsIndex<TsPacketIndex>({schema:2,kind:'js-ts-packets',build:TS_PACKET_BUILD,sourceVersion:this.version,size:this.reader.size,streamKey:'video:0',pid,codec:'hevc',configuration:[...configuration],exactPictureMapping:false,recovery:'hevc-late-psi',transportOffset:offset,packets,completeness:{state:'complete',packets:packets.length},...(end<this.reader.size?{indexIntegrity:'prefix' as const,indexTruncatedAt:end,transportLimit:end}:{})});return this.index;
   }catch(e){this.close();throw e;}finally{this.indexing=false;}
  }
- async readUnit(au:number){const p=this.index?.packets[au];if(!p||!Number.isSafeInteger(au))fail('packet outside recovered prefix');const bytes=await this.payload(p.locator,p.transportEnd!,this.index!.pid);if(bytes.length!==p.size)fail('payload changed');const raw=(await readTsPesClocks({size:188,read:()=>this.read(p.pesOffset!,188),close(){}},this.index!.pid,this.signal)).get(0);if(raw?.pts!==p.timing.pts||raw?.dts!==p.timing.dts)fail('source clocks changed');return bytes;}
+ async readUnit(au: number) {
+   const p = this.index?.packets[au];
+   if (!p || !Number.isSafeInteger(au)) fail('packet outside recovered prefix');
+   const { bytes, clock } = await readTsPesUnit((at, n) => this.read(at, n), p.locator, p.transportEnd!, this.index!.pid, this.checkPsi!);
+   this.packetsRead++;
+   if (bytes.length !== p.size) fail('payload changed');
+   if (clock.pts !== p.timing.pts || clock.dts !== p.timing.dts) fail('source clocks changed');
+   return bytes;
+ }
  close(){if(this.closed)return;this.closed=true;this.signal.removeEventListener('abort',this.abort);this.index=undefined;this.reader.close();}
 }

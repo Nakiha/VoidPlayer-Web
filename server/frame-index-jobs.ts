@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { AdminError } from './admin-error.ts';
 import { closeResources } from './shutdown.ts';
 import { mediaIndexIdentityKey } from '../shared/media/indexing/media-index-identity.ts';
+import type { TsPlaybackBatch } from '../shared/media/indexing/ts-packet-index.ts';
 import type { MediaIndexIdentity } from '../shared/media/indexing/media-index-identity.ts';
 import type { FrameIndexOperation, FrameIndexCallArgs, FrameIndexResult, FrameIndexResponse, FrameIndexBuildRequest, FrameIndexBuildInput } from './frame-index-protocol.ts';
 
@@ -37,7 +38,9 @@ export function frameIndexBuildPolicy(env: NodeJS.ProcessEnv = process.env): Fra
   if (policy.absoluteTimeoutMs <= policy.idleTimeoutMs) throw new Error('VOIDPLAYER_INDEX_ABSOLUTE_TIMEOUT_MS must exceed the idle timeout.');
   return policy;
 }
-type IndexBuildProgress = { phase: 'scan'; packets: number; scannedBytes: number; totalBytes: number; bytesRead?: number };
+type IndexBuildProgress = {
+  phase: 'scan'; packets: number; scannedBytes: number; totalBytes: number; bytesRead?: number; tsBatch?: TsPlaybackBatch;
+};
 type ProgressListener = (progress: IndexBuildProgress) => void;
 type BuildUpdateListener = () => void;
 type QueuedBuild = {
@@ -51,6 +54,7 @@ type QueuedBuild = {
   buildId: string;
   policy: FrameIndexBuildPolicy;
   latestProgress?: IndexBuildProgress;
+  tsStartup?: TsPlaybackBatch;
 };
 
 /** Cache I/O and bounded, identity-deduplicated media-index builds use separate
@@ -199,7 +203,9 @@ export class FrameIndexJobs {
     if (options.onUpdate) job.updateListeners.add(options.onUpdate);
     if (options.onProgress) {
       job.listeners.add(options.onProgress);
-      if (job.latestProgress) options.onProgress(job.latestProgress);
+      // POST and GET are separate. Preserve the first verified group for a
+      // late join even if subsequent progress already replaced the event.
+      if (job.latestProgress) options.onProgress(job.tsStartup ? { ...job.latestProgress, tsBatch: job.tsStartup } : job.latestProgress);
     }
     return {buildId:job.buildId,promise:job.promise,unsubscribe:() => {
       if (options.onUpdate) job.updateListeners.delete(options.onUpdate);
@@ -254,6 +260,7 @@ export class FrameIndexJobs {
   }
 
   private notifyBuildProgress(job: QueuedBuild, progress: IndexBuildProgress) {
+    if (progress.tsBatch?.packets[0]?.au === 0) job.tsStartup = progress.tsBatch;
     job.latestProgress = progress;
     for (const listener of job.listeners) {
       try { listener(progress); } catch {}

@@ -8,9 +8,9 @@ import { scanFlv } from '../shared/media/containers/flv-demux.ts';
 import { matroskaFfv1Configuration, matroskaStructure } from '../shared/media/containers/matroska-clocks.ts';
 import type { PacketCodecParameters } from '../shared/media/containers/matroska-clocks.ts';
 import { readVvcConfig, readMp4Configurations } from '../shared/media/containers/mp4-config.ts';
-import { readTsPesClocks } from '../shared/media/containers/ts-packet-source.ts';
+import { TsTransportScan, withTsHead } from '../shared/media/containers/ts-transport.ts';
 import { staticTsPsi } from '../shared/media/containers/ts-static-psi.ts';
-import { readTsPesPayload } from '../shared/media/containers/ts-pes-payload.ts';
+import { tsPesUnits } from '../shared/media/containers/ts-pes-payload.ts';
 import { readWasmFrame } from '../shared/wasm/frame.ts';
 import { hdrTransfer } from '../shared/color/hdr-policy.ts';
 import { resolveYuvColor } from '../shared/color/yuv-color.ts';
@@ -102,17 +102,15 @@ export async function decodeCover({core,heap}:Awaited<ReturnType<typeof loadServ
         part=next;
       }
     } else {
-      const psi=format==='mpegts' && read(0,1)[0]===0x47 ? staticTsPsi(read(0,Math.min(size,188*348))) : undefined;
-      if (psi?.videoStreams.length===1 && psi.videoStreams[0].type===2) {
-        const {pid}=psi.videoStreams[0];
-        const clocks=[...await readTsPesClocks(reader,pid,new AbortController().signal,undefined,32)];
-        configure('mpeg2video',new Uint8Array());
-        const complete=clocks.length===32?31:clocks.length;
-        for (let i=0;i<complete && !ready;i++) {
-          const [start,clock]=clocks[i], end=clocks[i+1]?.[0]??size;
-          if (clock.pts===null) throw new Error('Missing MPEG-2 cover timestamp');
-          submit(await readTsPesPayload(reader.read,start,end,pid,psi),Math.round(clock.pts*1e6/90000),
-            clock.dts===null?null:Math.round(clock.dts*1e6/90000),i===0);
+      const head = format === 'mpegts' ? read(0, Math.min(size, 188 * 348)) : undefined;
+      const psi = head?.[0] === 0x47 ? staticTsPsi(head) : undefined;
+      if (head && psi?.videoStreams.length === 1 && psi.videoStreams[0].type === 2) {
+        const { pid } = psi.videoStreams[0];
+        configure('mpeg2video', new Uint8Array());
+        for await (const { bytes, clock } of tsPesUnits(new TsTransportScan(size), withTsHead(reader.read, head), pid, psi, 0, false)) {
+          if (clock.pts === null) throw new Error('Missing MPEG-2 cover timestamp');
+          submit(bytes, Math.round(clock.pts * 1e6 / 90000), clock.dts === null ? null : Math.round(clock.dts * 1e6 / 90000), packets === 0);
+          if (ready || packets >= 31) break;
         }
       } else {
         media=new Input({source:new CustomSource({getSize:()=>size,read:(a,b)=>read(a,b-a),maxCacheSize:1024*1024}),

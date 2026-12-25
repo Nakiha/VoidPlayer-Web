@@ -79,6 +79,7 @@ const sharedWebGlobals = new Set([
   'DecompressionStream',
   'DOMException',
   'Response',
+  'ReadableStream',
   'TextDecoder',
   'TextEncoder',
   'URL',

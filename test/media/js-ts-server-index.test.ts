@@ -10,7 +10,7 @@ import {FrameIndexJobs} from '../../server/frame-index-jobs.ts';
 import { MediaLibraryIndex, fileVersion } from '../../server/library.ts';
 import { createMediaServer } from '../../server/app.ts';
 import { TsPacketSource } from '../../shared/media/containers/ts-packet-source.ts';
-import { parseTsPacketIndex } from '../../shared/media/indexing/ts-packet-index.ts';
+import { parseTsPacketIndex, parseTsPlaybackBatch, tsPlaybackBatches, type TsPlaybackBatch } from '../../shared/media/indexing/ts-packet-index.ts';
 import { JS_TS_MEDIA_INDEX_IDENTITY, parseMediaIndexIdentity } from '../../shared/media/indexing/media-index-identity.ts';
 import { MediaIndexClient } from '../../src/media/indexing/media-index-client.ts';
 import { prepareFrameIndex } from '../../server/frame-index-store.ts';
@@ -24,12 +24,39 @@ test('JS disk and independent Blob indexes match with source/file-version checks
   try {
     await writeFile(file, bytes);
     const version = fileVersion(await stat(file));
-    const disk = await buildJsTsIndexDocument(file,bytes.length,version,sourceVersion);
-    assert.deepEqual(disk.document, await blob.open());
+    const batches: TsPlaybackBatch[] = [];
+    let scanned = 0;
+    const disk = await buildJsTsIndexDocument(file, bytes.length, version, sourceVersion, progress => {
+      assert.ok(progress.scannedBytes >= scanned);
+      scanned = progress.scannedBytes;
+      if (!progress.tsBatch) return;
+      if (!batches.length) assert.ok(scanned < bytes.length / 2, 'first playable packet is emitted during the scan');
+      batches.push(progress.tsBatch);
+    });
+    const [first, next] = batches;
+    assert.equal(first.packets.length, 1);
+    assert.equal(parseTsPlaybackBatch(first, sourceVersion, bytes.length), first);
+    assert.equal(parseTsPlaybackBatch(next, sourceVersion, bytes.length, first), next);
+    assert.equal(parseTsPlaybackBatch(first, 'other', bytes.length), undefined);
+    assert.equal(parseTsPlaybackBatch(next, sourceVersion, bytes.length), undefined, 'missing first batch');
+    assert.equal(parseTsPlaybackBatch(first, sourceVersion, bytes.length, first), undefined, 'duplicate batch');
+    assert.equal(parseTsPlaybackBatch({ ...next, nextPtsUs: next.packets[0].ptsUs }, sourceVersion, bytes.length, first), undefined);
+    assert.equal(parseTsPacketIndex(first, sourceVersion, bytes.length), undefined, 'progress cannot mint a complete index');
+    const complete = await blob.open();
+    assert.deepEqual(disk.document, complete);
+    const packets = complete.packets.slice(0, 570);
+    const chunks = [...tsPlaybackBatches({ ...first, packets, nextPtsUs: complete.packets[570].ptsUs }, 1, sourceVersion)];
+    assert.equal(chunks.length, 3);
+    const received = { ...first, packets: [...first.packets] };
+    for (const chunk of chunks) {
+      assert.equal(parseTsPlaybackBatch(chunk, sourceVersion, bytes.length, received), chunk);
+      received.packets.push(...chunk.packets);
+      received.nextPtsUs = chunk.nextPtsUs;
+    }
+    assert.deepEqual(received.packets, packets);
     assert.equal(disk.profile.scanMode, 'js-ts-packets');
     assert.ok(disk.profile.diskReadBytes > 0); assert.ok(disk.profile.diskReadCalls > 0);
-    assert.ok(disk.profile.diskReadCalls < 100, 'two bounded block-cache passes avoid a syscall per TS packet');
-    assert.ok(disk.profile.diskReadBytes <= bytes.length * 3, 'bounded actual disk IO is reported independently from logical adapter reads');
+    assert.equal(disk.profile.diskReadBytes, bytes.length, 'cold transport indexing reads each disk block once');
     await assert.rejects(buildJsTsIndexDocument(file,bytes.length,'old-version',sourceVersion),/改变/);
     await assert.rejects(buildJsTsIndexDocument(file,bytes.length,version,sourceVersion,progress=>{
       if (progress.scannedBytes === 0) appendFileSync(file,new Uint8Array([0]));
@@ -120,7 +147,7 @@ test('real slowly advancing JS reads keep the shared worker alive; an unresolved
   let short:Uint8Array;
   try {const index=await reference.open();short=bytes.subarray(0,index.packets[2].pesOffset!);}finally{reference.close();}
   const file=path.join(directory,'short.ts');await writeFile(file,short);
-  const jobs=(stall:boolean)=>new FrameIndexJobs(path.join(directory,'unused.sqlite'),path.join(directory,'missing-core'),()=>new Worker(new URL('../helpers/js-ts-build-worker.ts',import.meta.url),{workerData:{delayMs:2,stall}}));
+  const jobs=(stall:boolean)=>new FrameIndexJobs(path.join(directory,'unused.sqlite'),path.join(directory,'missing-core'),()=>new Worker(new URL('../helpers/js-ts-build-worker.ts',import.meta.url),{workerData:{delayMs:350,stall}}));
   const advancing=jobs(false),stalled=jobs(true);
   const request={id:'progress-source',version:'file-version',size:short.length,filePath:file,epoch:0,identity:JS_TS_MEDIA_INDEX_IDENTITY};
   const policy={idleTimeoutMs:1000,absoluteTimeoutMs:15000};

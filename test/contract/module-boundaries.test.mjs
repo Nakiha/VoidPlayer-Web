@@ -133,10 +133,11 @@ test('static runtime cycles fail with their complete path, while type and Worker
   );
 });
 test('shared portable globals exclude Worker, storage and codec constructors without rejecting shadowed names', () => {
-  for (const name of ['indexedDB', 'VideoFrame', 'Worker', 'self', 'postMessage'])
+  for (const name of ['indexedDB', 'VideoFrame', 'Worker', 'self', 'postMessage', 'FileReaderSync'])
     project({ 'shared/a.ts': `export const value = ${name};` }, (root) =>
       assert.throws(() => checkModuleBoundaries(root), /shared code uses host global/),
     );
+  project({ 'shared/a.ts': 'export const bytes = new ReadableStream<Uint8Array>();' }, root => checkModuleBoundaries(root));
   project({ 'shared/a.ts': 'const self=1;export const value=self;' }, (root) => assert.doesNotThrow(() => checkModuleBoundaries(root)));
 });
 

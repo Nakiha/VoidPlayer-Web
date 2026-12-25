@@ -3,14 +3,14 @@ import type { JsPacketFormat } from '../shared/media/containers/matroska-packet-
 import {TsContainerPacketSource} from '../shared/media/containers/mpeg2-ts-packet-source.ts';
 import { openVersionedInput, type MediaInput } from './versioned-input.ts';
 import {MatroskaPacketSource} from '../shared/media/containers/matroska-packet-source.ts';
-import { TsPacketSource } from '../shared/media/containers/ts-packet-source.ts';
+import { TS_STARTUP_BYTES, tsPlaybackBatches, type TsPlaybackBatch } from '../shared/media/indexing/ts-packet-index.ts';
 import type { TsPacketReader } from '../shared/media/containers/ts-packet-source.ts';
 import { AdminError } from './admin-error.ts';
 import type { MediaIndexScanProgress } from '../shared/media/indexing/media-index-types.ts';
 
 /** Disk indexing owns no decoder/core; the client and server use the same parser. */
 export async function buildJsTsIndexDocument(input: MediaInput, size: number, version: string, sourceVersion: string,
-  onProgress?: (data: MediaIndexScanProgress) => void, signal = new AbortController().signal, format:JsPacketFormat='ts') {
+  onProgress?: (data: MediaIndexScanProgress & { tsBatch?: TsPlaybackBatch }) => void, signal = new AbortController().signal, format:JsPacketFormat='ts') {
   const started = performance.now(), cpu = process.cpuUsage(), handle = await openVersionedInput(input,size,version,false,signal);
   let readCalls = 0, readBytes = 0, closed = false;
   const blocks = new Map<number, Uint8Array>(), blockBytes = 1024 * 1024;
@@ -40,13 +40,27 @@ export async function buildJsTsIndexDocument(input: MediaInput, size: number, ve
     },
     close() { closed = true; blocks.clear(); },
   };
-  let source: TsPacketSource | TsContainerPacketSource | MatroskaPacketSource | AnnexBPacketSource | undefined;
+  let source: TsContainerPacketSource | MatroskaPacketSource | AnnexBPacketSource | undefined;
   try {
     await handle.verify();
     const Source = format === 'ts' ? TsContainerPacketSource : format === 'matroska' ? MatroskaPacketSource : AnnexBPacketSource;
     source = new Source(reader, sourceVersion, signal);
     onProgress?.({ packets: 0, scannedBytes: 0, totalBytes: size });
-    const document = await source.open(undefined,onProgress);
+    let published = 0, stopped = false;
+    const streaming = source instanceof TsContainerPacketSource && size > TS_STARTUP_BYTES ? source : undefined;
+    const document = streaming && onProgress
+      ? await streaming.open(undefined, onProgress, false, async prefix => {
+        const count = prefix.packets.length;
+        // Avoid one worker message per frame for all-intra media.
+        if (stopped || published > 1 && count - published < 8) return;
+        if (!published) await handle.verify();
+        for (const tsBatch of tsPlaybackBatches(prefix, published, sourceVersion)) {
+          onProgress({ ...streaming.scanProgress, tsBatch });
+          published += tsBatch.packets.length;
+        }
+        stopped = published < count;
+      })
+      : await source.open(undefined, onProgress);
     await handle.verify();
     onProgress?.({ packets: document.packets.length, scannedBytes: size, totalBytes: size });
     const used = process.cpuUsage(cpu);

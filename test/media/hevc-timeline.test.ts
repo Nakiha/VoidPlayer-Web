@@ -14,7 +14,14 @@ test('HEVC recovery agrees with native FFmpeg picture order and preserves every 
   const bytes = await readFile(new URL('../../fixtures/video/h265_10s_1920x1080.mp4',import.meta.url));
   const oracle = JSON.parse(await readFile(new URL('../hevc-order-reference.json',import.meta.url),'utf8'));
   assert.equal(hash(bytes),oracle.sha256);
-  const blob = new Blob([bytes]), reader = new RangeReader({file:blob});
+  let readBytes = 0;
+  class CountingBlob extends Blob {
+    override slice(start = 0, end = this.size) {
+      readBytes += end - start;
+      return super.slice(start, end);
+    }
+  }
+  const blob = new CountingBlob([bytes]), reader = new RangeReader({file:blob});
   const input = new Input({source:new BlobSource(blob),formats:ALL_FORMATS});
   const track = (await input.getPrimaryVideoTrack())!;
   const configs = await readMp4Configurations(reader,track.id);
@@ -37,7 +44,9 @@ test('HEVC recovery agrees with native FFmpeg picture order and preserves every 
   assert.equal(reference.length,600);
   const engine=new Mp4Engine({file:blob});
   try {
+    readBytes = 0;
     const init=await engine.open(glue,wasm);
+    assert.ok(readBytes < bytes.length / 4, 'sparse HEVC POC headers do not pull a media block per sample');
     assert.equal(init.timelineSource,'hevc-poc');
     const first=await engine.at(init.firstPtsUs);
     assert.equal(hash(new Uint8Array(first.pixels!)),reference[0]);

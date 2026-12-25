@@ -86,6 +86,7 @@ export async function handleFrameIndexRoute(library: RouteContext['library'], re
               indexStreamTimer = setTimeout(() => res.destroy(), INDEX_STREAM_LEASE_MS);
               await writeMediaIndexEvent(res, {
                 type: 'manifest', protocol: 1, epoch, kind, state: 'building',
+                ...(kind === 'js-ts' ? { buildId: pending.buildId } : {}),
                 batchBytes: INDEX_STREAM_BATCH_BYTES,
               });
             }

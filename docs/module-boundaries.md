@@ -6,7 +6,7 @@
 - `media`、`analysis`、`session` 不导入 UI、管理面板或应用入口；`media`、`analysis` 也不反向依赖 session 或具体 presenter。服务客户端继续禁止依赖 UI。既有解码路由 facade 和码流契约方向检查保留。
 - 所有静态可解析的运行时 import、re-export、require、字面量动态 import 组成有向图，循环报告完整路径。纯类型边与 Worker/资产 URL 不属于同一执行上下文，不参与循环；混合类型/值导入仍参与。计算型加载沿原来的逐文件登记，不能通过动态拼接绕过宿主检查。
 
-环境分别编译：`check:shared` 使用 ES2023 与标准 Web API 类型，`types: []`；边界检查按实际解析到的全局声明收紧到 `sharedWebGlobals` 白名单。URL、字节编码、Abort、计时、fetch、压缩流、crypto、Blob 和 structuredClone 等可移植 API 可用；`VideoDecoderConfig` 仅为描述数据的类型。DOM 页面、Worker 宿主、存储和 codec 构造器不可用，局部同名变量不误报。Node 的 process/Buffer 等由独立编译拒绝。
+环境分别编译：`check:shared` 使用 ES2023 与标准 Web API 类型，`types: []`；边界检查按实际解析到的全局声明收紧到 `sharedWebGlobals` 白名单。URL、字节编码、Abort、计时、fetch、压缩流、ReadableStream、crypto、Blob 和 structuredClone 等可移植 API 可用；`VideoDecoderConfig` 仅为描述数据的类型。DOM 页面、Worker 宿主、存储和 codec 构造器不可用，局部同名变量不误报。Node 的 process/Buffer 等由独立编译拒绝。TS 解封装用标准 ReadableStream 按需传递已校验的字节块，文件和网络 IO 仍由调用方的 reader 提供。共享层不使用 FileReaderSync 等宿主专有的读取器。
 
 `check:environments` 分别使用 `tsconfig.browser.json`（DOM + vite/client，无 Node 类型）和 `tsconfig.server.json`（ES2023 + Node，无页面 DOM）。整个项目另保留编译以覆盖测试。`erasableSyntaxOnly` 拒绝 Node strip-only 不支持的参数属性等语法，避免“tsc 通过但 Node 无法加载”。
 

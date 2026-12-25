@@ -17,7 +17,7 @@ import { openJsTsAnalysisInput } from '../../shared/analysis/bitstream/js-ts-inp
 import { analyzePicture } from '../../shared/analysis/bitstream/runner.ts';
 import { JsContainerEngine } from '../../src/media/decoding/js-container-engine.ts';
 
-test('progressive local TS prefetch follows the playback reader and preserves the background scan policy', { timeout: 60000 }, async t => {
+test('progressive local TS pauses before the next GOP, resumes in place and prefetches after scanning', { timeout: 60000 }, async t => {
   const bytes = execFileSync('ffmpeg', ['-v','error','-f','lavfi','-i','testsrc2=size=640x360:rate=25','-t','4',
     '-c:v','libx264','-preset','ultrafast','-g','12','-bf','0','-b:v','32M','-minrate','32M','-maxrate','32M','-bufsize','32M',
     '-x264-params','nal-hrd=cbr:filler=1','-f','mpegts','pipe:1'], { maxBuffer: 32 * 1024 ** 2 });
@@ -28,20 +28,198 @@ test('progressive local TS prefetch follows the playback reader and preserves th
     const core = new URL('../../public/vendor/voidplayer-core/', import.meta.url);
     const init = await engine.open(new URL('voidplayer-core.js',core).href, await readFile(new URL('voidplayer-core.wasm',core)), true);
     assert.equal(init.indexState, 'building', 'exercise the actual bounded startup path');
-    let frame = await engine.at(init.firstPtsUs);
-    for (let i = 1; i < init.times.length; i++) {
-      const pts = frame.pts; frame.frame?.close();
-      frame = (await engine.next(pts))!; assert.ok(frame);
-    }
-    assert.ok(reads.some(read => read.end - read.start > 256 * 1024), 'startup playback prefetches on its own reader');
-    const scanned = reads.length, completing = engine.completeIndex();
-    const pts = frame.pts; frame.frame?.close();
-    frame = (await engine.next(pts))!; assert.ok(frame);
-    await completing;
-    frame.frame?.close();
-    assert.ok(reads.slice(scanned).every(read => read.end - read.start <= 256 * 1024), 'the background index retains demand-only IO');
+    assert.equal(init.times.length, 1, 'no closed GOP scan required for first presentation');
+    assert.equal(engine.packetIndex, undefined, 'an intermediate timeline is not a complete analysis document');
+    const first = await engine.at(init.firstPtsUs);
+    first.frame?.close();
+    assert.ok(reads.at(-1)!.end < bytes.length / 4);
+    const coverage: number[] = [];
+    const timing = await engine.completeIndex(data => { if (data.durationUs !== undefined) coverage.push(data.durationUs); });
+    assert.equal(timing.times.length, 100);
     assert.equal(engine.indexComplete, true);
+    assert.ok(coverage.some(us => us > init.durationUs && us < timing.durationUs), 'a later closed group became playable before EOF');
+    let at = 0;
+    for (const read of reads) {
+      assert.equal(read.start, at, 'no rewind or separate startup scan');
+      assert.ok(read.end - read.start <= 256 * 1024, 'background scanning is demand-only');
+      at = read.end;
+    }
+    assert.equal(at, file.size);
+    const scanned = reads.length;
+    const next = await engine.next(first.pts);
+    assert.equal(next?.pts, first.pts + timing.times[1]);
+    next?.frame?.close();
+    assert.ok(reads.slice(scanned).some(r => r.end - r.start > 256 * 1024), 'sequential playback enables prefetch');
   } finally { engine.close(); }
+});
+
+for (const name of ['ts-analysis/h264-padded-long.ts', 'video/mpeg2_10s_1280x720.ts']) {
+  test(`TS ${name} can display and advance while the tail is blocked`, { timeout: 30000 }, async () => {
+    const bytes = await readFile('fixtures/' + name);
+    let release!: () => void, held!: () => void, furthest = 0;
+    const blocked = new Promise<void>(resolve => { release = resolve; });
+    const requested = new Promise<void>(resolve => { held = resolve; });
+    class SlowBlob extends Blob {
+      override slice(start = 0, end = this.size) {
+        furthest = Math.max(furthest, end);
+        const result = super.slice(start, end), read = result.arrayBuffer.bind(result);
+        if (start > this.size / 4) result.arrayBuffer = async () => { held(); await blocked; return read(); };
+        return result;
+      }
+    }
+    const file = new SlowBlob([bytes]), engine = new JsContainerEngine({ file }, name, { persistent: true });
+    const core = new URL('../../public/vendor/voidplayer-core/', import.meta.url);
+    let completion: ReturnType<typeof engine.completeIndex> | undefined, successor: ReturnType<typeof engine.next> | undefined;
+    try {
+      const init = await engine.open(new URL('voidplayer-core.js', core).href, await readFile(new URL('voidplayer-core.wasm', core)));
+      assert.equal(init.indexState, 'building');
+      const first = await engine.at(init.firstPtsUs);
+      assert.ok(first.pixels);
+      assert.equal(first.packetPicture, undefined);
+      first.frame?.close();
+      assert.ok(furthest <= 4 * 1024 * 1024);
+      const waiting = new Promise<void>(resolve => { engine.onIndexWaiting = value => { if (value) resolve(); }; });
+      successor = engine.next(first.pts);
+      await waiting;
+      completion = engine.completeIndex();
+      await requested;
+      const next = await successor;
+      assert.ok(next && next.pts > first.pts);
+      next.frame?.close();
+      assert.equal(engine.indexComplete, false);
+      release();
+      const timing = await completion;
+      assert.equal(timing.times.length, 600);
+      assert.equal(timing.firstPtsUs, init.firstPtsUs);
+      assert.equal(timing.times[1], next.pts - first.pts);
+      const again = await engine.at(first.pts);
+      assert.equal(again.pts, first.pts);
+      again.frame?.close();
+    } finally {
+      release();
+      engine.close();
+      await Promise.allSettled([completion, successor]);
+    }
+  });
+}
+
+test('direct TS URL preserves a late Range failure and keeps the primed picture readable', { timeout: 15000 }, async () => {
+  const { createServer } = await import('node:http');
+  const bytes = await readFile('fixtures/ts-analysis/h264-static.ts');
+  let rejected = 0;
+  const server = createServer((req, res) => {
+    const [, a, b] = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range ?? '')!;
+    if (+a >= 4 * 1024 * 1024) {
+      rejected++;
+      res.writeHead(503).end();
+      return;
+    }
+    res.writeHead(206, { 'content-range': `bytes ${a}-${b}/${bytes.length}`, etag: '"stable"' }).end(bytes.subarray(+a, +b + 1));
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/video.ts`;
+  const engine = new JsContainerEngine({ url, size: bytes.length }, 'remote', { persistent: true });
+  try {
+    const core = new URL('../../public/vendor/voidplayer-core/', import.meta.url);
+    const init = await engine.open(new URL('voidplayer-core.js', core).href, await readFile(new URL('voidplayer-core.wasm', core)));
+    const first = await engine.at(init.firstPtsUs);
+    assert.ok(first.pixels);
+    first.frame?.close();
+    assert.equal(rejected, 0);
+    await assert.rejects(engine.completeIndex(), { stage: 'input', message: /503/ });
+    assert.equal(rejected, 1);
+    assert.equal(engine.packetIndex, undefined);
+    const again = await engine.at(first.pts);
+    assert.equal(again.pts, first.pts);
+    again.frame?.close();
+  } finally {
+    engine.close();
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
+
+test('MPEG-2 library cover stops at the first decoded picture before later transport damage', async () => {
+  const { loadServerPlaybackCore } = await import('../../server/playback-core.ts');
+  const { decodeCover } = await import('../../server/thumbnail-decode.ts');
+  const { fileVersion } = await import('../../server/file-stat.ts');
+  const { stat } = await import('node:fs/promises');
+  const filePath = resolve('fixtures/video/mpeg2_10s_1280x720.ts');
+  const core = await loadServerPlaybackCore(resolve('public/vendor/voidplayer-core'));
+  const cover = async (filePath: string) => decodeCover(core, { filePath, fingerprint: fileVersion(await stat(filePath)) });
+  const clean = await cover(filePath);
+  const dir = await mkdtemp(join(tmpdir(), 'vp-ts-cover-'));
+  try {
+    const bytes = await readFile(filePath);
+    bytes[188 * 3072] = 0;
+    const damaged = join(dir, 'tail.ts');
+    await writeFile(damaged, bytes);
+    const actual = await cover(damaged);
+    assert.equal(actual.sourcePtsUs, clean.sourcePtsUs);
+    assert.deepEqual(actual.bytes, clean.bytes);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('cold library TS presents and grows using server batches before the complete document arrives', { timeout: 30000 }, async t => {
+  const { MediaLibraryIndex } = await import('../../server/library.ts');
+  const { createMediaServer } = await import('../../server/app.ts');
+  const { ownLibraryIndexReference } = await import('../../src/media/indexing/library-index-reference.ts');
+  const { mkdir, copyFile } = await import('node:fs/promises');
+  const dir = await mkdtemp(join(tmpdir(), 'vp-ts-startup-')), root = join(dir, 'media');
+  await mkdir(root);
+  await copyFile('fixtures/ts-analysis/h264-static.ts', join(root, 'video.ts'));
+  const library = new MediaLibraryIndex([root], { database: join(dir, 'db'), watch: false });
+  const server = createMediaServer({ roots: [root], library, onLog() {} });
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  let release!: () => void, pending!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const atTransfer = new Promise<void>(resolve => { pending = resolve; });
+  const call = library.indexJobs.call.bind(library.indexJobs);
+  t.mock.method(library.indexJobs, 'call', async (...args: Parameters<typeof call>) => {
+    if (args[0] === 'get') { pending(); await gate; }
+    return Reflect.apply(call, library.indexJobs, args);
+  });
+  let engine: JsContainerEngine | undefined;
+  try {
+    await library.refresh();
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    Object.defineProperty(globalThis, 'location', { configurable: true, value: { origin, href: origin + '/' } });
+    const { id, version, size } = library.browse().entries[0];
+    const input = { url: `${origin}/api/media/${id}/content?v=${version}`, size, library: ownLibraryIndexReference(id, version!) };
+    engine = new JsContainerEngine(input, `${id}@${version}`, { persistent: true });
+    const core = new URL('../../public/vendor/voidplayer-core/', import.meta.url);
+    const init = await engine.open(new URL('voidplayer-core.js', core).href, await readFile(new URL('voidplayer-core.wasm', core)));
+    assert.equal(init.indexSource, 'server');
+    assert.equal(init.indexState, 'building');
+    assert.equal(init.jsIndexPacketsScanned, 0);
+    const first = await engine.at(init.firstPtsUs);
+    assert.ok(first.pixels);
+    first.frame?.close();
+    const completed = engine.completeIndex();
+    await atTransfer;
+    const next = await engine.next(first.pts);
+    assert.ok(next && next.pts > first.pts);
+    next.frame?.close();
+    assert.equal(engine.packetIndex, undefined);
+    release();
+    const timing = await completed;
+    assert.equal(timing.times.length, 600);
+    assert.equal(timing.jsIndexPacketsScanned, 0);
+    assert.equal(timing.firstPtsUs, first.pts);
+    const last = await engine.extract(599);
+    assert.ok(last.packetPicture);
+    last.frame?.close();
+  } finally {
+    release();
+    engine?.close();
+    if (previous) Object.defineProperty(globalThis, 'location', previous);
+    else Reflect.deleteProperty(globalThis, 'location');
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await library.close();
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test('real packet Worker TS engine drains, seeks and shares exact identity with independent codec analysis without container WASM', async () => {

@@ -1,6 +1,10 @@
 import { abortableWait } from '../io/media-abort.ts';
-import { CustomSource, EncodedPacketSink, Input, MPEG_TS } from 'mediabunny';
+import { CustomSource, EncodedPacketSink, Input, MPEG_TS, ReadableStreamSource } from 'mediabunny';
 import type { EncodedPacket } from 'mediabunny';
+import { staticTsPsi, TsCombinationNotMigrated } from './ts-static-psi.ts';
+import { TsTransportScan, TsVideoTransport, withTsHead, type PesClock } from './ts-transport.ts';
+export { readTsPesClocks } from './ts-transport.ts';
+export { TsCombinationNotMigrated } from './ts-static-psi.ts';
 import { MediaOpenError } from '../io/media-errors.ts';
 import { inspectPacketPicture } from '../codecs/packet-picture.ts';
 import { isAnnexB, nalRanges } from '../codecs/nal-framing.ts';
@@ -10,9 +14,9 @@ import {HevcPictureOrder,UnsupportedHevcPictureStructure} from '../codecs/hevc-t
 import {hevcFieldPictures} from '../codecs/hevc-geometry.ts';
 
 import { TS_PACKET_BUILD, parseTsPacketIndex } from '../indexing/ts-packet-index.ts';
-import type { TsPacketIndex, TsPacketRecord } from '../indexing/ts-packet-index.ts';
+import type { TsPacketIndex, TsPacketRecord, TsPlaybackPrefix } from '../indexing/ts-packet-index.ts';
 export { TS_PACKET_BUILD, parseTsPacketIndex, tsPictureStream } from '../indexing/ts-packet-index.ts';
-export type { TsPacketIndex, TsPacketRecord } from '../indexing/ts-packet-index.ts';
+export type { TsPacketIndex, TsPacketRecord, TsPlaybackPrefix } from '../indexing/ts-packet-index.ts';
 
 export interface TsPacketReader {
   readonly size: number;
@@ -63,68 +67,24 @@ export function retainVerifiedTsIndex(index: TsPacketIndex): TsPacketIndex | und
 export class TsSourceChangedError extends MediaOpenError {
   constructor() { super('input', 'JS TS: source changed after complete index verification'); }
 }
-/** A declared combination outside this migration stage. Corruption, IO,
- * clocks, cancellation and resource failures never use this classification. */
-export class TsCombinationNotMigrated extends MediaOpenError {
-  constructor(reason: string) { super('container', `JS TS: ${reason}`); }
-}
-
 function fail(message: string): never { throw new MediaOpenError('container', `JS TS: ${message}`); }
 const equal = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((value, i) => value === b[i]);
-const ticks = (b: Uint8Array, at: number, prefix: number): number => {
-  if (at + 5 > b.length || b[at] >> 4 !== prefix || !(b[at] & 1) || !(b[at + 2] & 1) || !(b[at + 4] & 1)) fail('invalid PES clock markers');
-  return ((b[at] >> 1) & 7) * 2 ** 30 + b[at + 1] * 2 ** 22 + (b[at + 2] >> 1) * 2 ** 15 + b[at + 3] * 128 + (b[at + 4] >> 1);
-};
-
-/** Raw-clock supplement only. Mediabunny still owns PSI, PES payload reassembly,
- * AU demux and packet seeking. This first admission is finite 188-byte TS. */
-export async function readTsPesClocks(reader: TsPacketReader, pid: number, signal: AbortSignal, scanned?: (bytes: number) => void, stopAfter?:number) {
-  if (reader.size % 188) fail('truncated or non-188-byte transport');
-  const clocks = new Map<number, { pts: number | null; dts: number | null }>();
-  let previousCounter: number | undefined;
-  try {
-  for (let start = 0; start < reader.size; start += 188 * 1024) {
-    signal.throwIfAborted();
-    const block = await reader.read(start, Math.min(188 * 1024, reader.size - start));
-    signal.throwIfAborted();
-    for (let at = 0; at < block.length; at += 188) {
-      if (block[at] !== 0x47) fail('transport sync mismatch');
-      if (((block[at + 1] & 31) * 256 + block[at + 2]) !== pid) continue;
-      if (block[at + 1] & 0x80 || block[at + 3] & 0xc0) fail('errored or scrambled video transport');
-      const control = (block[at + 3] >> 4) & 3;
-      if (!control) fail('invalid transport adaptation control');
-      let payload = at + 4;
-      if (control & 2) {
-        const length = block[payload];
-        if (payload + 1 + length > at + 188) fail('invalid transport adaptation length');
-        if (length && block[payload + 1] & 0x80) fail('transport discontinuity is outside static admission');
-        payload += length + 1;
-      }
-      if (!(control & 1) || payload === at + 188) continue;
-      const counter = block[at + 3] & 15;
-      if (previousCounter !== undefined && counter !== (previousCounter + 1) % 16) fail('video transport continuity gap');
-      previousCounter = counter;
-      if (!(block[at + 1] & 0x40)) continue;
-      if (payload + 9 > at + 188) fail('split PES clock header is outside initial admission');
-      const b = block.subarray(payload, at + 188);
-      if (b[0] || b[1] || b[2] !== 1 || b[3] < 0xe0 || b[3] > 0xef || b[6] >> 6 !== 2) fail('invalid video PES header');
-      const flags = b[7] >> 6, expected = flags === 3 ? 10 : flags === 2 ? 5 : 0;
-      if (flags === 1 || b[8] < expected || 9 + expected > b.length) fail('invalid PES clock header');
-      if (clocks.size >= 250000) throw new MediaOpenError('resource', 'JS TS: PES clock budget exceeded');
-      clocks.set(start + at, { pts: flags === 2 || flags === 3 ? ticks(b, 9, flags) : null, dts: flags === 3 ? ticks(b, 14, 1) : null });
-      if (clocks.size===stopAfter) return clocks;
-    }
-    scanned?.(start + block.length);
-  }
-  return clocks;
-  } catch (error) { clocks.clear(); throw error; }
-}
-
 /** Thin, independently owned demux/index cursor shared by decoder and analysis
  * consumers. No WASM, decoder, playback seek or persistent cache is owned here. */
-export type TsPlaybackPrefix = Pick<TsPacketIndex,'codec'|'pid'|'configuration'|'packets'> & { nextPtsUs: number };
+export type PublishTsPrefix = (prefix: TsPlaybackPrefix) => void | Promise<void>;
+/** One append-only playback view. Copy each stable reference once, even
+ * for all-intra video. Consumers use their own imported packet count. */
+export function extendTsPrefix(previous: TsPlaybackPrefix | undefined, codec: TsPlaybackPrefix['codec'], pid: number,
+  configuration: Uint8Array, packets: TsPacketRecord[], count: number, nextPtsUs: number): TsPlaybackPrefix {
+  const prefix: TsPlaybackPrefix = previous ?? { codec, pid, configuration: [...configuration], packets: [], nextPtsUs };
+  for (let i = prefix.packets.length; i < count; i++) prefix.packets.push(packets[i]);
+  prefix.nextPtsUs = nextPtsUs;
+  return prefix;
+}
 export class TsPacketSource {
-  private input: Input;
+  private input?: Input;
+  private scanning?: Input;
+  private first?: EncodedPacket;
   private sink?: EncodedPacketSink;
   private closed = false;
   private cursor?: { au: number; packet: EncodedPacket };
@@ -160,13 +120,11 @@ export class TsPacketSource {
     try {
     signal.throwIfAborted();
     if (!sourceVersion || !Number.isSafeInteger(reader.size) || reader.size <= 0) fail('missing source identity/size');
-    this.input = new Input({ formats: [MPEG_TS], source: new CustomSource({ getSize: () => reader.size,
-      read: async (start, end) => this.read(start, end - start), maxCacheSize: 1024 * 1024 }) });
     signal.addEventListener('abort', this.abort, { once: true });
     } catch (error) { reader.close(); throw error; }
   }
   private check() { this.signal.throwIfAborted(); if (this.closed) throw new MediaOpenError('input', 'JS TS source is closed'); }
-  private async read(offset: number, size: number) {
+  private async read(offset: number, size: number, indexing = false) {
     this.check();
     if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(size) || offset < 0 || size < 0 || size > 32*1024*1024 || offset+size > this.reader.size) fail('read bounds exceeded');
     const bytes = await abortableWait(this.reader.read(offset, size), this.signal); this.check();
@@ -175,7 +133,7 @@ export class TsPacketSource {
     // The scan budget belongs to indexing, independently of observation.
     // Playback/analysis readUnit IO has separate per-read/AU bounds and must
     // not exhaust a lifetime scan counter after repeated legitimate seeks.
-    if (this.indexBytesRead !== undefined) {
+    if (indexing && this.indexBytesRead !== undefined) {
       this.indexBytesRead += bytes.length;
       if (!Number.isSafeInteger(this.indexBytesRead) || this.indexBytesRead > this.indexByteBudget)
         throw new MediaOpenError('resource','JS TS: index IO budget exceeded');
@@ -198,59 +156,132 @@ export class TsPacketSource {
         evidence={singlePicture:false,closedRandomAccess:(bytes[slices[0].offset]&31)===5};
       }else fail(`unverified picture layout: ${evidence.reason}`);
     }
+    let irap = false;
     for (const nal of nalRanges(this.codec, configuration, bytes)) {
       const data = bytes.subarray(nal.offset, nal.offset + nal.size), type = this.codec==='h264' ? data[0] & 31 : (data[0] >> 1) & 63;
+      if (this.codec === 'hevc' && type >= 16 && type <= 23) irap = true;
       if (!(this.codec==='h264'?[7,8]:[32,33,34]).includes(type)) continue;
       const stored = this.sets.get(type);
       if (!stored || !equal(stored, data)) throw new TsCombinationNotMigrated('parameter-set changes are outside static admission');
     }
-    return evidence;
+    return { ...evidence, irap };
   }
-  async open(cached?: unknown, progress?: typeof this.progress, serverPlayback = false, publishPrefix?: (prefix: TsPlaybackPrefix)=>void): Promise<TsPacketIndex> {
+  /** Seeking has its own cursor. It can never pull the forward-only scanner
+   * ahead, or count playback IO against the index budget. */
+  private playbackInput() {
+    return this.input ??= new Input({ formats: [MPEG_TS], source: new CustomSource({
+      getSize: () => this.index?.transportLimit ?? this.reader.size,
+      read: (start, end) => this.read(start, end - start), maxCacheSize: 1024 * 1024, prefetchProfile: 'fileSystem',
+    }) });
+  }
+  private async videoTrack(input: Input) {
+    await input.getFormat();
+    this.check();
+    const tracks = await input.getVideoTracks();
+    if (tracks.length !== 1) throw new TsCombinationNotMigrated('requires one H.264/HEVC video track');
+    return tracks[0];
+  }
+  private async initialize(input: Input, pid?: number) {
+    const track = await this.videoTrack(input);
+    if (pid !== undefined && track.id !== pid) fail('video PID changed');
+    const codec = await track.getCodec();
+    if(codec!=='avc'&&codec!=='hevc')throw new TsCombinationNotMigrated('requires H.264/HEVC video');
+    this.codec=codec==='avc'?'h264':'hevc';
+    this.nativeConfig = await track.getDecoderConfig() ?? undefined;
+    const sink = new EncodedPacketSink(track);
+    const first = await sink.getFirstPacket(); this.check();
+    if (!first || !isAnnexB(first.data)) fail('missing Annex-B first packet');
+    if (first.byteLength > 32*1024*1024) throw new MediaOpenError('resource', 'JS TS: access-unit size budget exceeded');
+    for (const nal of nalRanges(this.codec, new Uint8Array([0, 0, 1]), first.data)) {
+      const data = first.data.subarray(nal.offset, nal.offset + nal.size), type = this.codec==='h264' ? data[0] & 31 : (data[0] >> 1) & 63;
+      if (!(this.codec==='h264'?[7,8]:[32,33,34]).includes(type)) continue;
+      if (this.sets.has(type)) throw new TsCombinationNotMigrated('multiple parameter sets are outside initial admission');
+      if (this.codec==='h264' && type === 7 && parseAvcSps(data).interlaced) this.exactPictureMapping=false;
+      this.sets.set(type, data.slice());
+    }
+    const setTypes=this.codec==='h264'?[7,8]:[32,33,34];
+    if (this.sets.size !== setTypes.length) fail('missing static parameter sets');
+    const configuration = Uint8Array.from(setTypes.flatMap(type=>[0,0,0,1,...this.sets.get(type)!]));
+    if (configuration.length > 4096) fail('configuration budget exceeded');
+    if(this.codec==='hevc')try{new HevcPictureOrder(configuration);if(hevcFieldPictures(configuration))throw new UnsupportedHevcPictureStructure('HEVC field pictures require separate admission');}catch(error){if(error instanceof UnsupportedHevcPictureStructure)throw new TsCombinationNotMigrated(error.message);fail('invalid progressive HEVC configuration');}
+    const firstPicture = this.validatePicture(first.data, configuration);
+    if (!firstPicture.closedRandomAccess) fail('first picture must prove IDR');
+    return { track, sink, first, configuration, firstPicture };
+  }
+  finishServerPlayback(index: TsPacketIndex) {
+    this.index = index;
+    this.playbackPrefix = undefined;
+  }
+  async startServerPlayback(prefix: TsPlaybackPrefix) {
+    const { sink, first, configuration } = await this.initialize(this.playbackInput(), prefix.pid);
+    if (prefix.codec !== this.codec || !equal(Uint8Array.from(prefix.configuration), configuration)) throw new TsSourceChangedError();
+    this.sink = sink;
+    this.cursor = { au: 0, packet: first };
+    this.playbackPrefix = prefix;
+    await this.readUnit(0);
+    this.indexReused = true;
+  }
+  async open(cached?: unknown, progress?: typeof this.progress, serverPlayback = false, publishPrefix?: PublishTsPrefix): Promise<TsPacketIndex> {
     try {
       this.indexBytesRead=0;this.progress=progress; this.publishProgress(true);
-      this.check(); await this.input.getFormat(); this.check();
-      const tracks = await this.input.getVideoTracks();
-      if (tracks.length !== 1) throw new TsCombinationNotMigrated('requires one H.264/HEVC video track');
-      const codec = await tracks[0].getCodec();
-      if(codec!=='avc'&&codec!=='hevc')throw new TsCombinationNotMigrated('requires H.264/HEVC video');
-      this.codec=codec==='avc'?'h264':'hevc';
-      const track = tracks[0];
-      this.nativeConfig = await track.getDecoderConfig() ?? undefined;
-      this.sink = new EncodedPacketSink(track);
-      const first = await this.sink.getFirstPacket(); this.check();
-      if (!first || !isAnnexB(first.data)) fail('missing Annex-B first packet');
-      if (first.byteLength > 32*1024*1024) throw new MediaOpenError('resource', 'JS TS: access-unit size budget exceeded');
-      for (const nal of nalRanges(this.codec, new Uint8Array([0, 0, 1]), first.data)) {
-        const data = first.data.subarray(nal.offset, nal.offset + nal.size), type = this.codec==='h264' ? data[0] & 31 : (data[0] >> 1) & 63;
-        if (!(this.codec==='h264'?[7,8]:[32,33,34]).includes(type)) continue;
-        if (this.sets.has(type)) throw new TsCombinationNotMigrated('multiple parameter sets are outside initial admission');
-        if (this.codec==='h264' && type === 7 && parseAvcSps(data).interlaced) this.exactPictureMapping=false;
-        this.sets.set(type, data.slice());
+      this.check();
+      const candidate = parseTsPacketIndex(cached, this.sourceVersion, this.reader.size);
+      const restored = candidate && isVerifiedCompleteTsIndex(candidate) ? candidate : undefined;
+      if (serverPlayback && !restored) throw new MediaOpenError('input', '服务端 TS 播放索引与媒体不一致。');
+      const scan = new TsTransportScan(this.reader.size), clocks = new Map<number, PesClock>();
+      let input: Input, pid: number | undefined;
+      if (restored) input = this.playbackInput();
+      else {
+        const size = Math.min(188 * 348, Math.floor(this.reader.size / 188) * 188);
+        const head = await this.read(0, size, true);
+        let valid = 0;
+        while (valid < size && head[valid] === 0x47) valid += 188;
+        const psi = staticTsPsi(head.subarray(0, valid));
+        if (psi.videoStreams.length !== 1) throw new TsCombinationNotMigrated('requires one video stream');
+        pid = psi.videoStreams[0].pid;
+        // Hand the same aligned blocks to PSI, raw-clock validation and the
+        // demuxer. A zero high-water mark keeps the first-frame pause real.
+        const video = new TsVideoTransport();
+        const blocks = scan.blocks(withTsHead((at, n) => this.read(at, n, true), head), pid, psi);
+        const stream = new ReadableStream<Uint8Array>({
+          pull: async controller => {
+            const next = await blocks.next();
+            this.check();
+            if (next.done) { controller.close(); return; }
+            video.collect(next.value, this.scannedBytes, pid!, clocks);
+            this.scannedBytes += next.value.length;
+            this.publishProgress();
+            controller.enqueue(next.value);
+          },
+          cancel: async () => { await blocks.return(undefined); },
+        }, { highWaterMark: 0 });
+        input = this.scanning = new Input({ formats: [MPEG_TS], source: new ReadableStreamSource(stream) });
       }
-      const setTypes=this.codec==='h264'?[7,8]:[32,33,34];
-      if (this.sets.size !== setTypes.length) fail('missing static parameter sets');
-      const configuration = Uint8Array.from(setTypes.flatMap(type=>[0,0,0,1,...this.sets.get(type)!]));
-      if (configuration.length > 4096) fail('configuration budget exceeded');
-      if(this.codec==='hevc')try{new HevcPictureOrder(configuration);if(hevcFieldPictures(configuration))throw new UnsupportedHevcPictureStructure('HEVC field pictures require separate admission');}catch(error){if(error instanceof UnsupportedHevcPictureStructure)throw new TsCombinationNotMigrated(error.message);fail('invalid progressive HEVC configuration');}
-      if (!this.validatePicture(first.data, configuration).closedRandomAccess) fail('first picture must prove IDR');
-      const restored = parseTsPacketIndex(cached, this.sourceVersion, this.reader.size);
-      if (restored && isVerifiedCompleteTsIndex(restored)) {
+      const { track, sink, first, configuration, firstPicture } = await this.initialize(input, pid);
+      if (restored) {
+        this.sink = sink;
         if (!this.exactPictureMapping && restored.exactPictureMapping!==false || restored.codec !== this.codec || restored.pid !== track.id || !equal(Uint8Array.from(restored.configuration), configuration)
           || restored.packets[0].locator !== first.sequenceNumber || restored.packets[0].size !== first.byteLength
           || restored.packets[0].timestamp !== first.timestamp) throw new TsSourceChangedError();
         this.index = sealCompleteIndex(restored); this.indexReused = true; this.cursor = { au: 0, packet: first }; return restored;
       }
-      if (serverPlayback) throw new MediaOpenError('input', '服务端 TS 播放索引与媒体不一致。');
-      const clocks = await readTsPesClocks({ size: this.reader.size, read: (at, length) => this.read(at, length), close() {} }, track.id, this.signal, bytes=>{this.scannedBytes=bytes;this.publishProgress();});
+      this.first = first;
       const packets: TsPacketRecord[] = [], presentationTimes = new Set<number>();
-      let highPts = -Infinity;
-      for await (const packet of this.sink.packets()) {
+      let highPts = -Infinity, lastIrap = -1;
+      const publish = async (nextPtsUs: number) => {
+        const prefix = extendTsPrefix(this.playbackPrefix, this.codec, track.id, configuration, packets, packets.length, nextPtsUs);
+        this.playbackPrefix = prefix;
+        await publishPrefix!(prefix);
+        this.check();
+      };
+      // Explicit advancement avoids the sink iterator's speculative packet
+      // queue while the decoder is priming or an index consumer is paused.
+      for (let packet: EncodedPacket | null = first; packet; packet = await sink.getNextPacket(packet)) {
         this.check();
         if (packets.length >= 250000 || !Number.isSafeInteger(packet.sequenceNumber) || packet.sequenceNumber < 0
           || (packets.length && packet.sequenceNumber <= packets.at(-1)!.locator)) fail('unstable packet locator or index budget exceeded');
         if (packet.byteLength > 32*1024*1024) throw new MediaOpenError('resource', 'JS TS: access-unit size budget exceeded');
-        const evidence = this.validatePicture(packet.data, configuration);
+        const evidence = packet === first ? firstPicture : this.validatePicture(packet.data, configuration);
         const previous = packets.at(-1);
         if (previous && Math.abs(packet.timestamp-previous.timestamp)>2**32/90000) fail('clock wrap/jump is outside initial admission');
         const ptsUs = Math.round(packet.timestamp * 1e6), durationUs = Math.round(packet.duration * 1e6);
@@ -258,32 +289,46 @@ export class TsPacketSource {
         // PES clocks apply only to the first AU at this locator. Additional AUs
         // have explicitly derived PTS and unknown raw PTS/DTS; never duplicate clocks.
         const raw = clocks.get(packet.sequenceNumber);
+        clocks.delete(packet.sequenceNumber);
         if (raw?.pts != null && raw.dts != null && Math.abs(raw.pts-raw.dts)>2**32) fail('wrapped DTS is outside initial admission');
         if (raw?.pts != null && Math.round(raw.pts * 1e6 / 90000) !== ptsUs) fail('PES/packet timestamp mapping mismatch');
         if (presentationTimes.has(ptsUs)) fail('ambiguous packet presentation timestamps');
         presentationTimes.add(ptsUs);
         if (this.playbackPrefix && ptsUs < this.playbackPrefix.nextPtsUs) fail('display order crosses the published GOP boundary');
+        if (evidence.closedRandomAccess || evidence.irap) lastIrap = packets.length;
         const published = this.playbackPrefix?.packets.length ?? 0;
-        if (publishPrefix && evidence.closedRandomAccess && ptsUs > highPts && packets.length >= published + Math.max(32,Math.floor(published/32))) {
-          const prefix = {codec:this.codec,pid:track.id,configuration:[...configuration],packets:packets.slice(),nextPtsUs:ptsUs};
-          publishPrefix(prefix);
-          this.playbackPrefix = prefix;
-        }
+        if (publishPrefix && evidence.closedRandomAccess && ptsUs > highPts && packets.length > published) await publish(ptsUs);
         highPts = Math.max(highPts,ptsUs);
         packets.push({ au: packets.length, locator: packet.sequenceNumber, configuration: 0, pesOffset: raw ? packet.sequenceNumber : null, timestamp: packet.timestamp, ptsUs, durationUs, size: packet.byteLength, key: evidence.closedRandomAccess,
           timing: { pts: raw?.pts ?? null, dts: raw?.dts ?? null, timebase: [1, 90000], origin: raw?.pts != null ? 'pes' : 'derived' } });
         this.packetsRead++;this.indexedPackets=packets.length;this.publishProgress();
+        // The demuxer has already looked through the reorder window for
+        // the first IDR's presentation successor. No second IDR is needed.
+        if (publishPrefix && packets.length === 1 && durationUs > 0) await publish(Math.round((packet.timestamp + packet.duration) * 1e6));
       }
       clocks.clear();
+      if (this.scannedBytes !== scan.limit) fail('incomplete transport scan');
+      if (scan.damage === 'gap') {
+        if (lastIrap <= 0 || packets[lastIrap].pesOffset === null) fail('no safe complete GOP before transport damage');
+        scan.limit = packets[lastIrap].pesOffset!;
+        packets.length = lastIrap;
+      }
       if (!packets.length) fail('missing packet presentation timestamps');
       this.index = { schema: 2, ...(!this.exactPictureMapping?{exactPictureMapping:false as const}:{}), completeness: { state: 'complete', packets: packets.length }, kind: 'js-ts-packets', build: TS_PACKET_BUILD, sourceVersion: this.sourceVersion, size: this.reader.size,
+        ...(scan.damage ? { indexIntegrity: 'prefix', indexTruncatedAt: scan.limit, transportLimit: scan.limit } : {}),
         streamKey: 'video:0', pid: track.id, codec: this.codec, configuration: [...configuration], packets };
-      this.index = sealCompleteIndex(this.index);this.publishProgress(true);
-      this.cursor ??= { au: 0, packet: first };
+      this.indexedPackets = packets.length;
+      this.index = sealCompleteIndex(this.index);
+      this.publishProgress(true);
       this.playbackPrefix = undefined;
       return this.index;
     } catch (error) { if (!this.playbackPrefix) this.close(); this.signal.throwIfAborted(); throw error; }
-    finally {this.progress=undefined;this.indexBytesRead=undefined;}
+    finally {
+      this.progress = undefined;
+      this.indexBytesRead = undefined;
+      this.scanning?.dispose();
+      this.scanning = undefined;
+    }
   }
   async readUnit(au: number): Promise<Uint8Array> {
     try {
@@ -292,16 +337,33 @@ export class TsPacketSource {
     const target = index?.packets[au];
     if (!target || !Number.isSafeInteger(au) || au < 0) fail('access-unit ordinal out of bounds');
     let packet: EncodedPacket | null;
-    if (this.cursor?.au === au) packet = this.cursor.packet;
-    else if (this.cursor?.au === au - 1) packet = await this.sink!.getNextPacket(this.cursor.packet);
-    else packet = await this.sink!.getPacket(target.timestamp);
+    if (!this.sink && au === 0 && this.first) packet = this.first;
+    else {
+      if (!this.sink) {
+        const track = await this.videoTrack(this.playbackInput());
+        if (track.id !== index!.pid) throw new TsSourceChangedError();
+        this.sink = new EncodedPacketSink(track);
+        this.first = undefined;
+        if (au === 1) {
+          const initial = await this.sink.getFirstPacket();
+          if (!initial) fail('missing first packet');
+          this.cursor = { au: 0, packet: initial };
+        }
+      }
+      if (this.cursor?.au === au) packet = this.cursor.packet;
+      else if (this.cursor?.au === au - 1) packet = await this.sink.getNextPacket(this.cursor.packet);
+      else packet = await this.sink.getPacket(target.timestamp);
+    }
     this.check(); this.packetsRead++;
     // Timestamp lookup is only a candidate. Require exact opaque locator,
     // length and timestamp equality, not nearest-PTS association.
     if (!packet || packet.sequenceNumber !== target.locator || packet.byteLength !== target.size || Math.round(packet.timestamp * 1e6) !== target.ptsUs) fail('packet/index identity mismatch');
     if (target.pesOffset !== null) {
-      const actual = (await readTsPesClocks({ size: 188, read: () => this.read(target.pesOffset!, 188), close() {} }, index!.pid, this.signal)).get(0);
-      if (!actual || actual.pts !== target.timing.pts || actual.dts !== target.timing.dts) fail('cached PES clock identity mismatch');
+      const header = await this.read(target.pesOffset, 188), video = new TsVideoTransport();
+      const offset = video.payload(header, 0, index!.pid);
+      if (offset === undefined || !(header[1] & 64)) fail('missing indexed PES start');
+      const actual = video.clock(header.subarray(offset));
+      if (actual.pts !== target.timing.pts || actual.dts !== target.timing.dts) fail('cached PES clock identity mismatch');
     }
     const evidence = this.validatePicture(packet.data, Uint8Array.from(index!.configuration));
     if (target.key && !evidence.closedRandomAccess) fail('container key does not prove a closed IDR anchor');
@@ -309,7 +371,7 @@ export class TsPacketSource {
     return packet.data;
     } catch(error) {this.signal.throwIfAborted();throw error;}
   }
-  close() { if (this.closed) return; this.closed = true; this.signal.removeEventListener('abort', this.abort); this.cursor = undefined; this.index = undefined; this.playbackPrefix = undefined; this.nativeConfig = undefined; this.sink = undefined; this.sets.clear(); try { this.input.dispose(); } finally { this.reader.close(); } }
+  close() { if (this.closed) return; this.closed = true; this.signal.removeEventListener('abort', this.abort); this.cursor = undefined; this.index = undefined; this.playbackPrefix = undefined; this.nativeConfig = undefined; this.sink = undefined; this.sets.clear(); this.first = undefined; try { this.scanning?.dispose(); this.input?.dispose(); } finally { this.reader.close(); } }
 }
 
 /** Feed the existing packet timeline; keep unknown DTS distinct from PTS. */
