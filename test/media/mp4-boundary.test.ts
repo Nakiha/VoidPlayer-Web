@@ -26,6 +26,37 @@ test('a noncontiguous tkhd ID still selects the first video track for playback',
   } finally { reader.close(); }
 });
 
+test('empty video tracks excluded by the demuxer cannot steal a playable MP4 ordinal', async () => {
+  const bytes = Buffer.from(fixture.valid);
+  const moov = bytes.indexOf('moov') - 4, track = bytes.indexOf('trak') - 4;
+  const padding = moov + bytes.readUInt32BE(moov) - 9 * 1024 * 1024;
+  assert.equal(bytes.toString('ascii', padding + 4, padding + 8), 'free');
+  const length = bytes.readUInt32BE(track);
+  // Insert two incomplete tracks in the existing padding. Packet locations,
+  // chunk offsets and the original movie length all remain unchanged.
+  bytes.copy(bytes, track + 2 * length, track, padding);
+  for (const [index, absent] of ['mdhd', 'stsd'].entries()) {
+    const start = track + index * length;
+    const copy = bytes.subarray(start, start + length);
+    if (index) bytes.copy(copy, 0, track + 2 * length, track + 3 * length);
+    const tkhd = copy.indexOf('tkhd');
+    copy.writeUInt32BE(41 + index, tkhd + (copy[tkhd + 4] === 1 ? 24 : 16));
+    assert.ok(copy.indexOf(absent) > 0);
+    copy.write('free', copy.indexOf(absent));
+    if (absent === 'mdhd') copy.write('xxxx', copy.indexOf('avc1'));
+  }
+  bytes.writeUInt32BE(9 * 1024 * 1024 - 2 * length, padding + 2 * length);
+  bytes.write('free', padding + 2 * length + 4);
+  const reader = new RangeReader({ file: new Blob([bytes]) });
+  try {
+    const playback = await inspectMp4Playback(reader);
+    assert.equal(playback.trackMetadata.video?.length, 1);
+    assert.equal(playback.index.packets.length, 20);
+    assert.deepEqual(await readMp4Configurations(reader, { number: 1 }), await readMp4Configurations(reader, 1));
+    await assert.rejects(readMp4Configurations(reader, { number: 2 }), /未找到/);
+  } finally { reader.close(); }
+});
+
 test('MP4 playback indexes persist original demux clocks and reject missing or corrupt metadata', async () => {
   const reader = new RangeReader({ file: new Blob([fixture.valid]) });
   try {

@@ -7,11 +7,12 @@ const box = (type: string, ...parts: Uint8Array[]) => { const b = Buffer.concat(
 function init(extraSamples = 0, descriptions = 1, terminator: Uint8Array = new Uint8Array(0)) {
   const visual=Buffer.alloc(78);visual.writeUInt16BE(16,24);visual.writeUInt16BE(16,26);
   const sample = box('hvc1', visual, box('hvcC', Buffer.from([1])), terminator);
-  const track = box('trak', box('tkhd', u32(0, 0, 0, 1)), box('mdia', box('hdlr', u32(0, 0), Buffer.from('vide')),
+  const track = box('trak', box('tkhd', u32(0, 0, 0, 1)), box('mdia', box('mdhd', u32(0, 0, 0, 1000, 0, 0)),
+    box('hdlr', u32(0, 0), Buffer.from('vide')),
     box('minf', box('stbl', box('stsd', u32(0, descriptions), ...Array(descriptions).fill(sample)), box('stsz', u32(0, 0, extraSamples))))));
   return box('moov', track, box('mvex', box('trex', u32(0, 1, 1, 10, 3, 0x10000))));
 }
-const read = (bytes: Uint8Array, limit = 20) => readMp4Configurations({ size: bytes.length, async read(o: number, n: number) { return bytes.subarray(o, o + n); } } as any, 1, limit, true);
+const read = (bytes: Uint8Array, limit = 20) => readMp4Configurations({ size: bytes.length, async read(o: number, n: number) { return bytes.subarray(o, o + n); } }, 1, limit, true);
 function fixture(options: { base?: bigint; implicit?: boolean; before?: boolean; missingTfdt?: boolean; version?: number; ticks?: bigint; nextTicks?: bigint; description?: number; duration?: number; count?: number; ctoVersion?: number; cto?: number; overlap?: boolean; mixed?: boolean; configs?: number; audio?: boolean; trexOnly?: boolean; terminator?: Uint8Array } = {}) {
   const initial = init(options.mixed ? 1 : 0, options.configs ?? 1, options.terminator), media = box('mdat', Buffer.alloc(6));
   const make = (first: boolean) => {
@@ -38,6 +39,8 @@ test('selecting a video ordinal recovers the tkhd ID used by trex and tfhd, even
     bytes.writeUInt32BE(33, start + offset);
   }
   const audio = box('trak', box('tkhd', u32(0, 0, 0, 1)), box('mdia', box('hdlr', u32(0, 0), Buffer.from('soun'))));
+  const empty = box('trak', box('tkhd', u32(0, 0, 0, 20)), box('mdia', box('mdhd', u32(0, 0, 0, 1000, 0, 0)),
+    box('hdlr', u32(0, 0), Buffer.from('vide')), box('minf', box('stbl', box('stsd', u32(0, 0))))));
   const moovEnd = bytes.readUInt32BE(0);
   const data = Buffer.concat([box('moov', audio, bytes.subarray(8, moovEnd)), bytes.subarray(moovEnd)]);
   const reader = { size: data.length, async read(at: number, n: number) { return data.subarray(at, at + n); } };
@@ -45,6 +48,14 @@ test('selecting a video ordinal recovers the tkhd ID used by trex and tfhd, even
   assert.deepEqual(selected.sampleSizes, [3, 3]);
   assert.deepEqual(selected, await readMp4Configurations(reader, 33, 20, true));
   await assert.rejects(readMp4Configurations(reader, { number: 2 }), /未找到/);
+  const extra = Buffer.concat([box('moov', audio, empty, bytes.subarray(8, moovEnd)), bytes.subarray(moovEnd)]);
+  const incomplete = { size: extra.length, async read(at: number, n: number) { return extra.subarray(at, at + n); } };
+  await assert.rejects(readMp4Configurations(incomplete, { number: 2 }), /未找到/);
+  // Fragment admission is stricter than ordinal mapping. Do not silently
+  // admit an additional vide handler, even when its sample table is empty.
+  for (const selected of [{ number: 1 }, 33]) {
+    await assert.rejects(readMp4Configurations(incomplete, selected), /分片 MP4 需要唯一视频轨道/);
+  }
 });
 
 test('fragment mapping: trex < tfhd < trun, first flags, signed CTO, multi-run continuation and audio traf', async () => {

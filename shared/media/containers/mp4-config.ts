@@ -62,13 +62,34 @@ async function boxes(reader: Mp4Reader, start: number, end: number, root = false
 }
 
 /** A number is an explicit tkhd ID. Mediabunny exposes a one-based video
- * ordinal instead, which excludes audio and metadata tracks. Resolve it once
- * from hdlr in movie order and retain the actual ID for trex/tfhd. */
+ * ordinal which also excludes unfinished tracks. Retain the actual ID for trex/tfhd. */
 type VideoTrack = number | { readonly number: number };
-async function childBoxes(reader: Mp4Reader, children: Box[], type: string) {
+async function childBoxes(reader: Mp4Reader, children: Box[], type: string, required: boolean) {
   const box = children.find(b => b.type === type);
-  if (!box) return invalid(`缺少 ${type}。`);
+  if (!box) return required ? invalid(`缺少 ${type}。`) : [];
   return boxes(reader, box.data, box.end);
+}
+
+async function hasVideoHeader(reader: Mp4Reader, media: Box[]) {
+  const handler = media.find(box => box.type === 'hdlr');
+  const clock = media.find(box => box.type === 'mdhd');
+  const info = media.find(box => box.type === 'minf');
+  if (!handler || handler.end - handler.data < 12 || !clock || !info || handler.start > info.start) return false;
+  if (String.fromCharCode(...await reader.read(handler.data + 8, 4)) !== 'vide') return false;
+  const header = await reader.read(clock.data, Math.min(24, clock.end - clock.data));
+  if (header[0] !== 0 && header[0] !== 1) return false;
+  const timeOffset = header[0] === 1 ? 20 : 12;
+  if (header.length < timeOffset + 4) return false;
+  return new DataView(header.buffer, header.byteOffset, header.length).getUint32(timeOffset) !== 0;
+}
+
+// An unknown codec can still occupy a video ordinal. An empty description table
+// cannot supply the visual sample entry that Mediabunny requires to expose a track.
+async function hasVideoEntry(reader: Mp4Reader, table: Box[]) {
+  const stsd = table.find(box => box.type === 'stsd');
+  if (!stsd || stsd.end - stsd.data < 8 + 8 + 78) return false;
+  const count = await reader.read(stsd.data + 4, 4);
+  return count.length === 4 && new DataView(count.buffer, count.byteOffset, count.length).getUint32(0) > 0;
 }
 
 async function videoSampleTable(reader: Mp4Reader, moov: Box, selected: VideoTrack) {
@@ -79,20 +100,20 @@ async function videoSampleTable(reader: Mp4Reader, moov: Box, selected: VideoTra
     const tkhd = children.find(b => b.type === 'tkhd');
     if (!tkhd) continue;
     const header = await reader.read(tkhd.data, Math.min(24, tkhd.end - tkhd.data));
+    if (header.length && header[0] !== 0 && header[0] !== 1) continue;
     const idOffset = header[0] === 1 ? 20 : 12;
     if (header.length < idOffset + 4) return invalid('tkhd 被截断。');
     const trackId = new DataView(header.buffer, header.byteOffset, header.length).getUint32(idOffset);
-    if (typeof selected === 'number' && selected !== trackId) continue;
-    let nested = await childBoxes(reader, children, 'mdia');
-    if (typeof selected !== 'number') {
-      const hdlr = nested.find(b => b.type === 'hdlr');
-      if (!hdlr || hdlr.end - hdlr.data < 12) continue;
-      const type = await reader.read(hdlr.data + 8, 4);
-      if (String.fromCharCode(...type) !== 'vide') continue;
+    const byId = typeof selected === 'number';
+    if (byId && selected !== trackId) continue;
+    let nested = await childBoxes(reader, children, 'mdia', byId);
+    if (!byId && !await hasVideoHeader(reader, nested)) continue;
+    for (const type of ['minf', 'stbl']) nested = await childBoxes(reader, nested, type, byId);
+    if (!byId) {
+      if (!await hasVideoEntry(reader, nested)) continue;
       ordinal++;
       if (ordinal !== selected.number) continue;
     }
-    for (const type of ['minf', 'stbl']) nested = await childBoxes(reader, nested, type);
     return { trackId, nested };
   }
 }
@@ -283,6 +304,8 @@ async function readFragmentConfigurations(reader: Mp4Reader, root: Box[], moov: 
   const sizes = await fields(sz); full(sizes, 12);
   if (sizes.byteLength !== 12 || sizes.getUint32(8) !== 0 || stbl.some(b => b.type === 'stz2')) return invalid('暂不支持普通 samples 与 fragments 混合。');
   const children = await boxes(reader, moov.data, moov.end);
+  // Fragment admission still requires exactly one declared video handler,
+  // independent of how many tracks the packet API can expose.
   let videoTracks = 0;
   for (const track of children.filter(b => b.type === 'trak')) {
     const tc = await boxes(reader, track.data, track.end), mdia = tc.find(b => b.type === 'mdia');
