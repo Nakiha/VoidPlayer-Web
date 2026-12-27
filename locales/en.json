@@ -195,6 +195,10 @@
     "source": "取消测试",
     "translation": "Cancel test"
   },
+  "admin.chooseMarkHint": {
+    "source": "从列表中选择一条标注，查看对应的画面和评论。",
+    "translation": "Select a mark to view its frame and comments."
+  },
   "admin.chooseMedia": {
     "source": "选择媒体",
     "translation": "Choose media"
@@ -242,6 +246,10 @@
   "admin.connections": {
     "source": "连接数",
     "translation": "Connections"
+  },
+  "admin.contextsHint": {
+    "source": "帧上下文数不能超过解码线程上限。",
+    "translation": "Frame contexts cannot exceed the decoder thread limit."
   },
   "admin.countLine": {
     "source": "{done} 次完成 · {errors, plural, other {# 次错误}} · {pending} 次处理中",
@@ -314,6 +322,10 @@
   "admin.emptyPreviews": {
     "source": "编辑标注后，画面预览会在播放暂停时保存",
     "translation": "Edit a mark and its frame preview is saved on pause."
+  },
+  "admin.emptyRoots": {
+    "source": "添加服务器上的媒体目录后，这里会显示扫描状态。",
+    "translation": "Add a media folder on the server to see its scan status here."
   },
   "admin.emptyThumbs": {
     "source": "从头打开媒体库视频后，首帧小图会保存在这里",
@@ -431,6 +443,10 @@
     "source": "媒体缩略图",
     "translation": "Media thumbnails"
   },
+  "admin.languageScope": {
+    "source": "语言选择会同步到本浏览器中的播放器。",
+    "translation": "This language also applies to the player in this browser."
+  },
   "admin.libraryInventory": {
     "source": "已收录 {count} 个媒体",
     "translation": "{count} media indexed"
@@ -522,6 +538,10 @@
   "admin.logsTitle": {
     "source": "日志",
     "translation": "Logs"
+  },
+  "admin.markHint": {
+    "source": "在播放器中打开媒体库视频并添加标注，即可在这里按片源版本查看。",
+    "translation": "Open a library video in the player and add a mark. Marks appear here by source version."
   },
   "admin.marksTab": {
     "source": "标注",
@@ -692,8 +712,8 @@
     "translation": "Administration · VoidPlayer"
   },
   "admin.paginationSummary": {
-    "source": "第 {page} / {pages} 页，共 {total} 条",
-    "translation": "Page {page} of {pages}, {total} records"
+    "source": "第 {page} / {pages} 页，共 {total, plural, other {# 条}}",
+    "translation": "Page {page} of {pages}, {total, plural, one {# record} other {# records}}"
   },
   "admin.preferencesTitle": {
     "source": "首选项",
@@ -756,8 +776,8 @@
     "translation": "Last 60 seconds"
   },
   "admin.recordCount": {
-    "source": "{total} 条",
-    "translation": "{total} records"
+    "source": "{total, plural, other {# 条}}",
+    "translation": "{total, plural, one {# record} other {# records}}"
   },
   "admin.refreshCaches": {
     "source": "刷新缓存",
@@ -939,6 +959,10 @@
     "source": "扫描目录：{name}",
     "translation": "Scan directory: {name}"
   },
+  "admin.scanStatus": {
+    "source": "扫描状态",
+    "translation": "Scan status"
+  },
   "admin.search": {
     "source": "搜索",
     "translation": "Search"
@@ -1082,6 +1106,10 @@
   "admin.trashEmpty": {
     "source": "回收站为空",
     "translation": "Trash is empty"
+  },
+  "admin.trashHint": {
+    "source": "移入回收站的标注可以在这里恢复。",
+    "translation": "You can restore deleted marks here."
   },
   "admin.trashTab": {
     "source": "回收站",

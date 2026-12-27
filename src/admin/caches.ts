@@ -18,26 +18,24 @@ function kindLabel(kind: CacheKind) {
 export function cacheShell() {
   return `<section id="pane-caches" hidden>
     <header class="admin-heading"><h1>${th(msg("admin.cacheTitle", "缓存"))}</h1><button id="cache-refresh" class="icon-button" aria-label="${th(msg("admin.refreshCaches", "刷新缓存"))}">${icon('refreshRegular')}</button></header>
-    <h2>${th(msg('admin.storageUsage', '存储占用'))}</h2>
-    <div class="cache-overview admin-panel">
-      <div class="cache-metric">
-        <span>${th(msg('admin.cacheTitle', '缓存'))}</span>
+    <div class="cache-overview" role="group" aria-label="${th(msg('admin.storageUsage', '存储占用'))}">
+      <div class="cache-metric admin-panel">
+        <h2>${icon('database')}${th(msg('admin.cacheTitle', '缓存'))}</h2>
         <strong id="cache-total-bytes">—</strong>
         <div class="cache-distribution" aria-hidden="true">${cacheKinds.map(kind => `<span data-segment="${kind}"></span>`).join('')}</div>
         <div class="cache-metric-caption" id="cache-total-count">${th(msg("admin.reading", "正在读取…"))}</div>
       </div>
-      <div class="cache-metric">
-        <span>${th(msg('admin.diskUsage', '磁盘占用'))}</span>
+      <div class="cache-metric admin-panel">
+        <h2>${icon('storage')}${th(msg('admin.diskUsage', '磁盘占用'))}</h2>
         <strong id="cache-volume-used">—</strong>
         <div class="cache-volume-bar" role="meter" aria-label="${th(msg('admin.diskUsage', '磁盘占用'))}"><span></span></div>
         <div class="cache-metric-caption"><span id="cache-volume-free">—</span><span id="cache-volume-total"></span></div>
       </div>
     </div>
-    <h2>${th(msg('admin.cacheType', '缓存类型'))}</h2>
     <div class="cache-types" role="group" aria-label="${th(msg('admin.cacheType', '缓存类型'))}">${cacheKinds.map((kind, i) => `
       <button data-cache-kind="${kind}" aria-pressed="${i === 0}"><span class="cache-type-name"><i aria-hidden="true"></i>${kindLabel(kind)}</span>
         <strong id="cache-${kind}-bytes">—</strong><span id="cache-${kind}-count" class="cache-type-count">—</span></button>`).join('')}</div>
-    <div class="admin-section-title"><h2 id="cache-detail-title">${kindLabel('frame-indexes')}</h2><button id="cache-clear" disabled>${icon('trash')}<span id="cache-clear-label">${th(msg('admin.clearFrames', '清理帧索引'))}</span></button></div>
+    <div class="admin-section-title"><h2 id="cache-detail-title">${kindLabel('frame-indexes')}</h2><button id="cache-clear" class="admin-danger" disabled>${icon('trash')}<span id="cache-clear-label">${th(msg('admin.clearFrames', '清理帧索引'))}</span></button></div>
     <div class="admin-panel cache-entries">
       <dl class="cache-facts">
         <div><dt>${th(msg('admin.cacheQuota', '缓存限额占用'))}</dt><dd><span id="cache-budget">—</span><div class="cache-budget-bar" role="meter" aria-label="${th(msg('admin.cacheQuota', '缓存限额占用'))}"><span></span></div></dd></div>
@@ -45,7 +43,7 @@ export function cacheShell() {
         <div><dt>${th(msg('admin.journalSize', '写入日志'))}</dt><dd id="cache-journal">—</dd></div>
       </dl>
       <dl class="cache-location"><dt>${th(msg('admin.storageLocation', '存储位置'))}</dt><dd><code id="cache-path">—</code></dd></dl>
-    <form id="cache-search-form" class="cache-search"><input id="cache-search" type="search" maxlength="200" aria-label="${th(msg("admin.searchCaches", "搜索缓存"))}" placeholder="${th(msg("admin.searchMediaName", "搜索媒体名称"))}"><button type="submit">${th(msg("admin.search", "搜索"))}</button></form>
+    <form id="cache-search-form" class="cache-search"><input id="cache-search" type="search" maxlength="200" aria-label="${th(msg("admin.searchCaches", "搜索缓存"))}" placeholder="${th(msg("admin.searchMediaName", "搜索媒体名称"))}"><button type="submit" class="admin-primary">${icon('search')}${th(msg("admin.search", "搜索"))}</button></form>
     <div id="cache-confirm" class="admin-inline-confirm" hidden><span id="cache-confirm-text"></span><button id="cache-confirm-clear" class="admin-danger">${th(msg("admin.confirmClear", "确认清理"))}</button><button id="cache-cancel">${th(msg("admin.cancel", "取消"))}</button></div>
     <div class="cache-list-heading" aria-hidden="true"><span>${th(msg("admin.listHeadMedia", "媒体 / 内容"))}</span><span>${th(msg("admin.listHeadSize", "占用"))}</span><span>${th(msg("admin.listHeadUpdated", "更新时间"))}</span><span></span></div><div id="cache-list" class="library-row-surface" aria-live="polite"></div><div class="cache-list-footer"><button id="cache-more" hidden>${th(msg("admin.loadMore", "加载更多"))}</button></div>
     </div>
@@ -113,7 +111,7 @@ export function installCaches(signal: AbortSignal, notice: (text: LocalizedValue
     const text = document.createElement('div'), name = document.createElement('strong'), detail = document.createElement('span'); localizedText(name, () => cacheName(entry)); localizedAttribute(name, 'title', () => cacheName(entry)); localizedText(detail, () => cacheDetail(entry)); localizedAttribute(detail, 'title', () => cacheDetail(entry)); text.append(name, detail); content.append(thumbnail, text);
     const size = document.createElement('span'); localizedText(size, () => bytes(entry.bytes)); size.className = 'cache-row-size';
     const date = document.createElement('time'); date.dateTime = new Date(entry.updatedAt).toISOString(); localizedText(date, () => formatDate(entry.updatedAt));
-    const clear = document.createElement('button'); clear.className = 'icon-button'; clear.innerHTML = icon('trash'); localizedAttribute(clear, 'aria-label', () => t(msg("admin.clearName", "清理 {name} 的{label}"), { name: cacheName(entry), label: kindLabel(kind) })); localizedAttribute(clear, 'title', () => t(msg("admin.clearCache", "清理缓存"))); clear.onclick = () => confirm(entry);
+    const clear = document.createElement('button'); clear.className = 'icon-button admin-danger'; clear.innerHTML = icon('trash'); localizedAttribute(clear, 'aria-label', () => t(msg("admin.clearName", "清理 {name} 的{label}"), { name: cacheName(entry), label: kindLabel(kind) })); localizedAttribute(clear, 'title', () => t(msg("admin.clearCache", "清理缓存"))); clear.onclick = () => confirm(entry);
     row.append(content, size, date, clear); return row;
   }
   function readEntries(type: CacheKind, query: string, offset = 0) {
@@ -129,7 +127,7 @@ export function installCaches(signal: AbortSignal, notice: (text: LocalizedValue
       const item = row(entry); item.classList.toggle('source-striped', (offset + index) % 2 === 1); return item;
     });
     if (more) $('list').append(...rows); else $('list').replaceChildren(...rows);
-    if (!more && !page.entries.length) $('list').append(emptyState(() => search ? t(msg("admin.noMatchCache", "没有匹配的缓存")) : t(msg("admin.noCacheKind", "暂无{label}缓存"), { label: kindLabel(kind) }), () => search ? t(msg("admin.tryKeywords", "换个关键词试试")) : kind === 'frame-indexes' ? t(msg("admin.framesEmpty", "打开支持的媒体库视频后，索引会自动保存在这里")) : kind === 'annotation-previews' ? t(msg("admin.emptyPreviews", "编辑标注后，画面预览会在播放暂停时保存")) : t(msg("admin.emptyThumbs", "从头打开媒体库视频后，首帧小图会保存在这里"))));
+    if (!more && !page.entries.length) $('list').append(emptyState(() => search ? t(msg("admin.noMatchCache", "没有匹配的缓存")) : t(msg("admin.noCacheKind", "暂无{label}缓存"), { label: kindLabel(kind) }), () => search ? t(msg("admin.tryKeywords", "换个关键词试试")) : kind === 'frame-indexes' ? t(msg("admin.framesEmpty", "打开支持的媒体库视频后，索引会自动保存在这里")) : kind === 'annotation-previews' ? t(msg("admin.emptyPreviews", "编辑标注后，画面预览会在播放暂停时保存")) : t(msg("admin.emptyThumbs", "从头打开媒体库视频后，首帧小图会保存在这里")), { glyph: search ? 'search' : 'database' }));
   }
   async function refresh(type = kind) {
     const query = type === kind ? search : '';

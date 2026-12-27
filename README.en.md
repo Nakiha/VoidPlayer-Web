@@ -73,6 +73,9 @@ For a media library or shared reviews, download a package for your platform from
 
 Open `http://127.0.0.1:5180/`. The package requires no Node.js, Bun or FFmpeg installation. Data is stored in a `data/` directory beside the executable. See the [standalone guide](deploy/standalone.md) for library configuration, LAN HTTPS and updates, or [desktop installation and offline use](deploy/web-app.md).
 
+Open `/admin` to check service load, edit library roots, clear caches by type, review marks and logs, run a speed test or adjust analysis resources.
+The library's detail view counts marks for the current media version, excluding trash. On narrow screens, use **Back to list** in a mark or log report to return to the selected row.
+
 ## Development
 
 Requires **Node.js 24+**. Playback and analysis cores come from the separate [VoidPlayer-FFmpeg-Build](https://github.com/Nakiha/VoidPlayer-FFmpeg-Build/tree/wasm-n9.0.2-unified) repository. The builder compiles two independent modules from the same FFmpeg commit, enabling analysis hooks only for the analysis module. The Web release pins both artifacts.

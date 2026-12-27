@@ -75,6 +75,9 @@ VoidPlayer Web 是一个视频评审工具，适合对比不同编码或处理�
 
 打开 `http://127.0.0.1:5180/`。运行包无需安装 Node.js、Bun 或 FFmpeg，数据保存在程序旁边的 `data/`。媒体库配置、局域网 HTTPS 和更新步骤见[便携运行说明](deploy/standalone.md)；桌面安装见[安装与离线使用](deploy/web-app.md)。
 
+打开 `/admin` 可查看服务负载、编辑媒体目录、按类型清理缓存、查看标注和日志、测速或调整分析资源。
+媒体库的详细视图会显示当前片源版本的标注数，回收站中的标注不计入。窄屏上查看标注或日志详情后，点“返回列表”即可回到选中项。
+
 ## 开发
 
 需要 **Node.js 24+**。播放 core 和分析 core 来自独立的 [VoidPlayer-FFmpeg-Build](https://github.com/Nakiha/VoidPlayer-FFmpeg-Build/tree/wasm-n9.0.2-unified) 仓库。

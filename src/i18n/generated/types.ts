@@ -49,6 +49,7 @@ export interface Sources {
   "admin.cachesCount": "{n, plural, other {# 个缓存}}";
   "admin.cancel": "取消";
   "admin.cancelTest": "取消测试";
+  "admin.chooseMarkHint": "从列表中选择一条标注，查看对应的画面和评论。";
   "admin.chooseMedia": "选择媒体";
   "admin.clearAllFrames": "清理全部帧索引？保留视频文件";
   "admin.clearAllPreviews": "清理全部标注预览？保留标注内容";
@@ -61,6 +62,7 @@ export interface Sources {
   "admin.confirmClear": "确认清理";
   "admin.confirmOne": "清理「{name}」的{label}？";
   "admin.connections": "连接数";
+  "admin.contextsHint": "帧上下文数不能超过解码线程上限。";
   "admin.countLine": "{done} 次完成 · {errors, plural, other {# 次错误}} · {pending} 次处理中";
   "admin.currentIdentity": "当前身份";
   "admin.dataDir": "数据目录";
@@ -79,6 +81,7 @@ export interface Sources {
   "admin.download": "下载";
   "admin.elapsed": "实际耗时";
   "admin.emptyPreviews": "编辑标注后，画面预览会在播放暂停时保存";
+  "admin.emptyRoots": "添加服务器上的媒体目录后，这里会显示扫描状态。";
   "admin.emptyThumbs": "从头打开媒体库视频后，首帧小图会保存在这里";
   "admin.endReason": "结束原因";
   "admin.errAccess": "无法读取此目录";
@@ -108,6 +111,7 @@ export interface Sources {
   "admin.kindFrameIndexes": "帧索引";
   "admin.kindPreviews": "标注预览";
   "admin.kindThumbs": "媒体缩略图";
+  "admin.languageScope": "语言选择会同步到本浏览器中的播放器。";
   "admin.libraryInventory": "已收录 {count} 个媒体";
   "admin.libraryTitle": "媒体库";
   "admin.listHeadMedia": "媒体 / 内容";
@@ -131,6 +135,7 @@ export interface Sources {
   "admin.logsEmptyHint": "在播放器的“设置 → 日志”中点击“上传日志”，即可在这里查看";
   "admin.logsNoDir": "服务器未设置日志接收目录，你仍可在播放器中下载本地日志";
   "admin.logsTitle": "日志";
+  "admin.markHint": "在播放器中打开媒体库视频并添加标注，即可在这里按片源版本查看。";
   "admin.marksTab": "标注";
   "admin.measureBusyError": "已有测速任务，请等待完成，或取消当前任务后重试";
   "admin.measureCancelled": "已取消";
@@ -173,7 +178,7 @@ export interface Sources {
   "admin.pageNumber": "页码";
   "admin.pageSize": "每页条目数";
   "admin.pageTitle": "管理 · VoidPlayer";
-  "admin.paginationSummary": "第 {page} / {pages} 页，共 {total} 条";
+  "admin.paginationSummary": "第 {page} / {pages} 页，共 {total, plural, other {# 条}}";
   "admin.preferencesTitle": "首选项";
   "admin.prevErrors": "上一页错误";
   "admin.prevPage": "上一页";
@@ -189,7 +194,7 @@ export interface Sources {
   "admin.reasonError": "发生错误";
   "admin.reasonUser": "用户取消或连接中断";
   "admin.recentMinute": "最近 60 秒";
-  "admin.recordCount": "{total} 条";
+  "admin.recordCount": "{total, plural, other {# 条}}";
   "admin.refreshCaches": "刷新缓存";
   "admin.refreshLogs": "刷新日志";
   "admin.refreshMarks": "刷新标注";
@@ -235,6 +240,7 @@ export interface Sources {
   "admin.scanQueued": "等待扫描";
   "admin.scanQueuedDirectories": "{count} 个目录待扫描";
   "admin.scanRoot": "扫描目录：{name}";
+  "admin.scanStatus": "扫描状态";
   "admin.search": "搜索";
   "admin.searchCaches": "搜索缓存";
   "admin.searchLibrary": "搜索媒体库";
@@ -271,6 +277,7 @@ export interface Sources {
   "admin.throughput": "传输速度";
   "admin.trashConfirm": "将这条标注移入回收站？";
   "admin.trashEmpty": "回收站为空";
+  "admin.trashHint": "移入回收站的标注可以在这里恢复。";
   "admin.trashTab": "回收站";
   "admin.tryKeywords": "换个关键词试试";
   "admin.unknownUser": "未知";
@@ -2014,6 +2021,7 @@ export interface MessageParameters {
   "admin.cachesCount": { "n": number };
   "admin.cancel": {  };
   "admin.cancelTest": {  };
+  "admin.chooseMarkHint": {  };
   "admin.chooseMedia": {  };
   "admin.clearAllFrames": {  };
   "admin.clearAllPreviews": {  };
@@ -2026,6 +2034,7 @@ export interface MessageParameters {
   "admin.confirmClear": {  };
   "admin.confirmOne": { "label": string | number; "name": string | number };
   "admin.connections": {  };
+  "admin.contextsHint": {  };
   "admin.countLine": { "done": string | number; "errors": number; "pending": string | number };
   "admin.currentIdentity": {  };
   "admin.dataDir": {  };
@@ -2044,6 +2053,7 @@ export interface MessageParameters {
   "admin.download": {  };
   "admin.elapsed": {  };
   "admin.emptyPreviews": {  };
+  "admin.emptyRoots": {  };
   "admin.emptyThumbs": {  };
   "admin.endReason": {  };
   "admin.errAccess": {  };
@@ -2073,6 +2083,7 @@ export interface MessageParameters {
   "admin.kindFrameIndexes": {  };
   "admin.kindPreviews": {  };
   "admin.kindThumbs": {  };
+  "admin.languageScope": {  };
   "admin.libraryInventory": { "count": string | number };
   "admin.libraryTitle": {  };
   "admin.listHeadMedia": {  };
@@ -2096,6 +2107,7 @@ export interface MessageParameters {
   "admin.logsEmptyHint": {  };
   "admin.logsNoDir": {  };
   "admin.logsTitle": {  };
+  "admin.markHint": {  };
   "admin.marksTab": {  };
   "admin.measureBusyError": {  };
   "admin.measureCancelled": {  };
@@ -2138,7 +2150,7 @@ export interface MessageParameters {
   "admin.pageNumber": {  };
   "admin.pageSize": {  };
   "admin.pageTitle": {  };
-  "admin.paginationSummary": { "page": string | number; "pages": string | number; "total": string | number };
+  "admin.paginationSummary": { "page": string | number; "pages": string | number; "total": number };
   "admin.preferencesTitle": {  };
   "admin.prevErrors": {  };
   "admin.prevPage": {  };
@@ -2154,7 +2166,7 @@ export interface MessageParameters {
   "admin.reasonError": {  };
   "admin.reasonUser": {  };
   "admin.recentMinute": {  };
-  "admin.recordCount": { "total": string | number };
+  "admin.recordCount": { "total": number };
   "admin.refreshCaches": {  };
   "admin.refreshLogs": {  };
   "admin.refreshMarks": {  };
@@ -2200,6 +2212,7 @@ export interface MessageParameters {
   "admin.scanQueued": {  };
   "admin.scanQueuedDirectories": { "count": string | number };
   "admin.scanRoot": { "name": string | number };
+  "admin.scanStatus": {  };
   "admin.search": {  };
   "admin.searchCaches": {  };
   "admin.searchLibrary": {  };
@@ -2236,6 +2249,7 @@ export interface MessageParameters {
   "admin.throughput": {  };
   "admin.trashConfirm": {  };
   "admin.trashEmpty": {  };
+  "admin.trashHint": {  };
   "admin.trashTab": {  };
   "admin.tryKeywords": {  };
   "admin.unknownUser": {  };

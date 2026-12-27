@@ -13,14 +13,24 @@ const reasonLabels = () => ( { duration: t(msg("admin.reasonDuration", "达到�
 const active = (r: MeasurementResult | null) => !!r && ['preparing', 'running', 'stopping'].includes(r.state);
 const MiB = 1024 ** 2;
 export function measurementShell() {
-  return `<section id="pane-measurements" hidden><header class="admin-heading"><h1>${th(msg("admin.measureTitle", "测速"))}</h1><div class="admin-button-group"><button id="measure-cancel" hidden disabled>${icon('close')}${th(msg("admin.cancelTest", "取消测试"))}</button><button id="measure-start" class="admin-primary">${icon('play')}${th(msg("admin.startTest", "开始测试"))}</button></div></header>
+  return `<section id="pane-measurements" hidden><header class="admin-heading"><h1>${th(msg("admin.measureTitle", "测速"))}</h1></header>
+    <div class="admin-measure-layout">
+    <div class="admin-measure-config">
     <h2 id="measure-settings-title">${th(msg("admin.testSettings", "测试设置"))}</h2>
     <section class="admin-settings-card" aria-labelledby="measure-settings-title"><div class="admin-measure-options">${[['kind', t(msg("admin.optKind", "测试类型"))], ['seconds', t(msg("admin.optSeconds", "最长时长"))], ['limit', t(msg("admin.optLimit", "数据量上限"))]].map(([id, label]) => `<label>${label}<button type="button" class="choice-trigger" id="measure-${id}" aria-label="${label}"></button></label>`).join('')}</div>
     <div id="measure-media-picker" hidden><div class="admin-measure-search"><label>${th(msg("admin.filterMedia", "筛选媒体"))}<input id="measure-search" type="search" placeholder="${th(msg("admin.searchLibrary", "搜索媒体库"))}" maxlength="200"></label><button id="measure-search-button">${icon('search')}${th(msg("admin.search", "搜索"))}</button></div><label class="admin-measure-file">${th(msg("admin.readMedia", "读取的媒体"))}<button type="button" class="choice-trigger" id="measure-media" aria-label="${th(msg("admin.readMedia", "读取的媒体"))}"></button></label><div class="admin-actions"><span id="measure-media-page" class="admin-caption"></span><button id="measure-media-prev">${th(msg("admin.prevPage", "上一页"))}</button><button id="measure-media-next">${th(msg("admin.nextPage", "下一页"))}</button></div></div>
+    <div class="admin-measure-actions">
+      <button id="measure-start" class="admin-primary">${icon('play')}${th(msg('admin.startTest', '开始测试'))}</button>
+      <button id="measure-cancel" hidden disabled>${icon('close')}${th(msg('admin.cancelTest', '取消测试'))}</button>
+    </div>
     </section>
-    <div class="admin-section-title"><h2>${th(msg("admin.resultsTitle", "测试结果"))}</h2><span id="measure-state" class="admin-caption" role="status" aria-live="polite">${th(msg("admin.notStarted", "尚未开始"))}</span></div><p id="measure-empty" class="admin-caption">${th(msg("admin.resultsHint", "完成测试后显示速度、传输量和耗时"))}</p>
-    <div id="measure-result" hidden><div class="admin-metrics admin-measure-metrics"><div><span>${th(msg("admin.netRate", "网络速率"))}</span><strong id="measure-rate">—</strong></div><div><span>${th(msg("admin.throughput", "传输速度"))}</span><strong id="measure-speed">—</strong></div><div><span>${th(msg("admin.dataDone", "已完成数据"))}</span><strong id="measure-bytes">—</strong></div><div><span>${th(msg("admin.elapsed", "实际耗时"))}</span><strong id="measure-elapsed">—</strong></div></div>
+    </div>
+    <div class="admin-measure-output">
+    <div class="admin-section-title"><h2>${th(msg("admin.resultsTitle", "测试结果"))}</h2><span id="measure-state" class="admin-caption" role="status" aria-live="polite">${th(msg("admin.notStarted", "尚未开始"))}</span></div><div id="measure-empty" class="admin-empty">${icon('gauge')}<p>${th(msg("admin.resultsHint", "完成测试后显示速度、传输量和耗时"))}</p></div>
+    <div id="measure-result" hidden><div class="admin-metrics admin-measure-metrics"><div><span>${icon("gauge")}${th(msg("admin.netRate", "网络速率"))}</span><strong id="measure-rate">—</strong></div><div><span>${icon("chart")}${th(msg("admin.throughput", "传输速度"))}</span><strong id="measure-speed">—</strong></div><div><span>${icon("database")}${th(msg("admin.dataDone", "已完成数据"))}</span><strong id="measure-bytes">—</strong><progress id="measure-data-progress" aria-label="${th(msg('admin.dataDone', '已完成数据'))}"></progress></div><div><span>${icon("clock")}${th(msg("admin.elapsed", "实际耗时"))}</span><strong id="measure-elapsed">—</strong><progress id="measure-time-progress" aria-label="${th(msg('admin.elapsed', '实际耗时'))}"></progress></div></div>
     <dl class="admin-properties admin-measure-result"><div><dt>${th(msg("admin.testConditions", "测试条件"))}</dt><dd id="measure-result-condition">—</dd></div><div><dt>${th(msg("admin.measureSource", "测量来源"))}</dt><dd id="measure-origin">—</dd></div><div><dt>${th(msg("admin.blocks", "请求 / 读取块"))}</dt><dd id="measure-count">—</dd></div><div><dt>${th(msg("admin.mediaVersion", "媒体与版本"))}</dt><dd id="measure-source">—</dd></div><div><dt>${th(msg("admin.endReason", "结束原因"))}</dt><dd id="measure-reason">—</dd></div></dl></div>
+    </div>
+    </div>
   </section>`;
 }
 export function installMeasurements(life: AbortSignal, notice: (message: LocalizedValue, error?: boolean) => void) {
@@ -67,15 +77,29 @@ export function installMeasurements(life: AbortSignal, notice: (message: Localiz
     for (const id of ['measure-kind', 'measure-seconds', 'measure-limit', 'measure-search', 'measure-search-button', 'measure-media']) $(id).toggleAttribute('disabled', busy);
     for (const [id, menu] of Object.entries(menus)) menu.sync(values[id], choices[id].find(o => o.value === values[id])?.label ?? chooseMediaLabel, !busy && visible);
     $('measure-start').toggleAttribute('disabled', busy || (['storage', 'concurrent'].includes(kind()) && !media.has(values['measure-media'])));
+    $('measure-start').hidden = active(result);
     $('measure-cancel').hidden = !active(result);
     $('measure-cancel').toggleAttribute('disabled', !active(result) || result?.state === 'stopping');
     $('measure-media-prev').toggleAttribute('disabled', busy || offset === 0); $('measure-media-next').toggleAttribute('disabled', busy || nextOffset === null);
   }
   function render() {
-    controls(); $('measure-result').hidden = !result; $('measure-empty').hidden = !!result; if (!result) return; const current = result;
+    controls();
+    $('measure-result').hidden = !result;
+    $('measure-empty').hidden = !!result;
+    $('measure-state').dataset.state = result?.state ?? 'idle';
+    if (!result) {
+      text('measure-state', () => t(msg('admin.notStarted', '尚未开始')));
+      return;
+    }
+    const current = result;
     text('measure-state', () => `${kinds[current.kind]} · ${labels[current.state]}${current.error ? ` · ${requestError({message:current.error})}` : ''}`);
     const sample = current.id === ownId && client ? client : current.client ?? result;
     const elapsed = Math.max(0, sample.elapsedMs), rate = elapsed ? sample.bytes * 1000 / elapsed : 0;
+    const data = $<HTMLProgressElement>('measure-data-progress'), time = $<HTMLProgressElement>('measure-time-progress');
+    data.max = current.limitBytes;
+    data.value = sample.bytes;
+    time.max = current.seconds * 1000;
+    time.value = elapsed;
     text('measure-rate', () => `${(rate * 8 / 1e6).toFixed(1)} Mbps`); text('measure-speed', () => `${(rate / MiB).toFixed(1)} MiB/s`);
     text('measure-bytes', () => `${(sample.bytes / MiB).toFixed(1)} MiB`); text('measure-elapsed', () => t(msg("activity.durationSeconds", "{s} 秒"), { s: (elapsed / 1000).toFixed(2) }));
     text('measure-result-condition', () => t(msg("admin.resultConditions", "{concurrency} 路 · 最长 {seconds} 秒 · 上限 {limit} MiB · {date}"), {concurrency:current.concurrency,seconds:current.seconds,limit:current.limitBytes / MiB,date:formatDate(current.startedAt)}));

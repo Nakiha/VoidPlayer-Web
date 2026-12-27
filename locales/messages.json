@@ -217,6 +217,10 @@
     "source": "取消测试",
     "params": {}
   },
+  "admin.chooseMarkHint": {
+    "source": "从列表中选择一条标注，查看对应的画面和评论。",
+    "params": {}
+  },
   "admin.chooseMedia": {
     "source": "选择媒体",
     "params": {}
@@ -271,6 +275,10 @@
   },
   "admin.connections": {
     "source": "连接数",
+    "params": {}
+  },
+  "admin.contextsHint": {
+    "source": "帧上下文数不能超过解码线程上限。",
     "params": {}
   },
   "admin.countLine": {
@@ -355,6 +363,10 @@
   },
   "admin.emptyPreviews": {
     "source": "编辑标注后，画面预览会在播放暂停时保存",
+    "params": {}
+  },
+  "admin.emptyRoots": {
+    "source": "添加服务器上的媒体目录后，这里会显示扫描状态。",
     "params": {}
   },
   "admin.emptyThumbs": {
@@ -485,6 +497,10 @@
     "source": "媒体缩略图",
     "params": {}
   },
+  "admin.languageScope": {
+    "source": "语言选择会同步到本浏览器中的播放器。",
+    "params": {}
+  },
   "admin.libraryInventory": {
     "source": "已收录 {count} 个媒体",
     "params": {
@@ -586,6 +602,10 @@
   },
   "admin.logsTitle": {
     "source": "日志",
+    "params": {}
+  },
+  "admin.markHint": {
+    "source": "在播放器中打开媒体库视频并添加标注，即可在这里按片源版本查看。",
     "params": {}
   },
   "admin.marksTab": {
@@ -764,11 +784,11 @@
     "params": {}
   },
   "admin.paginationSummary": {
-    "source": "第 {page} / {pages} 页，共 {total} 条",
+    "source": "第 {page} / {pages} 页，共 {total, plural, other {# 条}}",
     "params": {
       "page": "string | number",
       "pages": "string | number",
-      "total": "string | number"
+      "total": "number"
     }
   },
   "admin.preferencesTitle": {
@@ -832,9 +852,9 @@
     "params": {}
   },
   "admin.recordCount": {
-    "source": "{total} 条",
+    "source": "{total, plural, other {# 条}}",
     "params": {
-      "total": "string | number"
+      "total": "number"
     }
   },
   "admin.refreshCaches": {
@@ -1048,6 +1068,10 @@
       "name": "string | number"
     }
   },
+  "admin.scanStatus": {
+    "source": "扫描状态",
+    "params": {}
+  },
   "admin.search": {
     "source": "搜索",
     "params": {}
@@ -1192,6 +1216,10 @@
   },
   "admin.trashEmpty": {
     "source": "回收站为空",
+    "params": {}
+  },
+  "admin.trashHint": {
+    "source": "移入回收站的标注可以在这里恢复。",
     "params": {}
   },
   "admin.trashTab": {

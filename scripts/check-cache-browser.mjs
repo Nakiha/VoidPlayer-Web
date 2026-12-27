@@ -37,6 +37,8 @@ try {
  const bars=await page.locator('.cache-overview :is(.cache-distribution,.cache-volume-bar)').evaluateAll(elements=>
   elements.map(el=>{const {top,width,height}=el.getBoundingClientRect(); return {top,width,height};}));
  assert.equal(bars.length,2);
+ assert.equal(await page.locator('.cache-list-heading').isVisible(),true);
+ assert.equal(await page.locator('.cache-types button[aria-pressed=true]').count(),1);
  assert.ok(Math.abs(bars[0].top-bars[1].top)<1 && Math.abs(bars[0].width-bars[1].width)<1 && bars[0].height===bars[1].height,
   'cache distribution and disk usage bars share a baseline and dimensions');
  for(const scheme of ['dark','light']){await page.emulateMedia({colorScheme:scheme});await page.waitForFunction(s=>document.documentElement.dataset.theme===s,scheme);await page.screenshot({path:browserArtifact(`voidplayer-caches-frames-${scheme}-${name}.png`)});}
@@ -61,6 +63,7 @@ try {
  assert.equal(await page.locator('#cache-path').isVisible(),true);
  assert.match(await page.locator('#cache-annotation-previews-count').textContent(),/53/);
  await page.locator('#cache-search').fill('没有的关键词');await page.locator('#cache-search-form button').click();await page.getByText('没有匹配的缓存',{exact:true}).waitFor();
+ assert.equal(await page.locator('.cache-list-heading').isVisible(),false,'the empty result does not retain column labels');
  await page.locator('#cache-search').fill('');await page.locator('#cache-search-form button').click();await page.waitForFunction(()=>document.querySelectorAll('.cache-row').length===50);
  await page.setViewportSize({width:390,height:844});await page.emulateMedia({colorScheme:'dark'});await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');await page.screenshot({path:browserArtifact(`voidplayer-caches-narrow-${name}.png`)});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'no horizontal overflow');
  await page.setViewportSize({width:1512,height:850});

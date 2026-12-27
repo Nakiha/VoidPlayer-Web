@@ -24,6 +24,9 @@ import { randomUUID } from '../../shared/utils/uuid.ts';
 import '../themes/accessibility.css';
 import '../style.css';
 import './style.css';
+import './storage.css';
+import './records.css';
+import './monitoring.css';
 import { observeTheme } from '../ui/theme.ts';
 import { icon } from '../ui/icons.ts';
 import { installMeasurements } from './measurement.ts';
@@ -114,6 +117,8 @@ function updateRootActions() {
   $('add-root').toggleAttribute('disabled', rootSaving || !rootConfig?.writable || !!pendingRoot());
   for (const control of $('root-editor').querySelectorAll<HTMLInputElement | HTMLButtonElement>('input,button:not(.admin-root-scan)')) control.disabled = rootSaving || !rootConfig?.writable;
   $('roots-form').setAttribute('aria-busy',String(rootSaving));
+  $('roots-draft-state').hidden = !rootDirty;
+  $('roots-empty').hidden = !rootConfig || $('root-editor').childElementCount > 0;
   renderRootStates();
 }
 function readDraft(): Root[] {
@@ -121,7 +126,7 @@ function readDraft(): Root[] {
 }
 function rootRow(root: Root) {
   const row = document.createElement('div'); row.className = 'admin-root-row'; row.dataset.id = root.id;
-  localizedFragment(row, () => `<label><input data-field="name" aria-label="${th(msg("admin.dirNameAria", "目录名称"))}" placeholder="${th(msg("admin.dirNamePh", "例如：拍摄素材"))}" required maxlength="120"></label><label><input data-field="path" aria-label="${th(msg("admin.serverPathAria", "服务器上的目录路径"))}" placeholder="${th(msg("admin.serverPathPh", "填写完整目录路径"))}" required maxlength="4096" spellcheck="false"></label><button type="button" class="icon-button admin-root-scan">${icon('refreshRegular')}</button><button type="button" class="icon-button admin-danger" aria-label="${th(msg("admin.removeDir", "移除目录"))}" title="${th(msg("admin.removeDirTitle", "移出媒体库，不删除文件"))}">${icon('trash')}</button>`);
+  localizedFragment(row, () => `<label><input data-field="name" aria-label="${th(msg("admin.dirNameAria", "目录名称"))}" placeholder="${th(msg("admin.dirNamePh", "例如：拍摄素材"))}" required maxlength="120"></label><label><input data-field="path" aria-label="${th(msg("admin.serverPathAria", "服务器上的目录路径"))}" placeholder="${th(msg("admin.serverPathPh", "填写完整目录路径"))}" required maxlength="4096" spellcheck="false"></label><span class="admin-root-state"></span><button type="button" class="icon-button admin-root-scan">${icon('refreshRegular')}</button><button type="button" class="icon-button admin-danger" aria-label="${th(msg("admin.removeDir", "移除目录"))}" title="${th(msg("admin.removeDirTitle", "移出媒体库，不删除文件"))}">${icon('trash')}</button>`);
   row.querySelector<HTMLInputElement>('[data-field=name]')!.value = root.name;
   const pathInput = row.querySelector<HTMLInputElement>('[data-field=path]')!;
   pathInput.value = root.path;
@@ -161,12 +166,16 @@ function renderRootStates() {
     button.setAttribute('aria-disabled',String(rootSaving || draft || busy));
     button.setAttribute('aria-busy',String(busy));
     button.dataset.state=code;
+    const labelState = () => draft ? t(msg('admin.rootDraft', '待保存'))
+      : code === 'ready' ? t(msg('admin.rootScanned', '已扫描')) : stateLabels[code] ?? code;
+    const state = row.querySelector<HTMLElement>('.admin-root-state')!;
+    state.dataset.state = code;
+    localizedText(state, labelState);
     button.querySelector('.icon')!.classList.toggle('share-spinner',busy);
     localizedAttribute(button,'aria-label',() => t(msg('admin.scanRoot','扫描目录：{name}'),{name:name.value.trim()}));
     localizedAttribute(button,'data-tooltip',() => {
       const label=t(msg('admin.scanRoot','扫描目录：{name}'),{name:name.value.trim()});
-      const state=draft ? t(msg('admin.rootDraft','待保存'))
-        : code==='ready' ? t(msg('admin.rootScanned','已扫描')) : stateLabels[code]??code;
+      const state = labelState();
       const current=scanStatus?.scanning && scanStatus.job?.current_root===root?.id;
       const progress=current ? t(msg('admin.scanCurrentProgress','本轮已读取 {directories, plural, other {# 个目录}}、{media, plural, other {# 个媒体}}'),
         {directories:Number(scanStatus?.job?.visited??0),media:Number(scanStatus?.job?.files??0)}) : '';
@@ -302,8 +311,9 @@ async function loadLogs(target = logPages.uploads.page, pageSize = logPages.uplo
   for (const user of users.users) userNames.set(user.id, user.name);
   Object.assign(logPages.uploads, { page: page.page ?? 1, pages: page.pages ?? 1, total: page.total ?? page.entries.length,
     pageSize: page.pageSize ?? pageSize });
+  if (selectedLog && !page.entries.some(entry => entry.name === selectedLog!.name && entry.version === selectedLog!.version)) clearLog();
   if (!page.entries.length) {
-    $('log-list').replaceChildren(emptyState(() => page.enabled ? t(msg("admin.noUploadedLogs", "暂无上传日志")) : t(msg("admin.logsDisabled", "未开启日志接收")), () => page.enabled ? t(msg("admin.logsEmptyHint", "在播放器的“设置 → 日志”中点击“上传日志”，即可在这里查看")) : t(msg("admin.logsNoDir", "服务器未设置日志接收目录，你仍可在播放器中下载本地日志")), true)); syncLogViews(); return;
+    $('log-list').replaceChildren(emptyState(() => page.enabled ? t(msg("admin.noUploadedLogs", "暂无上传日志")) : t(msg("admin.logsDisabled", "未开启日志接收")), () => page.enabled ? t(msg("admin.logsEmptyHint", "在播放器的“设置 → 日志”中点击“上传日志”，即可在这里查看")) : t(msg("admin.logsNoDir", "服务器未设置日志接收目录，你仍可在播放器中下载本地日志")), { player: true, glyph: 'fileText' })); syncLogViews(); return;
   }
   const rows = page.entries.map((entry, index) => {
     const button = document.createElement('button'); button.className = 'admin-log-item source-row';
@@ -349,8 +359,29 @@ function renderRequests() {
     const transfer = typeof request.responseBodyBytes === 'number' ? `${request.responseBodyBytes} B` : '';
     const details = [transfer, request.contentEncoding, target,media?.version?`v=${media.version}`:'',request.range,query?new URLSearchParams(query).toString():''].filter(Boolean).join(' · ');
     row.title = details;
-    const cells = () => [`${formatDate(String(request.t))} · ${userNames.get(String(request.actorId)) ?? (request.actorId === 'local' ? t(msg("admin.localUser", "本机用户")) : request.actorId ?? t(msg("admin.anonymous", "匿名")))} · ${request.clientIp ?? '—'}`, `${request.method} ${request.url}${details?` · ${details}`:''}`, String(request.status), `${request.ms} ms`];
-    for (let i=0; i<4; i++) { const span = document.createElement('span'); localizedText(span, () => cells()[i]); row.append(span); }
+    const who = document.createElement('span'), endpoint = document.createElement('span');
+    const received = document.createElement('time'), actor = document.createElement('small');
+    localizedText(received, () => formatDate(String(request.t)));
+    localizedText(actor, () => {
+      const name = userNames.get(String(request.actorId)) ?? (request.actorId === 'local'
+        ? t(msg('admin.localUser', '本机用户')) : request.actorId ?? t(msg('admin.anonymous', '匿名')));
+      return `${name} · ${request.clientIp ?? '—'}`;
+    });
+    who.append(received, actor);
+    const address = document.createElement('code');
+    address.textContent = `${request.method} ${request.url}`;
+    endpoint.append(address);
+    if (details) {
+      const detail = document.createElement('small');
+      detail.textContent = details;
+      endpoint.append(detail);
+    }
+    const status = document.createElement('span'), duration = document.createElement('span');
+    status.className = 'admin-response-status';
+    status.textContent = String(request.status);
+    status.dataset.category = Number(request.status) >= 400 ? 'error' : Number(request.status) >= 200 ? 'ok' : '';
+    duration.textContent = `${request.ms} ms`;
+    row.append(who, endpoint, status, duration);
     row.dataset.id = id; list.insertBefore(row, list.children[index++] ?? null);
   }
   for (const row of retained.values()) row.remove();
@@ -378,8 +409,8 @@ function syncLogPages() {
   $('logs-next').toggleAttribute('disabled', current.page >= current.pages);
   $('log-pages').setAttribute('aria-busy', String(loadingLogs));
   text('logs-page-count', () => `/ ${current.pages}`);
-  text('logs-record-count', () => t(msg('admin.recordCount', '{total} 条'), { total: current.total }));
-  localizedAttribute($('log-pages'), 'aria-label', () => t(msg('admin.paginationSummary', '第 {page} / {pages} 页，共 {total} 条'), current));
+  text('logs-record-count', () => t(msg('admin.recordCount', '{total, plural, other {# 条}}'), { total: current.total }));
+  localizedAttribute($('log-pages'), 'aria-label', () => t(msg('admin.paginationSummary', '第 {page} / {pages} 页，共 {total, plural, other {# 条}}'), current));
   pageSizeMenu.sync(String(current.pageSize), t(msg('admin.itemsPerPage', '{count} 条 / 页'), { count: current.pageSize }), true);
   $('logs-page-size').dataset.pageSize = String(current.pageSize);
   localizedAttribute($('logs-page-size'), 'data-tooltip', () => t(msg('admin.itemsPerPage', '{count} 条 / 页'), { count: current.pageSize }));
@@ -412,7 +443,16 @@ function revealCurrentCategory() {
 }
 compactNavigation.addEventListener('change', revealCurrentCategory, { signal: life.signal });
 for (const [id] of PANES()) document.querySelector<HTMLButtonElement>(`[data-pane=${id}]`)!.onclick = () => {
-  history.replaceState(null, '', `#${id}`); pane = id; measurements.activate(id === 'measurements'); notice(() => ''); for (const [item] of PANES()) { $(`pane-${item}`).hidden = id !== item; document.querySelector(`[data-pane=${item}]`)!.setAttribute('aria-current', id === item ? 'page' : 'false'); }
+  history.replaceState(null, '', `#${id}`);
+  const changed = pane !== id;
+  pane = id;
+  measurements.activate(id === 'measurements');
+  notice(() => '');
+  for (const [item] of PANES()) {
+    $(`pane-${item}`).hidden = id !== item;
+    document.querySelector(`[data-pane=${item}]`)!.setAttribute('aria-current', id === item ? 'page' : 'false');
+  }
+  if (changed) app.querySelector<HTMLElement>('.admin-content')!.scrollTop = 0;
   revealCurrentCategory();
   if (id === 'overview') void overview.refresh(); else overview.stop();
   libraryBrowser.activate(id === 'library');
@@ -422,6 +462,11 @@ for (const [id] of PANES()) document.querySelector<HTMLButtonElement>(`[data-pan
   if (id === 'caches') caches.activate();
   if (id === 'annotations') annotationAdmin.activate();
   if (id === 'logs') void act(logsMode === 'requests' ? () => poll(true) : loadLogs);
+};
+$('roots-toggle').onclick = () => {
+  const form = $('roots-form');
+  form.hidden = !form.hidden;
+  $('roots-toggle').setAttribute('aria-expanded', String(!form.hidden));
 };
 $('add-root').onclick = () => {
   if (rootSaving || !rootConfig?.writable) return;

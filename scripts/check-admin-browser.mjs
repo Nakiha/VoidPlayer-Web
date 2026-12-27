@@ -655,11 +655,13 @@ try {
     await direct.locator('[data-pane=overview]').click();
     await direct.waitForFunction(expected => document.querySelector('#cpu-trend')?.getAttribute('d')?.split('M').length === expected + 1, visit, { timeout: 5000 });
     assert.notEqual(await direct.locator('#uptime').textContent(), '—');
-    assert.deepEqual(await direct.locator('.overview-trend path').evaluateAll(paths => paths.map(path => path.getTotalLength())), [0, 0],
+    assert.equal(await direct.locator('.overview-chart .overview-point[visibility=visible]').count(), 2,
+      'the first real sample appears without drawing toward missing history');
+    assert.deepEqual(await direct.locator('.overview-trend .overview-line').evaluateAll(paths => paths.map(path => path.getTotalLength())), [0, 0],
       'an isolated observation must show its metric without drawing a dot or bridging a gap');
     if (visit === 2) {
       await direct.locator('[data-pane=overview]').click();
-      await direct.waitForFunction(() => [...document.querySelectorAll('.overview-trend path')].every(path => path.getTotalLength() > 0));
+      await direct.waitForFunction(() => [...document.querySelectorAll('.overview-trend .overview-line')].every(path => path.getTotalLength() > 0));
     }
     await direct.locator('[data-pane=preferences]').click();
   }
@@ -722,7 +724,9 @@ try {
   await automatic.uncheck();
   await analysisContexts.fill('2');
   assert.equal(await page.locator('#analysis-resource-save').isDisabled(), true);
+  assert.equal(await analysisContexts.getAttribute('aria-invalid'), 'true');
   await analysisThreads.fill('3');
+  assert.equal(await analysisContexts.getAttribute('aria-invalid'), 'false');
   await page.getByLabel('服务端分析并发数').fill('12');
   await page.getByRole('button', { name: '保存分析配置', exact: true }).click();
   await page.locator('#analysis-resource-save-state').filter({ hasText: '分析配置已保存' }).waitFor();
@@ -740,7 +744,13 @@ try {
   await page.waitForFunction(() => document.getElementById('analysis-concurrency')?.value === '12');
 
   await page.locator('[data-pane=overview]').click();
-  assert.equal(await page.evaluate(() => { const rows = [...document.querySelectorAll('#pane-overview .admin-properties > div')]; return rows.every((r, i) => !i || r.getBoundingClientRect().top > rows[i-1].getBoundingClientRect().top); }), true, 'properties must remain a single ordered list');
+  const sections = await page.locator('#pane-overview .admin-properties').evaluateAll(lists => lists.map(list => {
+    const rows = [...list.children].map(row => row.getBoundingClientRect());
+    return { x: rows[0].x, top: rows[0].top, ordered: rows.every((r, i) => !i || r.top >= rows[i - 1].bottom) };
+  }));
+  assert.equal(sections.length, 2);
+  assert.ok(sections.every(panel => panel.ordered), 'overview labels stay paired with their values');
+  assert.ok(sections[0].x < sections[1].x && sections[0].top === sections[1].top, 'index and service share a desktop row');
   await page.screenshot({ path: browserArtifact(`voidplayer-admin-overview-light-${browserName}.png`) });
   const headingBeforeToast=await page.locator('#pane-overview .admin-heading').evaluate(el => el.offsetTop);
   await page.route('**/api/admin/status?view=overview', route => route.fulfill({ status: 503, json: { error: '服务暂不可用，请重试' } }));
@@ -780,8 +790,9 @@ try {
   };
   await showScan();
   const rootScan=page.locator('.admin-root-row[data-id=local] .admin-root-scan');
-  assert.equal(await page.locator('#scan-progress, #scan-current, #scan-refresh, #scan-cancel, .admin-root-state, .admin-scan-status').count(),0,
-    'only per-directory scan controls remain; there are no global scan controls or visible progress/status columns');
+  assert.equal(await page.locator('#scan-progress, #scan-current, #scan-refresh, #scan-cancel, .admin-scan-status').count(),0,
+    'scan actions and status stay with their own directory');
+  assert.deepEqual(await page.locator('.admin-root-row .admin-root-state').allInnerTexts(),actualScan.roots.map(() => '已扫描'));
   assert.equal(await page.locator('#control-tooltip').count(),1,'admin controls share one tooltip owner');
   assert.equal(await page.locator('.admin-root-row .admin-root-scan').count(),actualScan.roots.length);
   await rootScan.hover();await page.locator('#control-tooltip').filter({hasText:'已扫描'}).waitFor();
@@ -815,6 +826,7 @@ try {
     scanView={...scanView,roots:scanView.roots.map(root => root.id==='local'?{...root,state}:root)};await showScan();
     await page.locator(`.admin-root-row[data-id=local] .admin-root-scan[data-state=${state}]`).waitFor();
     assert.ok((await rootScan.getAttribute('data-tooltip')).includes(label));
+    assert.equal(await page.locator('.admin-root-row[data-id=local] .admin-root-state').innerText(),label);
   }
   scanView={...scanView,roots:actualScan.roots,job:{...scanView.job,state:'completed',errors:1},
     errors:[{root_id:'local',path:'unreadable',code:'EACCES'}]};await showScan();
@@ -838,11 +850,18 @@ try {
   });
   assert.ok(rootsCard.controls.every(Boolean),'save and reset actions sit above the directory editor');
   assert.ok(rootsCard.borders.every(border => border==='0px'),'directory fields use borderless setting-style fills');
-  assert.deepEqual(await page.locator('.admin-root-columns > span').allTextContents(),['名称','服务器路径'],'the directory editor has one shared header');
+  assert.deepEqual(await page.locator('.admin-root-columns > span').allTextContents(),['名称','服务器路径','扫描状态'],'the directory editor has one shared header');
   assert.equal(await page.locator('.admin-root-row').evaluateAll(rows => rows.every(row => getComputedStyle(row).borderTopWidth==='0px'
     && [...row.querySelectorAll('label')].every(label => !label.textContent.trim()))),true,'directory rows have no separators or repeated headings');
   assert.equal(rootsCard.saveGlyph,'save');assert.equal(rootsCard.saveText,'','the save action is an accessible floppy-disk icon');
   await page.getByLabel('目录名称').first().fill('本机拍摄素材');
+  assert.equal(await page.locator('.admin-root-state').first().innerText(), '待保存');
+  await page.locator('#roots-toggle').click();
+  assert.equal(await page.locator('#roots-form').isVisible(), false);
+  assert.equal(await page.locator('#roots-draft-state').isVisible(), true);
+  assert.equal(await page.locator('#admin-library-browser').isVisible(), true);
+  await page.locator('#roots-toggle').click();
+  assert.equal(await page.getByLabel('目录名称').first().inputValue(), '本机拍摄素材');
   const leavePrompt = page.waitForEvent('dialog');
   const returnClick = page.getByRole('link', { name: '返回播放器', exact: true }).click();
   await (await leavePrompt).dismiss(); await returnClick;
@@ -894,7 +913,10 @@ try {
   assert.equal(await page.getByRole('progressbar', {name:'报告数量', exact:true}).getAttribute('max'), String(logStorage.storage.reports.maxFiles));
   assert.equal(await page.getByRole('progressbar', {name:'报告数量', exact:true}).getAttribute('value'), String(logStorage.storage.reports.files));
   assert.equal(await page.getByRole('progressbar', {name:'存储占用', exact:true}).count(), 2);
-  assert.equal(await page.locator('.admin-log-item').first().evaluate(row => getComputedStyle(row).padding), '4px');
+  assert.ok(await page.locator('.admin-log-item').first().evaluate(row => {
+    const box = row.getBoundingClientRect();
+    return box.height >= 52 && row.scrollWidth <= row.clientWidth && row.querySelector('strong').getBoundingClientRect().top > box.top;
+  }), 'log rows have space for a timestamp and metadata, without horizontal clipping');
   await page.locator('.admin-log-item').first().click();
   await page.waitForFunction(() => document.getElementById('log-json')?.value.includes('admin-browser'));
   assert.ok((await page.locator('#log-json').inputValue()).includes('<script>'));
@@ -932,6 +954,10 @@ try {
     assert.ok(result.bytes > 0 && result.bytes <= 64 * 1024 * 1024);
     if (kind !== 'storage') { assert.ok(result.client.bytes > 0); assert.ok(result.client.elapsedMs > 0); }
     assert.ok(!(await page.locator('#measure-rate').textContent()).includes('NaN'));
+    const meters = await page.locator('.admin-measure-metrics progress').evaluateAll(items =>
+      items.map(item => ({ max: item.max, current: item.value })));
+    assert.deepEqual(meters.map(item => item.max), [result.limitBytes, result.seconds * 1000]);
+    assert.ok(meters.every(item => item.current > 0 && item.current <= item.max));
   }
   await page.screenshot({ path: browserArtifact(`voidplayer-admin-measure-dark-${browserName}.png`) });
   assert.equal(await page.locator('.admin-measure-metrics > div').first().evaluate(tile => getComputedStyle(tile).background),
@@ -955,6 +981,20 @@ try {
       await page.getByRole('button', { name, exact: true }).click();
       const fits = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('.admin-content > section:not([hidden])')].every(e => e.scrollWidth <= e.clientWidth + 1));
       assert.equal(fits, true, `${name} overflows at ${width}px`);
+      if (name === '首选项') {
+        const fields = await page.evaluate(() => {
+          const language = document.querySelector('#language-choice').getBoundingClientRect();
+          const toggle = document.querySelector('#analysis-auto-threads').getBoundingClientRect();
+          const limit = document.querySelector('#analysis-threads').getBoundingClientRect();
+          return { languageHeight: language.height, drift: Math.abs(toggle.right - limit.right) };
+        });
+        assert.ok(fields.languageHeight <= 44 && fields.drift < 1, 'language stays on one line and analysis controls align');
+      }
+      if (name === '测速') {
+        const [left, right] = await page.locator('.admin-measure-layout > div').evaluateAll(items =>
+          items.map(item => item.getBoundingClientRect().top));
+        assert.equal(left === right, width >= 1280, 'results stack below setup on narrow viewports');
+      }
       if (width === 390) {
         const visible = await page.locator('#admin-navigation-items').evaluate(strip => {
           const buttons = [...strip.querySelectorAll('button')], active = strip.querySelector('[aria-current=page]');

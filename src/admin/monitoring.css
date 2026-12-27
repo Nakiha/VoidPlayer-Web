@@ -1,0 +1,108 @@
+/* Overview charts remain independent across missing samples. */
+#overview-updated, #pane-overview .admin-section-title small { color: var(--text-secondary); font-size: 12px; }
+#overview-updated { display: inline-flex; align-items: center; gap: 7px; }
+#overview-updated[data-fresh]::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--mark-teal); }
+.overview-trend { --chart-color: var(--mark-blue); }
+.overview-trend:nth-child(2) { --chart-color: var(--mark-teal); }
+.overview-chart-heading, .overview-chart-heading span, .overview-vitals dt { display: flex; align-items: center; gap: 8px; }
+.overview-chart-heading { justify-content: space-between; flex-wrap: wrap; }
+.overview-chart-heading span { color: var(--text); }
+.overview-chart-heading small { color: var(--text-secondary); font-variant-numeric: tabular-nums; font-size: 12px; }
+.overview-chart-heading .icon, .overview-chart { color: var(--chart-color); }
+.overview-chart { width: 100%; height: 68px; margin-top: 6px; overflow: visible; }
+.overview-chart :is(line, path) { vector-effect: non-scaling-stroke; }
+.overview-guide { stroke: var(--divider); stroke-dasharray: 3 5; }
+.overview-line { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 2; }
+.overview-point { stroke: currentColor; stroke-width: 7; stroke-linecap: round; }
+.overview-vitals {
+  display: grid;
+  grid-template-columns: minmax(0, .85fr) minmax(0, .65fr) minmax(0, 1.3fr) minmax(0, 1.75fr);
+  gap: 16px;
+  margin: var(--admin-space) 0 0;
+  padding: var(--admin-inset);
+  background: var(--admin-paper);
+  border-radius: var(--admin-radius);
+}
+.overview-vitals :is(dt, dd) { text-align: left; padding: 0; }
+.overview-vitals dt { font-size: 12px; color: var(--text-secondary); }
+.overview-vitals .icon { width: 16px; height: 16px; }
+.overview-vitals dd { margin: 8px 0 0; font-size: 14px; font-weight: 500; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.overview-details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--admin-space); }
+.overview-details > div { display: flex; flex-direction: column; }
+.overview-details .admin-properties { flex: 1; }
+#data-dir { font: 12px/1.6 var(--font-mono); }
+@container admin (max-width: 820px) {
+  .overview-vitals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .overview-details { grid-template-columns: minmax(0, 1fr); }
+}
+@container admin (max-width: 520px) {
+  .overview-chart-heading { flex-direction: column; align-items: flex-start; gap: 4px; }
+  .overview-chart-heading small { font-size: 11px; }
+  .overview-trend .overview-chart { height: 46px; }
+  .overview-vitals { gap: 18px 12px; }
+  .overview-vitals dd { font-size: 13px; }
+}
+#system-free-meter { display: block; width: 100%; max-width: 200px; height: 6px; margin-top: 4px; appearance: none; background: var(--surface-hover); border-radius: 99px; }
+#system-free-meter::-webkit-meter-bar { height: 6px; border: 0; background: var(--surface-hover); border-radius: 99px; }
+#system-free-meter::-webkit-meter-optimum-value { background: var(--mark-teal); border-radius: inherit; }
+#system-free-meter::-moz-meter-bar { background: var(--mark-teal); border-radius: inherit; }
+
+/* Measurements keep setup and live readings in place during a transfer. */
+.admin-measure-layout { display: grid; grid-template-columns: minmax(262px, 31%) minmax(0, 1fr); gap: 24px; }
+.admin-content .admin-measure-config h2, .admin-measure-layout .admin-section-title {
+  display: flex;
+  align-items: center;
+  min-height: 24px;
+  margin: 0 0 12px;
+}
+.admin-measure-options, #measure-media-picker { display: grid; gap: 16px; }
+.admin-measure-options .choice-trigger, .admin-measure-file .choice-trigger { width: 100%; min-width: 0; height: 38px; justify-content: space-between; }
+.admin-measure-options .choice-trigger > span, .admin-measure-file .choice-trigger > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.admin-measure-layout .admin-settings-card label { color: var(--text); }
+.admin-measure-search { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.admin-measure-search label { flex: 1 1 108px; }
+#measure-media-picker { margin-top: 16px; }
+#measure-media-picker .admin-actions { margin-top: 0; }
+#measure-media-page { flex-basis: 100%; margin: 0; }
+.admin-measure-actions { display: flex; margin-top: 24px; }
+.admin-measure-actions button { flex: 1; min-height: 38px; }
+#measure-cancel { color: var(--action-danger); background: var(--action-danger-fill); }
+#measure-state { margin: 0; }
+#measure-state[data-state=completed] { color: var(--mark-teal); }
+#measure-state[data-state=running] { color: var(--admin-action); }
+#measure-state[data-state=failed] { color: var(--action-danger); }
+#measure-empty { min-height: 318px; background: var(--admin-paper); }
+.admin-measure-metrics strong { overflow-wrap: anywhere; font-size: clamp(18px, 2.4cqi, 26px); }
+.admin-measure-metrics span { display: flex; align-items: center; gap: 8px; }
+.admin-measure-metrics .icon { color: var(--admin-action); }
+.admin-measure-metrics progress {
+  width: 100%;
+  height: 5px;
+  margin-top: 6px;
+  appearance: none;
+  border: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--surface-group);
+}
+.admin-measure-metrics progress::-webkit-progress-bar { background: var(--surface-group); }
+.admin-measure-metrics progress::-webkit-progress-value { background: var(--admin-action); }
+.admin-measure-metrics progress::-moz-progress-bar { background: var(--admin-action); }
+.admin-measure-result { margin-top: var(--admin-space); }
+@container admin (max-width: 815px) {
+  .admin-measure-layout { grid-template-columns: minmax(0, 1fr); }
+  .admin-measure-options { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .admin-measure-options label { justify-content: space-between; }
+  #measure-empty { min-height: 180px; }
+  .admin-measure-actions { margin-top: 16px; }
+}
+@container admin (max-width: 485px) {
+  .admin-measure-options { grid-template-columns: minmax(0, 1fr); }
+  .admin-content .admin-measure-options label {
+    display: grid;
+    grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr);
+    align-items: center;
+    gap: 8px;
+  }
+  .admin-measure-metrics { gap: 10px; }
+}

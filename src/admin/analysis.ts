@@ -4,18 +4,38 @@ import { rootReason, requestError } from './diagnostics.ts';
 import type {AnalysisSettings as Settings,AnalysisResources as Resources} from '../../shared/service/admin.ts';
 
 export function analysisSettingsShell() {
-  return `<h2 id="analysis-settings-title">${th(msg('admin.analysisResources', '分析资源'))}</h2>
-    <form id="analysis-resources" aria-labelledby="analysis-settings-title" class="admin-settings-card">
-    <div class="admin-analysis-fields">
-      <label>${th(msg('admin.analysisConcurrency', '服务端分析并发数'))}<input id="analysis-concurrency" type="number" min="1" max="32" step="1" required disabled aria-describedby="analysis-resource-status"></label>
-      <label><input id="analysis-auto-threads" type="checkbox" disabled>${th(msg('admin.analysisAutomaticThreads', '按编码和服务器负载分配解码线程'))}</label>
-      <label>${th(msg('admin.analysisThreads', '解码线程上限'))}<input id="analysis-threads" type="number" min="1" max="4" step="1" required disabled></label>
-      <label>${th(msg('admin.analysisContexts', '帧上下文数'))}<input id="analysis-contexts" type="number" min="1" max="1" step="1" required disabled></label>
+  return `<div class="admin-preference-group">
+    <div>
+      <h2 id="analysis-settings-title">${th(msg('admin.analysisResources', '分析资源'))}</h2>
+      <p id="analysis-resource-status" class="admin-caption" role="status"></p>
     </div>
-    <div class="admin-analysis-status"><span id="analysis-resource-status" role="status"></span><span id="analysis-resource-save-state" role="status"></span></div>
-    <div class="admin-form-actions"><button id="analysis-resource-reload" type="button">${th(msg('admin.analysisReload', '载入配置'))}</button>
-      <button id="analysis-resource-save" type="submit" class="admin-primary" disabled>${th(msg('admin.analysisSave', '保存分析配置'))}</button></div>
-  </form>`;
+    <form id="analysis-resources" aria-labelledby="analysis-settings-title" class="admin-settings-card">
+      <div class="admin-analysis-fields">
+        <label>
+          <span>${th(msg('admin.analysisConcurrency', '服务端分析并发数'))}</span>
+          <input id="analysis-concurrency" type="number" min="1" max="32" step="1" required disabled aria-describedby="analysis-resource-status">
+        </label>
+        <label class="admin-auto-row">
+          <span>${th(msg('admin.analysisAutomaticThreads', '按编码和服务器负载分配解码线程'))}</span>
+          <input id="analysis-auto-threads" type="checkbox" role="switch" disabled>
+        </label>
+        <label>
+          <span>${th(msg('admin.analysisThreads', '解码线程上限'))}</span>
+          <input id="analysis-threads" type="number" min="1" max="4" step="1" required disabled>
+        </label>
+        <label>
+          <span>${th(msg('admin.analysisContexts', '帧上下文数'))}</span>
+          <input id="analysis-contexts" type="number" min="1" max="1" step="1" required disabled aria-describedby="analysis-contexts-hint">
+        </label>
+        <p class="admin-caption" id="analysis-contexts-hint">${th(msg('admin.contextsHint', '帧上下文数不能超过解码线程上限。'))}</p>
+      </div>
+      <div class="admin-form-actions">
+        <span id="analysis-resource-save-state" class="admin-caption" role="status"></span>
+        <button id="analysis-resource-reload" type="button">${th(msg('admin.analysisReload', '载入配置'))}</button>
+        <button id="analysis-resource-save" type="submit" class="admin-primary" disabled>${th(msg('admin.analysisSave', '保存分析配置'))}</button>
+      </div>
+    </form>
+  </div>`;
 }
 
 export function installAnalysisSettings(
@@ -34,6 +54,13 @@ export function installAnalysisSettings(
   function controls() {
     for (const field of inputs) field.disabled = busy || !settings?.writable;
     if (automatic.checked) threads.disabled = contexts.disabled = true;
+    $('analysis-contexts-hint').hidden = automatic.checked;
+    for (const field of [input, threads, contexts]) {
+      const invalid = !field.disabled && !field.validity.valid;
+      field.setAttribute('aria-invalid', String(invalid));
+      if (invalid) field.setAttribute('aria-description', field.validationMessage);
+      else field.removeAttribute('aria-description');
+    }
     $('analysis-resource-save').toggleAttribute('disabled', busy || !dirty || !settings?.writable || inputs.some(field => !field.disabled && !field.validity.valid));
     $('analysis-resource-reload').toggleAttribute('disabled', busy);
     localizedText($('analysis-resource-save-state'), () => busy ? t(msg('admin.saving', '正在保存…'))
