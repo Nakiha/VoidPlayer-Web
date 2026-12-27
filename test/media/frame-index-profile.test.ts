@@ -1,3 +1,4 @@
+import { localMediaSkip } from '../helpers/media-prerequisite.ts';
 import {openPacketMedia} from '../../src/media/decoding/packet-media.ts';
 import { BrowserWorker as Worker } from '../helpers/browser-worker-host.ts';
 import { test } from 'node:test';
@@ -62,7 +63,7 @@ test('cold and warm server corruption prefixes import the same decode boundary a
 test('cold server index build returns AVIO, scan, storage and CPU profile counters', async t => {
   const coreDir = process.env.WASM_CORE_DIR || path.resolve('public/vendor/voidplayer-core');
   if (!existsSync(path.join(coreDir, 'voidplayer-core.js')) || !existsSync(path.join(coreDir, 'voidplayer-core.wasm'))) {
-    t.skip('WASM core is not synced');
+    t.skip(localMediaSkip('WASM core is not synced'));
     return;
   }
 

@@ -1,3 +1,4 @@
+import { localMediaSkip } from '../helpers/media-prerequisite.ts';
 import { copyAnalysisCoreManifests } from '../helpers/analysis-core-manifests.ts';
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -423,8 +424,9 @@ test("legal interlaced and high-depth inputs report the same capability reasons 
 });
 
 test('configured server VVC analysis runs in a threaded worker', {
-  skip: !await access(join(coreDir, 'threading.json')).then(() => true, () => false) ||
-    !await access(resolve('fixtures/video/h266_10s_1920x1080.mp4')).then(() => true, () => false),
+  skip: (!await access(join(coreDir, 'threading.json')).then(() => true, () => false) ||
+    !await access(resolve('fixtures/video/h266_10s_1920x1080.mp4')).then(() => true, () => false))
+    && localMediaSkip('Threaded analysis core and VVC fixture are required'),
 }, async () => {
   const f = await fixture(resolve('fixtures/video'), 'h266_10s_1920x1080.mp4');
   const scheduler = new AnalysisScheduler(f.library, coreDir, join(f.folder, 'analysis'));

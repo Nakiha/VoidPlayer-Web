@@ -1,3 +1,4 @@
+import { localMediaSkip } from '../helpers/media-prerequisite.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
@@ -15,6 +16,10 @@ import type {AnalysisOutput} from '../../shared/analysis/bitstream/products.ts';
 const manifest=JSON.parse(await readFile('public/vendor/voidplayer-analysis/manifest.json','utf8'));
 const create=(await import(pathToFileURL(path.resolve('public/vendor/voidplayer-analysis/voidplayer-analysis.js')).href)).default;
 const probe=await create(),extension=typeof probe._vpa_execution_abi==='function'&&probe._vpa_execution_abi()===1;probe._vpa_close();
+function skipExecution(fixture?: string) {
+  if (!extension) return localMediaSkip('Expected analysis execution ABI 1');
+  return !!fixture && !existsSync(fixture) && localMediaSkip('Missing analysis fixture: ' + fixture);
+}
 const reader=(data:Uint8Array)=>({size:data.length,async read(at:number,n:number){assert.ok(at>=0&&n>=0&&at+n<=data.length);return data.slice(at,at+n);},close(){}});
 const canonical=(r:AnalysisOutput)=>{const {metrics,...rest}=r;return rest;};
 const assertMain10=(r:AnalysisOutput)=>{
@@ -66,18 +71,18 @@ async function assertPreciseBlocks(name:string,au:number,fastOpen:number,reason:
  }
 }
 for(const [name,reason,fastOpen] of [['normal',null,1],['late-hash',4,1],['late-grain',3,1],['late-pps',2,1],['main10',null,1],['main10-late-hash',4,1],['main10-late-grain',3,1],['main10-late-pps',2,1],['open-gop',null,0]] as const)
-test(`HEVC precise blocks ${name}: same reference preroll and winning target`,{skip:!extension?'requires upstream execution ABI1; older pinned core remains full':false},()=>assertPreciseBlocks(name,name==='open-gop'?36:12,fastOpen,reason));
+test(`HEVC precise blocks ${name}: same reference preroll and winning target`,{ skip: skipExecution() },()=>assertPreciseBlocks(name,name==='open-gop'?36:12,fastOpen,reason));
 const vvcCases=[['vvc',null,1],['vvc-late-hash',4,1],['vvc-late-pps',null,1],['vvc-late-changed-pps',2,1],['vvc-late-grain',3,1]] as const;
 for(const [name,reason,fastOpen] of vvcCases){
- const ready=existsSync(path.join('fixtures/analysis-execution',name+'.mp4'));
- test(`VVC precise blocks ${name}: same reference preroll and winning target`,{skip:!ready?'VVC fixtures require the synced h266 sample':!extension?'requires upstream execution ABI1; older pinned core remains full':false},()=>assertPreciseBlocks(name,12,fastOpen,reason));
+ const fixture = path.join('fixtures/analysis-execution', name + '.mp4');
+ test(`VVC precise blocks ${name}: same reference preroll and winning target`,{ skip: skipExecution(fixture) },()=>assertPreciseBlocks(name,12,fastOpen,reason));
 }
 
 for (const [name, fallback] of [
  ['vvc', 0], ['vvc-late-hash', 1], ['vvc-late-grain', 1], ['vvc-late-changed-pps', 1], ['main10', 0], ['normal', 1],
 ] as const) {
  const fixture = `fixtures/analysis-execution/${name}.mp4`;
- test(`Continuous blocks ${name}: publish only winning results`, { skip: !extension || !existsSync(fixture) }, async () => {
+ test(`Continuous blocks ${name}: publish only winning results`, { skip: skipExecution(fixture) }, async () => {
   const data = await readFile(fixture);
   const input = await openAnalysisInput(reader(data), new AbortController().signal);
   const firstPtsUs = Math.min(...input.packets.map(packet => packet.pts));
@@ -143,7 +148,7 @@ for (const [name, product, fallback] of [
  ['vvc-long', 'blocks', 0], ['vvc-long-late-hash', 'blocks', 1], ['vvc-late-hash', 'summary', 1],
 ] as const) {
  const fixture = `fixtures/analysis-execution/${name}.mp4`;
- test(`Progressive ${product} ${name}: verified prefix survives a full replay`, { skip: !extension || !existsSync(fixture) }, async () => {
+ test(`Progressive ${product} ${name}: verified prefix survives a full replay`, { skip: skipExecution(fixture) }, async () => {
   const data = await readFile(fixture), signal = new AbortController().signal;
   const input = await openAnalysisInput(reader(data), signal);
   const firstPtsUs = Math.min(...input.packets.map(packet => packet.pts)), count = input.packets.length;
@@ -190,8 +195,8 @@ for (const [name, product, fallback] of [
 }
 
 test('VVC server thread settings preserve progressive outputs through a late full replay', {
- skip: !existsSync('public/vendor/voidplayer-analysis/threading.json') ||
-   !existsSync('fixtures/analysis-execution/vvc-long-late-hash.mp4'),
+ skip: !existsSync('public/vendor/voidplayer-analysis/threading.json')
+   ? localMediaSkip('Threaded analysis core required') : skipExecution('fixtures/analysis-execution/vvc-long-late-hash.mp4'),
 }, async () => {
  const data = await readFile('fixtures/analysis-execution/vvc-long-late-hash.mp4');
  const signal = new AbortController().signal;
@@ -233,7 +238,7 @@ test('VVC server thread settings preserve progressive outputs through a late ful
 });
 
 test('VVC viewport summaries use a private fast attempt with the same output as full', {
- skip: !extension || !existsSync('fixtures/analysis-execution/vvc.mp4'),
+ skip: skipExecution('fixtures/analysis-execution/vvc.mp4'),
 }, async () => {
  const data = await readFile('fixtures/analysis-execution/vvc.mp4'), signal = new AbortController().signal;
  const input = await openAnalysisInput(reader(data), signal);

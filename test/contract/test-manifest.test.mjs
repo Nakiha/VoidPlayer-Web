@@ -11,6 +11,20 @@ import { selectAnalysisMatrixRows } from '../../scripts/testing/analysis-matrix.
 import { testManifest, validateManifest, selectCases, validateCiBrowserCoverage } from '../../scripts/testing/manifest.mjs';
 
 const clone = () => structuredClone(testManifest);
+test('direct media diagnostics may skip missing tools locally but fail in CI', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'vp-no-core-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  for (const ci of ['false', 'true']) {
+    const result = spawnSync(process.execPath, ['--test', '--test-name-pattern=^JS demux-only',
+      'test/media/frame-index-scan-modes.test.ts'], {
+      env: { ...process.env, NODE_TEST_CONTEXT: undefined, CI: ci, WASM_CORE_DIR: directory }, cwd: path.resolve(import.meta.dirname, '../..'),
+      encoding: 'utf8', timeout: 10000,
+    });
+    assert.equal(result.status, ci === 'true' ? 1 : 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /WASM core is not synced/);
+  }
+});
+
 test('npm test enumerates the complete unit catalog with no lost or repeated compatibility cases', () => {
   const root = path.resolve(import.meta.dirname, '../..');
   const command = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')).scripts.test.split(' ');

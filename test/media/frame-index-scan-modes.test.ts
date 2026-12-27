@@ -1,3 +1,4 @@
+import { localMediaSkip } from '../helpers/media-prerequisite.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
@@ -33,7 +34,7 @@ function makeOpenGopHevcFixture(directory: string): string | null {
 test('JS demux-only MPEG-TS index matches full-decode diagnostic records and seek pixels across codecs', async t => {
   const coreDir = process.env.WASM_CORE_DIR || path.resolve('public/vendor/voidplayer-core');
   if (!existsSync(path.join(coreDir, 'voidplayer-core.js')) || !existsSync(path.join(coreDir, 'voidplayer-core.wasm'))) {
-    t.skip('WASM core is not synced');
+    t.skip(localMediaSkip('WASM core is not synced'));
     return;
   }
 
@@ -48,7 +49,7 @@ test('JS demux-only MPEG-TS index matches full-decode diagnostic records and see
 
     for (const fixtureCase of cases) {
       if (!fixtureCase.fixture) {
-        await t.test(fixtureCase.name, { skip: 'ffmpeg with libx265 is required to generate the HEVC open-GOP fixture' }, () => {});
+        await t.test(fixtureCase.name, { skip: localMediaSkip('ffmpeg with libx265 is required to generate the HEVC open-GOP fixture') }, () => {});
         continue;
       }
       await t.test(fixtureCase.name, () => {
