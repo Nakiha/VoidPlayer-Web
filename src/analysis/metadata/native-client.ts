@@ -23,20 +23,17 @@ export class NativeAnalysisClient {
         this.pending.delete(reply.id); request.cleanup();
         if (reply.ok) request.resolve(reply.data); else { const error = new Error(reply.error); error.name = reply.name ?? 'Error'; request.reject(error); }
       };
-      if (typeof worker.addEventListener === 'function') {
-        const message=(event:MessageEvent)=>receive(event.data);
-        const error=(event:ErrorEvent)=>this.close(new Error(event.message));
-        const invalid=()=>this.close(new Error('Invalid native analysis worker reply.'));
-        worker.addEventListener('message',message);worker.addEventListener('error',error);worker.addEventListener('messageerror',invalid);
-        this.detachListeners=()=>{worker.removeEventListener('message',message);worker.removeEventListener('error',error);worker.removeEventListener('messageerror',invalid);};
-      } else {
-        const node = worker as unknown as { on(type: string, listener: (...args: any[]) => void): void; off(type: string, listener: (...args: any[]) => void): void };
-        const error=(error:unknown)=>this.close(error instanceof Error?error:new Error(String(error)));
-        const exit=(code:number)=>this.close(new Error(`Native analysis worker exit ${code}.`));
-        const invalid=()=>this.close(new Error('Invalid native analysis worker reply.'));
-        node.on('message',receive);node.on('error',error);node.on('exit',exit);node.on('messageerror',invalid);
-        this.detachListeners=()=>{node.off('message',receive);node.off('error',error);node.off('exit',exit);node.off('messageerror',invalid);};
-      }
+      const message = (event: MessageEvent<NativeAnalysisReply>) => receive(event.data);
+      const error = (event: ErrorEvent) => this.close(new Error(event.message));
+      const invalid = () => this.close(new Error('Invalid native analysis worker reply.'));
+      worker.addEventListener('message', message);
+      worker.addEventListener('error', error);
+      worker.addEventListener('messageerror', invalid);
+      this.detachListeners = () => {
+        worker.removeEventListener('message', message);
+        worker.removeEventListener('error', error);
+        worker.removeEventListener('messageerror', invalid);
+      };
       return worker;
     })();
   }
@@ -66,12 +63,11 @@ export class NativeAnalysisClient {
     this.failure = error;
     for (const request of this.pending.values()) { request.cleanup(); request.reject(error); }
     this.pending.clear();
-    const detach=this.detachListeners;this.detachListeners=undefined;
-    const worker=this.worker;this.worker=undefined;
-    // Keep Node's error handler until termination completes so a late event
-    // cannot become an unhandled EventEmitter error. Browser terminate is synchronous.
-    try {const ended=worker?.terminate();if(ended&&typeof (ended as unknown as Promise<unknown>).then==='function')
-      void Promise.resolve(ended).then(()=>detach?.(),()=>detach?.());else detach?.();}
-    catch(error){detach?.();throw error;}
+    const worker = this.worker;
+    this.worker = undefined;
+    const detach = this.detachListeners;
+    this.detachListeners = undefined;
+    try { worker?.terminate(); }
+    finally { detach?.(); }
   }
 }

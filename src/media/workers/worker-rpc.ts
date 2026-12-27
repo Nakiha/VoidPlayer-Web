@@ -112,17 +112,9 @@ export class WorkerRpc<C extends CommandsShape<C> = FfmpegCommands> {
       }
     };
     const fail = (message: string) => this.terminate(new Error(`WASM 解码 worker 异常：${message}`));
-    if (typeof worker.addEventListener === 'function') {
-      worker.addEventListener('message', (event: MessageEvent<WorkerMessage<C>>) => onMessage(event.data));
-      worker.addEventListener('error', event => fail(event.message ?? 'unknown'));
-      worker.addEventListener('messageerror', () => fail('Invalid worker reply (反序列化失败)'));
-    } else {
-      const nodeWorker = worker as unknown as { on(type: string, listener: (...args: any[]) => void): void };
-      nodeWorker.on('message', onMessage);
-      nodeWorker.on('error', error => fail(error instanceof Error ? error.message : String(error)));
-      nodeWorker.on('messageerror', () => fail('Invalid worker reply (反序列化失败)'));
-      nodeWorker.on('exit', code => fail(`exit ${code}`));
-    }
+    worker.addEventListener('message', (event: MessageEvent<WorkerMessage<C>>) => onMessage(event.data));
+    worker.addEventListener('error', event => fail(event.message ?? 'unknown'));
+    worker.addEventListener('messageerror', () => fail('Invalid worker reply (反序列化失败)'));
   }
   setIndexHandlers(handlers?: { batch?: (data: IndexBatch) => void; complete?: (data: InitResult) => void; error?: (data: IndexError) => void }) {
     this.indexHandlers = handlers;

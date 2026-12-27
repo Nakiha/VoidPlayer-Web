@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { Worker as NodeWorker } from 'node:worker_threads';
+import { asBrowserWorker } from '../helpers/browser-worker-host.ts';
 import { WorkerRpc } from '../../src/media/workers/worker-rpc.ts';
 import { workerReply } from '../../src/media/workers/worker-protocol.ts';
 import type { FfmpegInitResult, IndexBatch, PacketCommands } from '../../src/media/workers/worker-protocol.ts';
@@ -126,7 +127,7 @@ for (const terminal of ['index-complete', 'index-error'] as const) test(`increme
 
 test('real Node worker_threads transport preserves transferred buffers and inferred replies', async () => {
   const worker = new NodeWorker(`const { parentPort } = require('node:worker_threads'); parentPort.on('message', message => parentPort.postMessage({ id: message.id, ok: true, data: message.number }));`, { eval: true });
-  const rpc = new WorkerRpc<PacketCommands>(worker as unknown as Worker);
+  const rpc = new WorkerRpc<PacketCommands>(asBrowserWorker(worker));
   try {
     const bytes = new ArrayBuffer(4);
     const result = rpc.call('analysis-number', { axis: 'pts', number: 7 }, [bytes]);
@@ -135,7 +136,7 @@ test('real Node worker_threads transport preserves transferred buffers and infer
 });
 for (const outcome of ['exit', 'error']) test(`real Node ${outcome} rejects outstanding and future requests`, async () => {
   const worker = new NodeWorker(outcome === 'exit' ? 'process.exit(3)' : 'throw new Error("worker crashed")', { eval: true });
-  let released = 0; const rpc = new WorkerRpc(worker as unknown as Worker, () => released++);
+  let released = 0; const rpc = new WorkerRpc(asBrowserWorker(worker), () => released++);
   await assert.rejects(rpc.call('extract', { ctx: 1, index: 0 }), outcome === 'exit' ? /exit 3/ : /worker crashed/);
   await assert.rejects(rpc.call('extract', { ctx: 1, index: 1 }), /worker 异常/);
   rpc.terminate(); assert.equal(released, 1);
@@ -171,7 +172,7 @@ test('browser messageerror rejects video/index requests promptly and releases op
 test('Node messageerror uses the same pending cleanup and terminal scope', async () => {
   const worker=new NodeWorker(`const {parentPort}=require('node:worker_threads');parentPort.on('message',()=>{});`,{eval:true});
   let released=0;
-  const rpc=new WorkerRpc(worker as unknown as Worker,()=>released++);
+  const rpc=new WorkerRpc(asBrowserWorker(worker),()=>released++);
   const first=assert.rejects(rpc.call('extract',{ctx:1,index:0},[],1000),/Invalid worker reply/);
   const second=assert.rejects(rpc.call('extract',{ctx:1,index:1},[],1000),/Invalid worker reply/);
   worker.emit('messageerror',new Error('bad serialized reply'));

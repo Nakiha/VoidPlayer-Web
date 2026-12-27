@@ -1,4 +1,4 @@
-import { BrowserWorker } from '../helpers/browser-worker-host.ts';
+import { BrowserWorker, asBrowserWorker } from '../helpers/browser-worker-host.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Worker } from 'node:worker_threads';
@@ -24,7 +24,7 @@ test('browser metadata messageerror releases pending, abort and transport listen
 
 test('real Node metadata messageerror settles callers and exits with no remaining listeners',async()=>{
   const worker=new Worker(`const {parentPort}=require('node:worker_threads');parentPort.on('message',m=>parentPort.postMessage({event:'received',id:m.id}));`,{eval:true});
-  const client=new NativeAnalysisClient(()=>worker as unknown as globalThis.Worker);
+  const client=new NativeAnalysisClient(() => asBrowserWorker(worker));
   const received=once(worker,'message');
   const request=client.call('rank',{firstPtsUs:0,axis:'pts',tUs:0});void request.catch(()=>{});
   try {
@@ -40,15 +40,14 @@ test('real Node metadata messageerror settles callers and exits with no remainin
 });
 
 for(const outcome of ['resolve','reject'] as const)test(`controlled Node termination ${outcome} removes only this client's callbacks after settlement`,async()=>{
-  const worker=new EventEmitter();
   let posted!:(value?:unknown)=>void,ended!:(value?:unknown)=>void,rejectEnd!:(error:Error)=>void,stopped=0;
   const posting=new Promise(resolve=>{posted=resolve;});
   const termination=new Promise((resolve,reject)=>{ended=resolve;rejectEnd=reject;});
-  Object.assign(worker,{postMessage(){posted();},terminate(){stopped++;return termination;}});
+  const worker = Object.assign(new EventEmitter(), {postMessage(){posted();},terminate(){stopped++;return termination;}});
   const names=['message','error','exit','messageerror'];
   const external=new Map(names.map(name=>[name,()=>{}]));
   for(const [name,callback]of external)worker.on(name,callback);
-  const client=new NativeAnalysisClient(()=>worker as unknown as globalThis.Worker),abort=new AbortController();
+  const client=new NativeAnalysisClient(() => asBrowserWorker(worker)),abort=new AbortController();
   const request=client.call('rank',{firstPtsUs:0,axis:'pts',tUs:0},abort.signal);void request.catch(()=>{});
   try{
     await posting;
