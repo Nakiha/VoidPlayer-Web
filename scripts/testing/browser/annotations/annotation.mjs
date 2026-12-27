@@ -5,13 +5,43 @@ await withBrowserFixture({ caseName: 'annotation', engine: name, pageOptions: {"
 
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await ready();
+  let releaseEditor;
+  const editorGate = new Promise(resolve => { releaseEditor = resolve; });
+  await page.route('**/assets/drawing-editor-*.js', async route => { await editorGate; await route.continue(); });
 
   await page.evaluate(async () => {
     const tool = n => window.voidPlayer.tools.find(t => t.name === n);
     const lib = await tool('list_library').execute({});
     await tool('load_library_item').execute({ id: lib.entries.find(e => e.name === 'ci_h264_smoke.mp4').id, slot: 'A' });
   });
+  const image = await page.locator('#image-A').boundingBox();
+  const firstPoint = fraction => [image.x + fraction * image.width, image.y + fraction * image.height];
+  try {
+    await page.locator('#toggle-annotations').click();
+    assert.equal(await page.locator('#toggle-annotations').getAttribute('aria-busy'), 'true');
+    await page.evaluate(() => window.voidPlayer.step(1));
+    assert.ok(await page.evaluate(() => window.voidPlayer.getState().tracks[0].frame.ptsUs > 0));
+    assert.equal(await page.locator('#toggle-annotations').getAttribute('aria-busy'), null, 'a new frame cancels the waiting editor');
+    await page.evaluate(() => window.voidPlayer.step(-1));
+    await page.mouse.move(...firstPoint(.3));
+    await page.mouse.down();
+    await page.mouse.move(...firstPoint(.45), { steps: 3 });
+    await page.mouse.move(...firstPoint(.6));
+    await page.mouse.up();
+    assert.equal(await page.locator('#toggle-annotations').getAttribute('aria-busy'), 'true');
+    assert.equal(await page.locator('#annotation-toolbar').isVisible(), false);
+  } finally { releaseEditor(); }
+  await page.waitForFunction(() => window.voidPlayer.getState().marks.length === 1);
+  const coldRect = await page.evaluate(() => window.voidPlayer.getState().marks[0].drawings[0]);
+  assert.equal(coldRect.tool, 'rect');
+  for (const [index, point] of coldRect.points.entries()) {
+    const target = index ? .6 : .3;
+    assert.ok(Math.abs(point.x - target) < .01 && Math.abs(point.y - target) < .01, JSON.stringify(coldRect));
+  }
+  await page.locator('#drawing-undo').click();
+  await page.locator('#mark-close').click();
   await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); }); await page.keyboard.press('n');
+  await page.locator('#drawing-A').waitFor({ state: 'visible' });
   const box = await page.locator('#drawing-A').boundingBox();
   const point = (x, y) => [box.x + box.width * x, box.y + box.height * y];
   async function drag(a, b) { await page.mouse.move(...point(...a)); await page.mouse.down(); await page.mouse.move(...point(...b), { steps: 12 }); await page.mouse.up(); }

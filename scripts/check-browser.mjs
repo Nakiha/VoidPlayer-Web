@@ -1871,8 +1871,8 @@ try {
     assert.deepEqual(await viewportSurface.boundingBox(), beforeFocus, 'exit restores the original viewport');
     await page.locator('#toggle-annotations').click();
     checkpoint('focus mode and viewport gestures verified');
-    assert.equal(await page.locator('#toggle-annotations').getAttribute('aria-expanded'),'true');
     await page.locator('#annotation-toolbar').waitFor({state:'visible'});
+    assert.equal(await page.locator('#toggle-annotations').getAttribute('aria-expanded'),'true');
     await page.locator('#toggle-analysis-overlay').click();
     await page.locator('#analysis-overlay-panel').waitFor({state:'visible'});
     await page.locator('#toggle-annotations').click();

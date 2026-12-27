@@ -16,16 +16,17 @@ import type { Drawing, Point } from '../../shared/review/annotation.ts';
 import { drawingBounds, moveDrawing, resizeDrawing, eraseAt } from '../../shared/review/annotation-geometry.ts';
 import { extendPenStroke, renderAnnotations, svgElement, textElement, annotationFrameRect } from './annotation-svg.ts';
 import type { ReviewSession } from '../session.ts';
-
-
 import { requireElement as $ } from './require-element.ts';
+
+export interface RectangleDrag { pointer: number; start: Point; current: Point; released: boolean; }
 type Group = { markId?: string; drawings: Drawing[] };
 type Draft = { mediaId: string; ptsUs: number; groups: Group[] };
 type Tool = Drawing['tool'] | 'select' | 'eraser';
 type Snapshot = [Slot, Draft][];
 
 /** Objects remain editable after every autosave; video pixels are never edited. */
-export function installDrawingEditor(session: ReviewSession, sources: Record<Slot, HTMLCanvasElement>) {
+export function installDrawingEditor(session: ReviewSession, sources: Record<Slot, HTMLCanvasElement>,
+  renderSaved: (state: ReturnType<ReviewSession['getViewState']>, active: boolean) => void) {
   const bar = $('annotation-toolbar'), error = $('drawing-error');
   const life = new AbortController(), drafts = new Map<Slot, Draft>();
   const undo: Snapshot[] = [], redo: Snapshot[] = [];
@@ -33,7 +34,7 @@ export function installDrawingEditor(session: ReviewSession, sources: Record<Slo
   let text: { slot: Slot; drawing: Drawing; box: SVGForeignObjectElement; div: HTMLDivElement; before: Snapshot; observer?: ResizeObserver } | undefined;
   let gesture: { slot: Slot; pointer: number; start: Point; previous: Point; before: Snapshot; original?: Drawing; originalBox?: { x: number; y: number; width: number; height: number }; mode: 'pending' | 'draw' | 'move' | 'resize' | 'erase'; corner?: string; clickId?: string; drawingTool?: Drawing['tool']; liveText?: boolean } | undefined;
   let lastTap: { id: string; slot: Slot; time: number; x: number; y: number } | undefined;
-  let positioned = false, savedSignature = '', observedMarks = -1, viewSignature = '', thumbTimer: ReturnType<typeof setTimeout> | undefined;
+  let positioned = false, observedMarks = -1, viewSignature = '', thumbTimer: ReturnType<typeof setTimeout> | undefined;
   const layer = (slot: Slot) => $<SVGSVGElement>(`drawing-${slot}`);
   const aspect = (slot: Slot) => sources[slot].width / Math.max(1, sources[slot].height);
   const all = (slot: Slot) => drafts.get(slot)?.groups.flatMap(g => g.drawings) ?? [];
@@ -276,7 +277,7 @@ export function installDrawingEditor(session: ReviewSession, sources: Record<Slo
     if (!active || closing) return;
     closing = true; finishText(); clearTimeout(thumbTimer); refreshThumbnails(); active = false; gesture = undefined; drafts.clear(); undo.length = redo.length = 0; selectedId = undefined;
     styleMenus.forEach(menu => menu.sync('', '', false));
-    bar.hidden = true; $('toggle-annotations').setAttribute('aria-expanded','false'); document.body.classList.remove('annotating'); redraw(); savedSignature = ''; render(session.getViewState()); closing = false;
+    bar.hidden = true; $('toggle-annotations').setAttribute('aria-expanded','false'); document.body.classList.remove('annotating'); redraw(); render(session.getViewState()); closing = false;
   }
   function positionBar() {
     if (!active) return;
@@ -328,6 +329,7 @@ export function installDrawingEditor(session: ReviewSession, sources: Record<Slo
     if (id === 'drawing-font') d.fontSize = Math.min(1, Number($<HTMLInputElement>(id).value) / width);
     history(before); persist(); redraw();
   };
+  const rectangles = new Map<Slot, (drag: RectangleDrag) => void>();
   for (const slot of SLOTS) {
     const svg = layer(slot);
     const point = (e: PointerEvent): Point => { const r = annotationFrameRect(svg); return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }; };
@@ -348,7 +350,21 @@ export function installDrawingEditor(session: ReviewSession, sources: Record<Slo
       ensure(slot)!.groups[0].drawings.push(drawing); selectedId = drawing.id;
       if (next === 'text') { startText(slot, drawing, before); return; }
       gesture = { slot, pointer, start: p, previous: p, before, mode: 'draw' };
+      return drawing;
     }
+    rectangles.set(slot, drag => {
+      choose('rect');
+      const drawing = beginDrawing('rect', drag.start, snapshot(), drag.pointer);
+      if (!drawing || !gesture) return;
+      drawing.points[1] = drag.current;
+      gesture.previous = drag.current;
+      svg.focus();
+      if (drag.released) finishObjectGesture(drag.pointer);
+      else {
+        svg.setPointerCapture(drag.pointer);
+        redraw();
+      }
+    });
     svg.onpointerdown = e => {
       if (e.button !== 0 || !active || session.getViewState().busy) return;
       e.preventDefault(); e.stopPropagation();
@@ -465,13 +481,21 @@ export function installDrawingEditor(session: ReviewSession, sources: Record<Slo
         text.div.focus();
         return;
       }
+      finishObjectGesture(e.pointerId);
+    };
+    function finishObjectGesture(pointer: number) {
+      if (!gesture) return;
       const d = selected(), r = annotationFrameRect(svg);
       if (gesture.mode === 'draw' && d && d.tool !== 'pen' && d.tool !== 'text' && Math.hypot((d.points[1].x-d.points[0].x)*r.width, (d.points[1].y-d.points[0].y)*r.height) < 3) {
         for (const group of drafts.get(slot)!.groups) group.drawings = group.drawings.filter(shape => shape !== d);
         selectedId = undefined;
       }
-      history(gesture.before); gesture = undefined; svg.releasePointerCapture(e.pointerId); persist(); redraw();
-    };
+      history(gesture.before);
+      gesture = undefined;
+      if (svg.hasPointerCapture(pointer)) svg.releasePointerCapture(pointer);
+      persist();
+      redraw();
+    }
     svg.onpointercancel = cancelGesture;
     svg.onlostpointercapture = cancelGesture;
     svg.ondblclick = e => { e.preventDefault(); e.stopPropagation(); const id = (e.target as Element).closest<SVGElement>('[data-shape-id]')?.dataset.shapeId; const d = find(slot, id); if (d?.tool === 'text') startText(slot, d); };
@@ -494,12 +518,6 @@ export function installDrawingEditor(session: ReviewSession, sources: Record<Slo
     }
   }, { capture: true, signal: life.signal });
   function render(state: ReturnType<ReviewSession['getState']>) {
-    const button = $<HTMLButtonElement>('toggle-annotations');
-    const available = state.tracks.some(track => track.frame && !track.failure);
-    // Decode preparation must not flash the control or discard its focus/hover.
-    button.disabled = !available;
-    const disabled = String(!available || state.busy);
-    if (button.getAttribute('aria-disabled') !== disabled) button.setAttribute('aria-disabled', disabled);
     if (active && !saving && !closing && (state.playing || !annotationAnchorsCurrent([...drafts].map(([slot, d]) => ({ slot, ...d })), state.tracks))) { close(); }
     const changed = session.marksRevision !== observedMarks;
     if (active && !saving && !closing && observedMarks >= 0 && changed) {
@@ -510,31 +528,14 @@ export function installDrawingEditor(session: ReviewSession, sources: Record<Slo
       for (const track of state.tracks) ensure(track.slot);
       redraw();
     }
-    if (changed) {
-      observedMarks = session.marksRevision;
-      const kept = new Set(state.marks.map(mark => mark.id));
-      for (const id of annotationThumbnails.keys()) if (!kept.has(id)) annotationThumbnails.delete(id);
-    }
-    const signature = state.marks.length
-      ? state.tracks.map(t => `${t.slot}/${t.sourceGen}/${t.frame?.ptsUs}`).join('|') : 'empty';
-    if (changed || signature !== savedSignature) {
-      savedSignature = signature;
-      for (const slot of SLOTS) {
-        const svg = $<SVGSVGElement>(`annotations-${slot}`), track = state.tracks.find(t => t.slot === slot);
-        const shapes = state.marks.filter(m => m.mediaId === track?.id && m.frame.ptsUs === track?.frame?.ptsUs).flatMap(m => m.drawings ?? []);
-        renderAnnotations(svg, shapes, aspect(slot)); svg.toggleAttribute('hidden', active || !shapes.length);
-      }
-    }
-    if (!active) return;
-    for (const slot of SLOTS) $<SVGSVGElement>(`annotations-${slot}`).setAttribute('hidden', '');
+    observedMarks = session.marksRevision;
+    renderSaved(state, active);
   }
   return {
     active: () => active,
-    cancelGesture,
-    beginRectangle(slot: Slot, event: PointerEvent, current: PointerEvent) {
-      this.open(slot); choose('rect');
-      layer(slot).onpointerdown?.call(layer(slot), event);
-      layer(slot).onpointermove?.call(layer(slot), current);
+    cancelGesture, close,
+    beginRectangle(slot: Slot, drag: RectangleDrag) {
+      if (active && selectedSlot === slot) rectangles.get(slot)?.(drag);
     },
     viewChanged() {
       if (!active) return;
@@ -555,7 +556,7 @@ export function installDrawingEditor(session: ReviewSession, sources: Record<Slo
         const group = drafts.get(slot)?.groups.find(g => g.markId === markId);
         selectedId = group?.drawings.find(d => d.id === drawingId)?.id ?? group?.drawings[0]?.id;
       }
-      tool = all(slot).length ? 'select' : 'pen'; selectionStyle(); redraw(); savedSignature = ''; render(session.getViewState()); positionBar();
+      tool = all(slot).length ? 'select' : 'pen'; selectionStyle(); redraw(); render(session.getViewState()); positionBar();
     },
   };
 }

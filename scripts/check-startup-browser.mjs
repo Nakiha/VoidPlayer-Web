@@ -35,7 +35,7 @@ try {
       const errors = []; page.on('pageerror', error => errors.push(error.message));
       const qualityRequests = [], parserRequests = [], panelRequests = [];
       page.on('request', request => {
-        const panel = new URL(request.url()).pathname.match(/\/src\/ui\/(settings|logging\/panel)\.ts$/);
+        const panel = new URL(request.url()).pathname.match(/\/src\/ui\/(settings|drawing-editor|logging\/panel)\.ts$/);
         if (panel) panelRequests.push(panel[1]);
         if (/\/src\/ui\/quality-(?:roi|evidence)\.ts/.test(request.url())) qualityRequests.push(request.url());
         if (/\/node_modules\/mediabunny\/|\/mediabunny\.js(?:\?|$)|\/src\/analysis\/metadata\/native-adapter\.ts/.test(request.url())) parserRequests.push(request.url());

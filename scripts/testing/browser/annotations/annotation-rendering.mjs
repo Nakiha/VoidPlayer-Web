@@ -115,6 +115,7 @@ async function checkWorkspace(context, url) {
  assert.equal(await page.locator('#annotation-toolbar').isVisible(),false,'plain clicks do not open an editor or create a mark');
  // No annotate-button entry: eight handles must be present during the first drag.
  await page.mouse.move(first.x,first.y);await page.mouse.down();await page.mouse.move(first.x+first.width,first.y+first.height,{steps:8});
+ await page.locator('#drawing-B [data-corner]').first().waitFor({ state: 'visible' });
  assert.equal(await page.locator('#drawing-B [data-corner]').count(),8,'first live drag uses the same eight round handles');
  assert.equal(await page.locator('[id^=region-]').count(),0,'old blue region overlay is removed');
  await page.mouse.up();

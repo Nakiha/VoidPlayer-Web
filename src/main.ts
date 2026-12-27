@@ -41,7 +41,7 @@ import { createTrackToasts } from './ui/track-toasts.ts';
 import { installBrandEffects } from './ui/brand-effects.ts';
 import { animatePlaybackIcon } from './ui/playback-icon.ts';
 import { animateArrangementIcon } from './ui/arrangement-icon.ts';
-import { installDrawingEditor } from './ui/drawing-editor.ts';
+import { installDrawingController } from './ui/drawing-controller.ts';
 import { installMarkPreviewBackfill } from './ui/mark-preview-backfill.ts';
 // Feature styles in cascade order: accessibility overrides, component layout,
 // then the settings window (scoped so it never depends on import position).
@@ -150,7 +150,7 @@ let warningMessage = '';
 let dismissWarning: (() => void) | null = null;
 let mixedColorToast: (() => void) | null = null;
 const identitySettings = localOnly ? { ready: Promise.resolve(), dispose() {} } : installIdentitySettings(actor => session.setActor(actor));
-const drawingEditor = installDrawingEditor(session, canvases);
+const drawingEditor = installDrawingController(session, canvases, uiEvents.signal, showError);
 const markPreviewBackfill = installMarkPreviewBackfill(session, canvases, () => drawingEditor.active());
 const notify = (message: string) => { toasts.show(() => diagnosticMessage(message)); };
 const viewportChrome = installViewportChrome(document.querySelector<HTMLElement>('.viewport-surface')!,
@@ -159,7 +159,7 @@ const workbench = installWorkbench(session, act, openMarkDialog, notify, viewpor
 const enhancement = localOnly ? undefined : installEnhancement(canvases, uiEvents.signal);
 $('toggle-annotations').onclick = () => {
   if (session.getViewState().busy) return;
-  if (drawingEditor.active()) $('mark-close').click();
+  if (drawingEditor.active()) drawingEditor.close();
   else drawingEditor.open(workbench.selected());
 };
 const removeTrackDrag = installTrackDrag(session);
@@ -254,7 +254,7 @@ const uriState = installUriState(session, {
   capture: () => ({ viewport: viewport.snapshot(), panBasis: viewBindings.capturePanBasis(), layout: workbench.getState(),
     enhancements: enhancement?.snapshot() }),
   openingChanged: () => render(),
-  beforeRestore() { if (drawingEditor.active()) $('mark-close').click(); },
+  beforeRestore() { if (drawingEditor.active()) drawingEditor.close(); },
   async restore(document) {
     if (document.enhancements) enhancement?.restore(document.enhancements);
     viewBindings.restoreViewport(document.viewport, document.panBasis);
@@ -488,32 +488,6 @@ for (const slot of SLOTS) {
     }, 'files.select', {file,slot});
   };
   $<HTMLInputElement>(`file-${slot}`).oncancel = () => log.info('ui', '取消文件选择', { slot });
-  const stage = $(`stage-${slot}`);
-  let drawingStart: PointerEvent | undefined;
-  let clickedDrawing: string | undefined;
-  stage.addEventListener('pointerdown', e => {
-    if (e.pointerType === 'touch' || e.button !== 0 || session.getViewState().busy || drawingEditor.active() ||
-      (e.target as Element).closest('button, input, label') || !session.getViewState().tracks.some(t => t.slot === slot && t.frame)) return;
-    drawingStart = e;
-    clickedDrawing = (e.target as Element).closest<SVGElement>('#annotations-' + slot + ' [data-shape-id]')?.dataset.shapeId;
-    stage.setPointerCapture(e.pointerId);
-  }, { signal: uiEvents.signal });
-  stage.addEventListener('pointermove', e => {
-    if (!drawingStart || e.pointerId !== drawingStart.pointerId ||
-      Math.hypot(e.clientX - drawingStart.clientX, e.clientY - drawingStart.clientY) < 3) return;
-    const start = drawingStart; drawingStart = undefined; clickedDrawing = undefined;
-    drawingEditor.beginRectangle(slot, start, e);
-  }, { signal: uiEvents.signal });
-  stage.addEventListener('pointerup', e => {
-    const start = drawingStart, drawingId = clickedDrawing;
-    drawingStart = undefined; clickedDrawing = undefined;
-    if (!start || e.pointerId !== start.pointerId || !drawingId ||
-      Math.hypot(e.clientX - start.clientX, e.clientY - start.clientY) >= 3) return;
-    const state = session.getViewState(), track = state.tracks.find(t => t.slot === slot);
-    const mark = state.marks.find(m => m.mediaId === track?.id && m.frame.ptsUs === track.frame?.ptsUs && m.drawings?.some(d => d.id === drawingId));
-    if (mark) drawingEditor.open(slot, mark.id, drawingId);
-  }, { signal: uiEvents.signal });
-  stage.addEventListener('pointercancel', () => { drawingStart = undefined; clickedDrawing = undefined; }, { signal: uiEvents.signal });
 }
 installViewportGestures({ $, signal: uiEvents.signal, screens, viewport, session, get trace() { return settings.trace; }, wheelBehavior: settings.wheelBehavior, getTrigger: () => inputTrigger,
   annotationActive: drawingEditor.active, cancelAnnotationGesture: drawingEditor.cancelGesture,
@@ -581,7 +555,7 @@ document.addEventListener('keydown', e => {
   if (e.repeat || !session.getViewState().tracks.length) return;
   inputTrigger = 'keyboard';
   try {
-    if (drawingEditor.active()) $('mark-close').click();
+    if (drawingEditor.active()) drawingEditor.close();
     $('play').click();
   } finally { inputTrigger = 'pointer'; }
 }, { capture: true, signal: uiEvents.signal });
