@@ -11,7 +11,7 @@
 .browser-cache-types button[aria-pressed=true] { background:var(--surface-selected); color:var(--accent); }
 .browser-cache-types strong { font-size:17px; font-variant-numeric:tabular-nums; }
 .browser-cache-entries { display:flex; flex-direction:column; gap:8px; padding:16px; min-width:0; }
-#browser-cache-search { width:100%; min-width:0; margin:0; }
+#browser-cache-search-form { height: var(--control-height); }
 .browser-cache-row, .browser-cache-list-heading { display:grid; grid-template-columns:minmax(0,1fr) 76px 140px var(--button-size); gap:8px; align-items:center; padding:6px 4px; font-size:12px; }
 .browser-cache-list-heading { color:var(--text-secondary); }
 .browser-cache-row:nth-child(even) { background:var(--surface-stripe); }

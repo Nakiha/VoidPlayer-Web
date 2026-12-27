@@ -10,7 +10,8 @@ import { installLanguageControls } from '../ui/language.ts';
 import { installFocusFeedback } from '../ui/focus-feedback.ts';
 import { installToasts } from '../ui/toast.ts';
 import { installTooltips } from '../ui/tooltips.ts';
-import { installChoiceMenu } from '../ui/choice-menu.ts';
+import { installPager } from '../ui/pagination.ts';
+import { installListSwitch } from '../ui/list-controls.ts';
 import { installLiveLocalization, localizedText, localizedFragment, localizedAttribute, type LocalizedValue } from '../ui/live-localization.ts';
 import { initializeLanguage, onLanguageChange, formatBytes, formatDate, t, th, msg } from '../i18n.ts';
 import { chooseInitialIdentity } from '../ui/identity-onboarding.ts';
@@ -66,7 +67,6 @@ $('admin-navigation-toggle').addEventListener('click', () => {
 syncNavigation();
 const disposeTheme = observeTheme();
 const text = (id: string, value: LocalizedValue) => { localizedText($(id), value); };
-const bytes = (n: number) => n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : n >= 1024 ** 2 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${(n / 1024).toFixed(1)} KB`;
 const stateLabelValues = () => ({ ready: t(msg("admin.stateReady", "可用")), offline: t(msg("admin.stateOffline", "存储离线")), scanning: t(msg("admin.stateScanning", "扫描中")), partial: t(msg("admin.statePartial", "部分路径不可读")), cancelled: t(msg("admin.stateCancelled", "已停止")), unscanned: t(msg("admin.stateUnscanned", "等待扫描")), error: t(msg("admin.stateError", "扫描出错")), completed: t(msg("admin.measureDone", "已完成")), failed: t(msg("admin.stateFailed", "失败")), running: t(msg("admin.measureRunning", "进行中")), interrupted: t(msg("admin.stateInterrupted", "上次任务被中断")) });
 let stateLabels: Record<string,string> = stateLabelValues();
 onLanguageChange(() => { stateLabels = stateLabelValues(); }, life.signal);
@@ -74,7 +74,7 @@ const updateTitle = () => { document.title = t(msg('admin.pageTitle', '管理 ·
 onLanguageChange(updateTitle, life.signal); updateTitle();
 let statusError = false;
 let pane = 'overview', rootConfig: RootConfig | null = null, rootDirty = false, rootSaving = false;
-let polling = false, errorsOffset = 0, errorsJob: unknown = null;
+let polling = false, errorsOffset = 0, errorsJob: unknown = null, pagingErrors = false;
 let scanStatus: LibraryScanStatus | null = null;
 const postingScans = new Set<string>();
 let rootStates: LibraryScanStatus['roots'] = [], recentRequests: Record<string, unknown>[] = [];
@@ -104,10 +104,15 @@ async function api<T>(url: string, method = 'GET', body?: unknown, headers: Reco
   return value;
 }
 const act = async (action: () => Promise<void>) => { try { await action(); } catch (error) { if (!life.signal.aborted) notice(() => requestError(error), true); } };
-const pageSizeMenu = installChoiceMenu('logs-page-size', () => [20, 40, 100].map(value => ({
-  value: String(value), label: t(msg('admin.itemsPerPage', '{count} 条 / 页'), { count: value }),
-})), value => void act(() => goLogPage(1, Number(value))), undefined, undefined, undefined, () => !loadingLogs);
-life.signal.addEventListener('abort', () => pageSizeMenu.dispose(), { once: true });
+const logSizes = [20, 40, 100];
+const logPager = installPager($('logs-pager'), life.signal, (page, size) => void act(() => goLogPage(page, size)), logSizes);
+const errorPager = installPager($('errors-pager'), life.signal, page => void act(async () => {
+  pagingErrors = true;
+  syncErrorPages();
+  try { await loadScan((page - 1) * 100); }
+  finally { pagingErrors = false; syncErrorPages(); }
+}));
+installListSwitch(document.querySelector<HTMLElement>('.admin-log-tabs')!, life.signal);
 function pendingRoot() {
   return [...$('root-editor').querySelectorAll<HTMLElement>('.admin-root-row')].find(row => !rootConfig?.roots.some(root => root.id === row.dataset.id));
 }
@@ -228,7 +233,7 @@ async function poll(force = false) {
   if (polling) return;
   polling = true;
   try {
-    if (scanCadence.ready(pane === 'library') || force && pane === 'library') await loadScan();
+    if (!pagingErrors && (scanCadence.ready(pane === 'library') || force && pane === 'library')) await loadScan();
     if (requestCadence.ready(pane === 'logs' && logsMode === 'requests' && logPages.requests.page === 1)
       || force && pane === 'logs' && logsMode === 'requests') {
       await loadRequests();
@@ -265,20 +270,26 @@ async function loadRequests(target = logPages.requests.page, pageSize = logPages
     syncLogViews();
   } catch (error) {
     if (!controller.signal.aborted) {
-      if (!cached && logsMode === 'requests') { logsMode = 'uploads'; syncLogViews(); }
+      if (requestSnapshot?.actor !== actor && logsMode === 'requests') { logsMode = 'uploads'; syncLogViews(); }
       throw error;
     }
   }
   finally { if (requestAbort === controller) requestAbort = undefined; }
 }
-async function loadScan() {
+function syncErrorPages() {
+  const count = Number(scanStatus?.job?.errors ?? 0);
+  errorPager.sync({ page: 1 + errorsOffset / 100, pages: Math.max(1, Math.ceil(Math.min(count, 1000) / 100)), busy: pagingErrors });
+}
+async function loadScan(offset = errorsOffset): Promise<void> {
   const sequence = ++scanSequence;
-  const value = await api<Scan>(`/api/library/scan?offset=${errorsOffset}`);
+  const value = await api<Scan>(`/api/library/scan?offset=${offset}`);
   if (sequence !== scanSequence) return;
+  if (offset && (errorsJob !== value.job?.id || offset >= Number(value.job?.errors ?? 0))) return loadScan(0);
+  errorsJob = value.job?.id;
+  errorsOffset = offset;
   scanStatus=value; rootStates = value.roots; renderRootStates();
   scanCadence.observe([value.ready, value.scanning, value.job?.state, value.job?.files, value.job?.errors,
     value.inventory,value.queuedDirectories,value.job?.current_path,value.roots.map(root => [root.id, root.state, root.error])], value.scanning || value.queuedDirectories>0 || value.inventory.pending>0);
-  if (errorsJob !== value.job?.id) { errorsJob = value.job?.id; if (errorsOffset) { errorsOffset = 0; return loadScan(); } }
   const nodes = value.errors.map(error => {
     const row = document.createElement('div');
     row.className = 'admin-error-row';
@@ -301,10 +312,9 @@ async function loadScan() {
     return row;
   });
   $('scan-errors').replaceChildren(...nodes);
-  const count = Number(value.job?.errors ?? 0); $('scan-issues').hidden = count === 0; $('scan-error-pages').hidden = count <= 100;
+  const count = Number(value.job?.errors ?? 0); $('scan-issues').hidden = count === 0; $('errors-pager').hidden = count <= 100;
   text('scan-error-count', () => count ? t(msg("admin.scanErrors", "{count, plural, other {# 处读取错误}}{truncated}"), {count,truncated:value.errorDetailsTruncated ? t(msg('admin.errorTruncated', ' · 详情保留前 1000 条')) : ''}) : t(msg("admin.noReadErrors", "本次扫描没有读取错误")));
-  $('errors-prev').toggleAttribute('disabled', errorsOffset === 0);
-  $('errors-next').toggleAttribute('disabled', errorsOffset + value.errors.length >= Math.min(count, 1000));
+  syncErrorPages();
 }
 const logNavigation = installRecordNavigation($('uploads-view'), life.signal);
 const reportDetail = $('log-json').closest<HTMLElement>('.admin-record-detail')!;
@@ -323,7 +333,7 @@ async function loadLogs(target = logPages.uploads.page, pageSize = logPages.uplo
   const sequence = ++listSequence;
   const page = await api<LogPage>(`/api/admin/logs?page=${target}&pageSize=${pageSize}`);
   if (sequence !== listSequence) return;
-  renderLogStorage($('log-storage'), page.storage, bytes);
+  renderLogStorage($('log-storage'), page.storage);
   const users = await api<{ users: { id: string; name: string }[] }>('/api/users').catch(() => ({ users: [] }));
   if (sequence !== listSequence) return;
   for (const user of users.users) userNames.set(user.id, user.name);
@@ -339,7 +349,7 @@ async function loadLogs(target = logPages.uploads.page, pageSize = logPages.uplo
     button.classList.toggle('in-use', selectedLog?.name === entry.name); localizedAttribute(button, 'title', () => entry.name);
     button.setAttribute('aria-pressed', String(selectedLog?.name === entry.name));
     const title = document.createElement('strong'); localizedText(title, () => formatDate(entry.receivedAt));
-    const detail = document.createElement('span'); localizedText(detail, () => `${bytes(entry.size)} · ${entry.name.split('-').at(-1)?.replace('.json', '')}`);
+    const detail = document.createElement('span'); localizedText(detail, () => `${formatBytes(entry.size)} · ${entry.name.split('-').at(-1)?.replace('.json', '')}`);
     const drill = document.createElement('span'); drill.className = 'admin-log-chevron'; drill.innerHTML = icon('caretRight');
     button.append(title, detail, drill); button.onclick = () => void act(async () => {
       clearLog(); selectedLog = entry; const request = ++logSequence;
@@ -352,7 +362,7 @@ async function loadLogs(target = logPages.uploads.page, pageSize = logPages.uplo
       logDocument = result.document; ($('log-json') as HTMLTextAreaElement).value = JSON.stringify(result.document, null, 2);
       const receipt = (result.document as { serverReceipt?: { id?: string; actorId?: string } })?.serverReceipt;
       const received = receipt?.id && entry.name.includes(`-${receipt.id}-`);
-      text('log-description', () => received ? t(msg("admin.logUploaderLine", "上传者：{user} · {size}"), { user: userNames.get(receipt.actorId ?? '') ?? receipt.actorId ?? t(msg("admin.unknownUser", "未知")), size: bytes(entry.size) }) : t(msg("admin.historyLogLine", "历史日志 · {size}"), { size: bytes(entry.size) }));
+      text('log-description', () => received ? t(msg("admin.logUploaderLine", "上传者：{user} · {size}"), { user: userNames.get(receipt.actorId ?? '') ?? receipt.actorId ?? t(msg("admin.unknownUser", "未知")), size: formatBytes(entry.size) }) : t(msg("admin.historyLogLine", "历史日志 · {size}"), { size: formatBytes(entry.size) }));
       reportDetail.hidden = false; logNavigation.open();
       $('download-log').removeAttribute('disabled'); $('delete-log').removeAttribute('disabled');
     }); return button;
@@ -420,20 +430,10 @@ function syncLogViews() {
 }
 function syncLogPages() {
   const current = logsMode === 'requests' ? logPages.requests : logPages.uploads;
-  const input = $<HTMLInputElement>('logs-page');
-  input.style.width = `calc(${Math.max(2, String(current.pages).length)}ch + 12px)`;
-  if (document.activeElement !== input) input.value = String(current.page);
-  $('logs-prev').toggleAttribute('disabled', current.page <= 1);
-  $('logs-next').toggleAttribute('disabled', current.page >= current.pages);
-  $('log-pages').setAttribute('aria-busy', String(loadingLogs));
-  text('logs-page-count', () => `/ ${current.pages}`);
+  $('logs-pager').hidden = current.pages <= 1 && current.total <= logSizes[0];
+  logPager.sync({ ...current, busy: loadingLogs });
   text('logs-record-count', () => t(msg('admin.recordCount', '{total, plural, other {# 条}}'), { total: current.total }));
-  localizedAttribute($('log-pages'), 'aria-label', () => t(msg('admin.paginationSummary', '第 {page} / {pages} 页，共 {total, plural, other {# 条}}'), current));
-  pageSizeMenu.sync(String(current.pageSize), t(msg('admin.itemsPerPage', '{count} 条 / 页'), { count: current.pageSize }), true);
-  $('logs-page-size').dataset.pageSize = String(current.pageSize);
-  localizedAttribute($('logs-page-size'), 'data-tooltip', () => t(msg('admin.itemsPerPage', '{count} 条 / 页'), { count: current.pageSize }));
 }
-onLanguageChange(syncLogPages, life.signal);
 async function goLogPage(target: number, pageSize = (logsMode === 'requests' ? logPages.requests : logPages.uploads).pageSize) {
   if (loadingLogs || !Number.isSafeInteger(target) || target < 1) return;
   const mode = logsMode, current = mode === 'requests' ? logPages.requests : logPages.uploads;
@@ -444,8 +444,7 @@ async function goLogPage(target: number, pageSize = (logsMode === 'requests' ? l
     if (mode === 'requests') {
       requestEpoch++; requestAbort?.abort(); requestAbort = undefined;
       await loadRequests(target, pageSize);
-    } else { clearLog(); await loadLogs(target, pageSize); }
-    if (navigation === pageNavigation && logsMode === mode) $<HTMLInputElement>('logs-page').value = String(current.page);
+    } else await loadLogs(target, pageSize);
   } finally { if (navigation === pageNavigation) { loadingLogs = false; syncLogPages(); } }
 }
 const analysisSettings = installAnalysisSettings(life.signal, api, notice);
@@ -501,20 +500,13 @@ $('roots-form').onsubmit = event => { event.preventDefault(); if (!rootConfig?.w
     finally { rootSaving = false; updateRootActions(); }
   });
 };
-$('errors-prev').onclick = () => { errorsOffset = Math.max(0, errorsOffset - 100); void act(loadScan); };
-$('errors-next').onclick = () => { errorsOffset += 100; void act(loadScan); };
 $('refresh-logs').onclick = () => void act(logsMode === 'uploads' ? loadLogs : () => poll(true));
-$('logs-prev').onclick = () => void act(() => goLogPage((logsMode === 'requests' ? logPages.requests : logPages.uploads).page - 1));
-$('logs-next').onclick = () => void act(() => goLogPage((logsMode === 'requests' ? logPages.requests : logPages.uploads).page + 1));
-$('log-pages').onsubmit = event => {
-  event.preventDefault();
-  void act(() => goLogPage(Number($<HTMLInputElement>('logs-page').value)));
-};
 for (const button of document.querySelectorAll<HTMLButtonElement>('[data-log-mode]')) button.onclick = () => {
   if (button.dataset.logMode === logsMode) return;
   pageNavigation++; loadingLogs = false;
   logsMode = button.dataset.logMode!;
   syncLogViews();
+  logPager.reset();
   if (logsMode === 'requests') void act(loadRequests);
   else if (!$('log-list').childElementCount) void act(loadLogs);
 };

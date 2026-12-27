@@ -1,3 +1,4 @@
+import { installSearch, loadMoreButton, searchField } from '../ui/list-controls.ts';
 import { elementsWithPrefix } from '../ui/require-element.ts';
 import { requestError, cacheName, cacheDetail } from './diagnostics.ts';
 import { apiError } from '../services/api-error.ts';
@@ -43,9 +44,10 @@ export function cacheShell() {
         <div><dt>${th(msg('admin.journalSize', '写入日志'))}</dt><dd id="cache-journal">—</dd></div>
       </dl>
       <dl class="cache-location"><dt>${th(msg('admin.storageLocation', '存储位置'))}</dt><dd><code id="cache-path">—</code></dd></dl>
-    <form id="cache-search-form" class="cache-search"><input id="cache-search" type="search" maxlength="200" aria-label="${th(msg("admin.searchCaches", "搜索缓存"))}" placeholder="${th(msg("admin.searchMediaName", "搜索媒体名称"))}"><button type="submit" class="admin-primary">${icon('search')}${th(msg("admin.search", "搜索"))}</button></form>
+    ${searchField({ id: 'cache-search', label: th(msg('admin.searchCaches', '搜索缓存')),
+      placeholder: th(msg('admin.searchMediaName', '搜索媒体名称')), limit: 200 })}
     <div id="cache-confirm" class="admin-inline-confirm" hidden><span id="cache-confirm-text"></span><button type="button" id="cache-confirm-clear" class="admin-danger">${th(msg("admin.confirmClear", "确认清理"))}</button><button type="button" id="cache-cancel">${th(msg("admin.cancel", "取消"))}</button></div>
-    <div class="cache-list-heading" aria-hidden="true"><span>${th(msg("admin.listHeadMedia", "媒体 / 内容"))}</span><span>${th(msg("admin.listHeadSize", "占用"))}</span><span>${th(msg("admin.listHeadUpdated", "更新时间"))}</span><span></span></div><div id="cache-list" class="library-row-surface" aria-live="polite"></div><div class="cache-list-footer"><button type="button" id="cache-more" hidden>${th(msg("admin.loadMore", "加载更多"))}</button></div>
+    <div class="cache-list-heading" aria-hidden="true"><span>${th(msg("admin.listHeadMedia", "媒体 / 内容"))}</span><span>${th(msg("admin.listHeadSize", "占用"))}</span><span>${th(msg("admin.listHeadUpdated", "更新时间"))}</span><span></span></div><div id="cache-list" class="library-row-surface" aria-live="polite"></div><div class="cache-list-footer">${loadMoreButton('cache-more')}</div>
     </div>
   </section>`;
 }
@@ -143,13 +145,11 @@ export function installCaches(signal: AbortSignal, notice: (text: LocalizedValue
   $('refresh').onclick = () => void act(refresh);
   for (const button of panel.querySelectorAll<HTMLButtonElement>('[data-cache-kind]'))
     button.onclick = () => void act(() => refresh(button.dataset.cacheKind as CacheKind));
-  $('search-form').onsubmit = event => {
-    event.preventDefault();
-    void act(async () => {
-      const query = $<HTMLInputElement>('search').value.trim(), page = await readEntries(kind, query);
-      search = query; renderEntries(page);
-    });
-  };
+  installSearch($<HTMLInputElement>('search'), signal, query => void act(async () => {
+    const page = await readEntries(kind, query);
+    search = query;
+    renderEntries(page);
+  }));
   $('more').onclick = () => void act(async () => { if (next !== null) renderEntries(await readEntries(kind, search, next), true); });
   $('clear').onclick = () => confirm('all');
   $('cancel').onclick = () => { selected = null; $('confirm').hidden = true; };

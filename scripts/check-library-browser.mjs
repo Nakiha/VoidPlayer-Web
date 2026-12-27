@@ -316,12 +316,16 @@ try {
   await go('library:archive'); await historyStep('back');
   assert.equal(await page.locator('#library-location').inputValue(), 'clip-069', 'back restores the search in the visited directory');
   assert.equal(await page.locator('#source-list .source-file').count(), 1);
-  await clearSearch();
+  const clear = page.locator('#library-navigation .list-search-clear');
+  await clear.click();
   await page.waitForFunction(() => document.querySelectorAll('#source-list .source-file').length === 60);
-  await page.locator('#library-location').focus();
+  assert.ok(await page.locator('#library-location').evaluate(input => document.activeElement === input));
+  assert.ok(await clear.isHidden());
   assert.equal(await page.locator('#library-location').inputValue(), '');
   assert.equal(await page.locator('#library-location').getAttribute('placeholder'), '实验一 下搜索');
   await clearSearch();
+  assert.ok(await clear.isHidden(), 'the current folder name is not a search query');
+  assert.equal(await page.locator('#library-location').inputValue(), '实验一');
   const pathbar = page.locator('#library-pathbar');
   assert.deepEqual(await pathbar.locator('.library-path-label').allTextContents(), ['媒体库', '项目归档', '实验一']);
   const separator = pathbar.locator('.library-path-separator').first();

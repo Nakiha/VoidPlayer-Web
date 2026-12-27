@@ -108,6 +108,9 @@ try {
     assert.equal(await page.locator('#local-source-search').inputValue(), 'ci ', 'typing a multiword query preserves spaces');
     await page.locator('#local-source-search').fill('no-match');
     assert.equal(await page.locator('#source-list .source-row').count(), 0);
+    await page.locator('#local-source-search-form .list-search-clear').click();
+    assert.equal(await page.locator('#local-source-search').inputValue(), '');
+    assert.ok(await page.locator('#source-list .source-row').count() > 0);
     await page.locator('#local-source-search').fill('ci_h264');
     assert.equal(await page.locator('#source-list .source-row').count(), 1);
     assert.equal(await page.locator('#library-manage, #library-mounts, #library-file-menu').count(), 0);

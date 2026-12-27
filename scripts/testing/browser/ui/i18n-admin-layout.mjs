@@ -39,11 +39,15 @@ await withBrowserFixture({caseName:'i18n-admin-layout',engine,pageOptions:{viewp
   }
  }
  // Exercise actual wheel chaining and both page selectors with bounded synthetic lists.
- let heldPage, pageStarted;
+ let heldPage, pageStarted, rejectNextPage = false;
  const storage = await page.request.get(url + 'api/admin/logs').then(response => response.json());
  await page.route('**/api/admin/logs?*', async route => {
   const params = new URL(route.request().url()).searchParams, pageSize = Number(params.get('pageSize') ?? 40);
   const requested = Number(params.get('page') ?? 1), pages = Math.ceil(85 / pageSize), page = Math.min(requested, pages);
+  if (rejectNextPage && requested === 2) {
+   rejectNextPage = false;
+   return route.fulfill({status: 503, json: {error: 'test read failed'}});
+  }
   if (heldPage && requested === 2) { pageStarted(); await heldPage; }
   const entries = Array.from({length: Math.min(pageSize, 85 - (page - 1) * pageSize)}, (_, i) => ({
    name: `voidplayer-log-${85 - (page - 1) * pageSize - i}.json`, size: 2048, receivedAt: '2026-11-04T15:12:25Z', version: 'test',
@@ -53,6 +57,10 @@ await withBrowserFixture({caseName:'i18n-admin-layout',engine,pageOptions:{viewp
  await page.route('**/api/admin/requests?*', async route => {
   const params = new URL(route.request().url()).searchParams, pageSize = Number(params.get('pageSize') ?? 40);
   const requested = Number(params.get('page') ?? 1), pages = Math.ceil(205 / pageSize), page = Math.min(requested, pages);
+  if (rejectNextPage && requested === 2) {
+   rejectNextPage = false;
+   return route.fulfill({status: 503, json: {error: 'test read failed'}});
+  }
   if (heldPage && requested === 2) { pageStarted(); await heldPage; }
   const recentRequests = Array.from({length: Math.min(pageSize, 205 - (page - 1) * pageSize)}, (_, i) => ({
    requestId: String(205 - (page - 1) * pageSize - i), t: '2026-11-04T15:12:25Z', actorId: 'local', clientIp: '127.0.0.1',
@@ -63,9 +71,46 @@ await withBrowserFixture({caseName:'i18n-admin-layout',engine,pageOptions:{viewp
  await page.locator('[data-pane=logs]').click();
  await page.waitForFunction(() => document.querySelectorAll('#log-list button').length === 40);
  for (const mode of ['uploads', 'requests']) {
-  await page.locator(`[data-log-mode=${mode}]`).click();
+  const currentTab = page.locator(`[data-log-mode=${mode}]`);
+  if (mode === 'uploads') await currentTab.click();
+  else {
+   await page.locator('[data-log-mode=uploads]').press('ArrowRight');
+   assert.ok(await currentTab.evaluate(button => button === document.activeElement), 'the next tab takes focus');
+  }
   const rows = mode === 'uploads' ? '#log-list button' : '#request-list .admin-request-row';
   await page.waitForFunction(selector => document.querySelectorAll(selector).length === 40, rows);
+  // Measure resting colors. Keyboard focus has its own shared foreground and fill.
+  await currentTab.blur();
+  await page.mouse.move(0, 0);
+  await settleAppearance(page);
+  const palette = await page.locator('.admin-log-toolbar').evaluate(toolbar => {
+   const probe = document.createElement('span');
+   toolbar.append(probe);
+   const token = name => { probe.style.background = 'var(--' + name + ')'; return getComputedStyle(probe).backgroundColor; };
+   const fill = selector => getComputedStyle(document.querySelector(selector)).backgroundColor;
+   const colors = {
+    card: fill('.admin-log-storage-card'), list: fill('#requests-view'), surface: token('surface-stripe'),
+    size: fill('#logs-page-size'), step: fill('#logs-pager .list-page-step'), control: token('surface-control'),
+    selected: getComputedStyle(toolbar.querySelector('[aria-pressed=true]')).color, accent: token('accent'),
+   };
+   probe.remove();
+   return colors;
+  });
+  assert.equal(palette.card, palette.surface, 'log storage uses the existing theme card surface');
+  assert.equal(palette.list, palette.surface, 'the request list shares the card surface');
+  assert.equal(palette.size, palette.control, 'the size selector has the theme control fill even at rest');
+  assert.equal(palette.step, palette.control, 'paging and size controls use the same fill');
+  assert.equal(palette.selected, palette.accent, 'selected labels use the active theme accent');
+  const firstRow = page.locator(rows).first();
+  const original = await firstRow.textContent();
+  rejectNextPage = true;
+  const failed = page.waitForResponse(response => response.status() === 503 && response.url().includes('page=2'));
+  await page.locator('#logs-next').click();
+  await failed;
+  await page.locator('#logs-pager[aria-busy=false]').waitFor();
+  assert.equal(await currentTab.getAttribute('aria-pressed'), 'true', 'a rejected page must keep the original view');
+  assert.equal(await firstRow.textContent(), original);
+  assert.equal(await page.locator('#logs-page').inputValue(), '1');
   let releasePage;
   heldPage = new Promise(resolve => { releasePage = resolve; });
   const started = new Promise(resolve => { pageStarted = resolve; });
@@ -79,14 +124,32 @@ await withBrowserFixture({caseName:'i18n-admin-layout',engine,pageOptions:{viewp
    assert.equal(await page.locator(rows).count(), 40, 'the previous page remains visible until its replacement is ready');
   } finally { releasePage(); heldPage = undefined; }
   await page.waitForFunction(() => document.querySelector('#logs-page').value === '2');
-  await page.locator('#logs-page').fill(mode === 'uploads' ? '3' : '6');
-  await page.locator('#logs-page').press('Enter');
+  const number = page.locator('#logs-page'), applyPage = page.locator('#logs-pager .list-page-go');
+  await number.fill('99');
+  assert.ok(await applyPage.isVisible(), 'show the submit action only during editing');
+  await number.press('Escape');
+  assert.equal(await number.inputValue(), '2');
+  assert.ok(await applyPage.isHidden());
+  assert.ok(await number.evaluate(input => input === document.activeElement && input.selectionStart === 0 && input.selectionEnd === 1));
+  await number.fill(mode === 'uploads' ? '3' : '6');
+  if (mode === 'uploads') await number.press('Enter');
+  else await applyPage.click();
   await page.waitForFunction(selector => document.querySelectorAll(selector).length === 5, rows);
   assert.equal(await page.locator('#logs-next').isDisabled(), true);
   await page.locator('#logs-prev').click();
   await page.waitForFunction(selector => document.querySelectorAll(selector).length === 40, rows);
   await page.locator('#logs-page').fill('1'); await page.locator('#logs-page').press('Enter');
   await page.waitForFunction(() => document.querySelector('#logs-prev').disabled);
+  await page.setViewportSize({ width: 301, height: 778 });
+  const toolbar = page.locator('.admin-log-toolbar');
+  assert.ok(await toolbar.evaluate(bar => {
+   const tabs = bar.querySelector('.list-switch').getBoundingClientRect();
+   const pager = bar.querySelector('.list-pager').getBoundingClientRect();
+   const step = bar.querySelector('.list-page-step').getBoundingClientRect();
+   const size = bar.querySelector('.choice-trigger').getBoundingClientRect();
+   return bar.scrollWidth <= bar.clientWidth + 1 && tabs.bottom < pager.top && size.right < step.left
+    && Math.abs(size.top + size.height / 2 - step.top - step.height / 2) < 2;
+  }), 'on narrow screens the pager has one aligned row beneath the switch');
   for (const width of [1280, 776, 720, 390]) {
    await page.setViewportSize({width, height: 778});
    await page.locator('.admin-content').evaluate(el => { el.scrollTop = 120; });
@@ -135,6 +198,62 @@ await withBrowserFixture({caseName:'i18n-admin-layout',engine,pageOptions:{viewp
  await page.setViewportSize({width: 776, height: 778});
  await page.locator('.admin-content').evaluate(el => { el.scrollTop = 0; });
  await page.screenshot({path: artifact('admin-log-pagination.png')});
+ // A different data owner translates the same pager into an offset and a library revision.
+ const reads = [];
+ let conflict = false;
+ await page.route('**/api/library/browse?*', route => {
+  const params = new URL(route.request().url()).searchParams;
+  if (params.get('limit') !== '60') return route.continue();
+  const offset = Number(params.get('offset')), search = params.get('search');
+  reads.push([offset, search, params.get('revision')]);
+  if (search === '失败') return route.fulfill({status: 503, json: {error: 'test read failed'}});
+  if (conflict && offset) {
+   conflict = false;
+   return route.fulfill({status: 409, json: {error: 'revision changed'}});
+  }
+  const entries = Array.from({length: Math.min(60, 61 - offset)}, (_, i) => ({
+   id: String(i + offset), name: `${search || 'all'}-${offset + i + 1}.mp4`, root: 'demo', size: 4000, state: 'ready', version: 'v1',
+  }));
+  return route.fulfill({json: {total: 61, offset, revision: 7, entries, scanning: false}});
+ });
+ await page.locator('[data-pane=measurements]').click();
+ await page.locator('#measure-kind').click();
+ await page.locator('#measure-kind-menu [data-value=storage]').click();
+ const media = page.locator('#measure-media'), search = page.locator('#measure-search');
+ await media.filter({hasText: 'all-1.mp4'}).waitFor();
+ await search.evaluate(input => {
+  input.dispatchEvent(new CompositionEvent('compositionstart', {bubbles: true}));
+  input.value = '输入';
+  input.dispatchEvent(new InputEvent('input', {bubbles: true, isComposing: true}));
+  input.form.requestSubmit();
+  input.dispatchEvent(new CompositionEvent('compositionend', {bubbles: true}));
+ });
+ await search.fill('  片源  ');
+ await search.press('Enter');
+ await media.filter({hasText: '片源-1.mp4'}).waitFor();
+ assert.deepEqual(reads, [[0, '', null], [0, '片源', null]], 'only a confirmed search reaches the service');
+ await search.fill('失败');
+ const failed = page.waitForResponse(response => response.status() === 503 && response.url().includes('/api/library/browse'));
+ await search.press('Enter');
+ await failed;
+ await page.locator('#measure-media-pager[aria-busy=false]').waitFor();
+ assert.ok((await media.textContent()).includes('片源-1.mp4'));
+ await page.locator('#measure-media-next').click();
+ await media.filter({hasText: '片源-61.mp4'}).waitFor();
+ assert.deepEqual(reads.at(-1), [60, '片源', '7'], 'a rejected query never changes the committed filter');
+ assert.equal(await page.locator('#measure-media-page-count').textContent(), '/ 2');
+ await search.press('Escape');
+ await media.filter({hasText: 'all-1.mp4'}).waitFor();
+ conflict = true;
+ const number = page.locator('#measure-media-page');
+ await number.fill('2');
+ const recovered = page.waitForResponse(response => response.status() === 200 && response.url().includes('/api/library/browse'));
+ await number.press('Enter');
+ await recovered;
+ await page.locator('#measure-media-pager[aria-busy=false]').waitFor();
+ assert.deepEqual(reads.slice(-2), [[60, '', '7'], [0, '', null]], 'an obsolete revision retries exactly once at the beginning');
+ assert.equal(await number.inputValue(), '1');
+ checks.push({pane: 'media-picker', errors: [], pagination: 'offset, revision, failed queries, IME'});
  // Leave the measurement pane so its interval cannot start another poll
  // while the next document is loading. Keep the page-error assertion intact.
  await page.locator('[data-pane=overview]').click();

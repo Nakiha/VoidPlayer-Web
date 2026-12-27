@@ -1,3 +1,4 @@
+import { installListSwitch, installSearch, loadMoreButton, searchField } from '../ui/list-controls.ts';
 import { elementsWithPrefix } from '../ui/require-element.ts';
 import { emptyState, recordBackButton, installRecordNavigation } from './presentation.ts';
 import { requestError } from './diagnostics.ts';
@@ -21,9 +22,16 @@ export function annotationAdminShell() {
     </div>
     <div class="admin-records">
       <div class="admin-record-list"><div class="admin-panel admin-list-panel">
-        <div class="admin-annotation-tabs" role="group" aria-label="${th(msg("admin.marksTab", "标注"))}"><button type="button" id="admin-annotations-active" aria-pressed="true">${th(msg("admin.marksTab", "标注"))}</button><button type="button" id="admin-annotations-trash" aria-pressed="false">${th(msg("admin.trashTab", "回收站"))}</button><span id="admin-annotation-count" class="muted"></span></div>
-        <div class="admin-annotation-tools"><input id="admin-annotation-search" type="search" aria-label="${th(msg("admin.searchMarks", "搜索标注"))}" placeholder="${th(msg("admin.searchMarksPh", "搜索媒体、标注或作者"))}"><button type="button" id="admin-annotation-search-button" class="icon-button" aria-label="${th(msg('admin.search', '搜索'))}">${icon('search')}</button></div>
-        <div id="admin-annotation-list" class="library-row-surface"></div><button type="button" id="admin-annotations-next" hidden>${th(msg("admin.loadMore", "加载更多"))}</button>
+        <div class="admin-annotation-tabs">
+          <div class="list-switch" role="group" aria-label="${th(msg('admin.marksTab', '标注'))}">
+            <button type="button" id="admin-annotations-active" aria-pressed="true">${th(msg('admin.marksTab', '标注'))}</button>
+            <button type="button" id="admin-annotations-trash" aria-pressed="false">${th(msg('admin.trashTab', '回收站'))}</button>
+          </div>
+          <span id="admin-annotation-count" class="muted"></span>
+        </div>
+        ${searchField({ id: 'admin-annotation-search', label: th(msg('admin.searchMarks', '搜索标注')),
+          placeholder: th(msg('admin.searchMarksPh', '搜索媒体、标注或作者')) })}
+        <div id="admin-annotation-list" class="library-row-surface"></div>${loadMoreButton('admin-annotations-next')}
       </div></div>
       <div class="admin-annotation-prompt admin-empty">
         ${icon('note')}
@@ -150,8 +158,8 @@ export function installAnnotationAdmin(signal: AbortSignal, notice: (message: Lo
  }
  $('s-refresh').onclick = () => void act(refresh);
  $('s-next').onclick=()=>void act(()=>load({}, true));
- $('-search-button').onclick = () => void act(() => load({ search: $<HTMLInputElement>('-search').value.trim() }));
- $('-search').onkeydown = event => { if (event.key === 'Enter') $('-search-button').click(); };
+ installListSwitch(panel.querySelector<HTMLElement>('.list-switch')!, signal);
+ installSearch($<HTMLInputElement>('-search'), signal, value => void act(() => load({ search: value })));
  $('s-active').onclick = () => void act(() => load({ deleted: false }));
  $('s-trash').onclick = () => void act(() => load({ deleted: true }));
  $('-delete').onclick=()=>{$('-confirm').hidden=false;};$('-cancel').onclick=()=>{$('-confirm').hidden=true;};$('-confirm-delete').onclick=()=>void act(()=>mutate('delete'));$('-restore').onclick=()=>void act(()=>mutate('restore'));

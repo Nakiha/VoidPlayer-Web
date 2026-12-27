@@ -428,8 +428,8 @@
     "translation": "{n, plural, one {# item} other {# items}}"
   },
   "admin.itemsPerPage": {
-    "source": "{count} 条 / 页",
-    "translation": "{count} / page"
+    "source": "每页 {count} 条",
+    "translation": "{count} per page"
   },
   "admin.journalSize": {
     "source": "写入日志",
@@ -599,6 +599,14 @@
     "source": "媒体管理",
     "translation": "Media management"
   },
+  "admin.mediaPageCount": {
+    "source": "共 {total} 项，仅读取非空且可用的媒体",
+    "translation": "{total} total · Only readable, non-empty files are available"
+  },
+  "admin.mediaPages": {
+    "source": "媒体分页",
+    "translation": "Media pages"
+  },
   "admin.mediaVersion": {
     "source": "媒体与版本",
     "translation": "Media & version"
@@ -614,10 +622,6 @@
   "admin.netRate": {
     "source": "网络速率",
     "translation": "Network rate"
-  },
-  "admin.nextErrors": {
-    "source": "下一页错误",
-    "translation": "Next page of errors"
   },
   "admin.nextPage": {
     "source": "下一页",
@@ -699,10 +703,6 @@
     "source": "更新于 {time}",
     "translation": "Updated {time}"
   },
-  "admin.pageCaption": {
-    "source": "共 {total} 项 · 第 {n} 页，仅显示可读的非空文件",
-    "translation": "{total} items · page {n}, readable non-empty files only"
-  },
   "admin.pageNumber": {
     "source": "页码",
     "translation": "Page number"
@@ -722,10 +722,6 @@
   "admin.preferencesTitle": {
     "source": "首选项",
     "translation": "Preferences"
-  },
-  "admin.prevErrors": {
-    "source": "上一页错误",
-    "translation": "Previous page of errors"
   },
   "admin.prevPage": {
     "source": "上一页",
@@ -914,6 +910,10 @@
   "admin.scanCurrentProgress": {
     "source": "本轮已读取 {directories, plural, other {# 个目录}}、{media, plural, other {# 个媒体}}",
     "translation": "Read {directories, plural, one {# directory} other {# directories}} and {media, plural, other {# media}} this pass"
+  },
+  "admin.scanErrorPages": {
+    "source": "读取错误分页",
+    "translation": "Scan error pages"
   },
   "admin.scanErrorTotal": {
     "source": "{count} 处读取错误",
@@ -5779,6 +5779,14 @@
     "source": "请粘贴复制的媒体库链接",
     "translation": "Paste a copied library link."
   },
+  "list.clearSearch": {
+    "source": "清空搜索",
+    "translation": "Clear search"
+  },
+  "list.pageHelp": {
+    "source": "输入页码，按回车跳转",
+    "translation": "Enter a page number and press Enter to jump"
+  },
   "logPanel.aboutLogs": {
     "source": "日志说明",
     "translation": "About logs"
@@ -5862,10 +5870,6 @@
   "logPanel.previewTruncated": {
     "source": " …（完整内容见下载日志）",
     "translation": " … (download logs for full content)"
-  },
-  "logPanel.previousPage": {
-    "source": "上一页",
-    "translation": "Previous page"
   },
   "logPanel.problemDescriptionOptional": {
     "source": "问题描述（选填）",
@@ -6504,10 +6508,6 @@
   "savedWorkspaces.guest": {
     "source": "访客",
     "translation": "Guest"
-  },
-  "savedWorkspaces.nextPage": {
-    "source": "下一页",
-    "translation": "Next page"
   },
   "settings.analysisConcurrencyCount": {
     "source": "{count, plural, other {# 路}}",

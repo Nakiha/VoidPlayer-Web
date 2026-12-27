@@ -122,12 +122,14 @@ await withBrowserFixture({ caseName: 'settings', engine: name, pageOptions: { vi
    return { background: style.backgroundColor, border: style.borderTopWidth, radius: style.borderRadius,
     shadow: style.boxShadow, height: style.height, padding: style.padding };
   };
-  const card = input.closest('.settings-card'), bounds = input.getBoundingClientRect(), outer = card?.getBoundingClientRect();
-  return { search: surface(input), description: surface(document.getElementById('log-description')), card: card && surface(card),
+  const field = input.form, card = field.closest('.settings-card'), bounds = field.getBoundingClientRect(), outer = card?.getBoundingClientRect();
+  return { search: surface(field), description: surface(document.getElementById('log-description')), card: card && surface(card),
    inset: outer && [bounds.left - outer.left, outer.right - bounds.right] };
  });
  assert.ok(searchSurface.card, 'cache search belongs to an outer settings card');
- assert.deepEqual(searchSurface.search, searchSurface.description, 'cache search shares the borderless log-description input treatment');
+ for (const key of ['background', 'height', 'radius']) {
+  assert.equal(searchSurface.search[key], searchSurface.description[key], 'search and description share the settings input ' + key);
+ }
  assert.equal(searchSurface.search.border, '0px');
  assert.equal(searchSurface.search.shadow, 'none');
  assert.notEqual(searchSurface.search.background, searchSurface.card.background, 'the editable field has its own surface inside the card');
@@ -140,7 +142,9 @@ await withBrowserFixture({ caseName: 'settings', engine: name, pageOptions: { vi
  assert.equal(await page.locator('#browser-cache-list .browser-cache-row').count(), 1);
  await page.locator('#browser-cache-list button').click(); await page.locator('#browser-cache-confirm-clear').click();
  await page.waitForFunction(() => !document.querySelectorAll('#browser-cache-list .browser-cache-row').length);
- await page.locator('#browser-cache-search').fill('');
+ await page.locator('#browser-cache-search').press('Escape');
+ assert.equal(await page.locator('#browser-cache-search').inputValue(), '');
+ assert.equal(await page.locator('#settings').isVisible(), true, 'clearing a search must not dismiss settings');
  assert.equal(await page.locator('#browser-cache-list .browser-cache-row').count(), 1, 'single cleanup keeps unrelated cache entries');
  await page.locator('#browser-cache-clear').click(); await page.locator('#browser-cache-confirm-clear').click();
  await page.waitForFunction(() => document.querySelector('#browser-cache-bytes').textContent === '0 B');

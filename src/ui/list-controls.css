@@ -1,0 +1,141 @@
+/* A single surface per interaction. List owners control placement and available width. */
+.list-switch, .list-search, .list-pager, .list-page-step, .list-page-position {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.list-switch, .list-search, .list-page-step {
+  border-radius: 10px;
+  color: var(--text);
+}
+.list-switch {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 2px;
+  padding: 3px;
+  width: max-content;
+  max-width: 100%;
+  background: var(--segment-fill);
+}
+.list-switch > button {
+  align-self: stretch;
+  min-width: 0;
+  min-height: 32px;
+  padding: 6px 14px;
+  background: transparent;
+  color: var(--text-secondary);
+  border-radius: 7px;
+  font-size: 13px;
+}
+.list-switch > button[aria-pressed=true]:not(:disabled) {
+  color: var(--accent);
+  background: var(--segment-selected-fill);
+  font-weight: 600;
+}
+.list-switch > button:is(:hover, :focus-visible):not([aria-pressed=true]) { background: var(--surface-hover); color: var(--text); }
+
+.list-search {
+  width: 100%;
+  height: 36px;
+  padding-inline: 10px 3px;
+  gap: 6px;
+  background: var(--surface-panel);
+  border-radius: 8px;
+  margin: 0;
+}
+.list-search:focus-within { background: var(--surface-selected); }
+.list-search > .icon { color: var(--text-secondary); --icon-size: 16px; }
+.list-search input[type=search], .list-page-position input[type=text] {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  outline: none;
+  caret-color: var(--accent);
+}
+.list-search input[type=search] { appearance: none; flex: 1; width: 0; text-overflow: ellipsis; }
+.list-search input[type=search]::-webkit-search-cancel-button { appearance: none; }
+.list-search input::placeholder { color: var(--text-secondary); }
+.list-search > button.list-search-submit {
+  padding: 4px 10px;
+  min-height: 30px;
+  color: var(--accent);
+  font-weight: 600;
+  font-size: 13px;
+  background: transparent;
+}
+.list-search button.list-search-clear {
+  width: 28px;
+  min-height: 0;
+  height: 28px;
+  padding: 0;
+  flex: none;
+  background: transparent;
+  color: var(--text-secondary);
+  --icon-size: 13px;
+}
+.list-search input:placeholder-shown + .list-search-clear { display: none; }
+.list-search button:is(:hover, :focus-visible):not(:disabled) { background: var(--surface-hover); color: var(--accent); }
+button.list-more { width: 100%; color: var(--accent); gap: 6px; font-size: 13px; --icon-size: 14px; }
+
+.list-pager { flex: none; gap: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.list-pager > button.choice-trigger {
+  padding-inline: 12px;
+  min-width: 0;
+  min-height: 36px;
+  border-radius: 10px;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--list-page-fill, var(--surface-control));
+  --icon-size: 14px;
+}
+.list-pager > button.choice-trigger:is(:hover, :focus-visible, [aria-expanded=true]) {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+.list-page-step {
+  gap: 2px;
+  padding: 2px;
+  background: var(--list-page-fill, var(--surface-control));
+  flex: none;
+  font-size: 13px;
+}
+.list-page-step button.icon-button {
+  min-height: 0;
+  flex: 0 0 32px;
+  height: 32px;
+  width: 32px;
+  padding: 0;
+  border-radius: 8px;
+  background: transparent;
+  --icon-size: 15px;
+}
+.list-page-step button.icon-button:is(:hover, :focus-visible):not(:disabled) {
+  color: var(--accent);
+  background: var(--surface-hover);
+}
+.list-page-readout { padding-inline: 7px; }
+.list-page-position {
+  display: grid;
+  grid-template-columns: auto max(32px, calc(var(--page-digits, 2) * 1ch + 16px));
+  gap: 1px;
+  height: 32px;
+}
+.list-page-position input[type=text] {
+  width: calc(var(--page-digits, 2) * 1ch + 15px);
+  min-width: 30px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  border-radius: 7px;
+}
+.list-page-position input[type=text]:focus { background: var(--surface-selected); color: var(--accent); }
+.list-page-count { color: var(--text-secondary); padding-right: 7px; }
+.list-page-position button.list-page-go { color: var(--accent); justify-self: center; }
+.list-pager:not([data-editing]) .list-page-go, .list-pager[data-editing] .list-page-count { display: none; }

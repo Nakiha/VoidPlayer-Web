@@ -214,9 +214,6 @@ dd { text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-n
 .local-sources .source-section { position: static; border-top: 0; display: flex; align-items: center; gap: var(--space-2); min-height: calc(var(--control-small-height) + var(--space-2) * 2); box-sizing: border-box; }
 .local-sources .source-section > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .local-sources .source-section .icon-button { border: 0; background: transparent; flex: 0 0 auto; }
-.search-field { margin: 0 var(--panel-padding-inline) var(--panel-padding-block); display: flex; gap: var(--control-gap); align-items: center; border: var(--control-border-width) solid var(--border); border-radius: var(--radius-control); padding-left: var(--field-padding-inline); background: var(--search-fill); color: var(--text-secondary); }
-.search-field input { width: 100%; min-width: 0; border: 0; background: transparent; color: var(--text); }
-.search-field input::placeholder { color: var(--text-secondary); opacity: 1; }
 /* The overlay rail occupies only the space between the floating glass panels;
    rows continue scrolling behind their full-bleed backplates. */
 .source-scrollbar[hidden] { display: none; }
@@ -892,7 +889,6 @@ button[aria-haspopup=menu], .choice-menu button { -webkit-user-select: none; use
 .source-activity[data-state=loading] #source-activity-hint { height: 3em; }
 .source-activity[data-state="error"] #source-activity-stage { color: var(--action-danger); }
 
-.log-preview-navigation { display:flex; align-items:center; gap:8px; padding:8px; font-size:12px; }
 .log-preview-status { flex:1; }
 
 /* One optional name, one action; the custom list floats above the dialog. */

@@ -6,7 +6,7 @@
 .admin-record-detail .admin-log-detail, .admin-mark-card, .admin-list-panel, .cache-entries { padding: var(--admin-inset); margin: 0; }
 .admin-records .admin-list-panel { padding: 12px; }
 .admin-records .admin-list-panel .source-row { border-radius: 7px; }
-.admin-records .admin-list-panel .source-row[aria-pressed=true] { background: var(--surface-selected); color: var(--admin-action); }
+.admin-records .admin-list-panel .source-row[aria-pressed=true] { background: var(--surface-selected); color: var(--accent); }
 .admin-records .admin-list-panel .source-row[aria-pressed=true] span { color: inherit; }
 .admin-record-detail .admin-actions button:not(.admin-primary, .admin-danger) { background-color: var(--surface-panel); }
 .admin-record-detail .admin-actions .admin-danger { color: var(--action-danger); }
@@ -21,7 +21,7 @@
 }
 
 /* Mark list and preview */
-.admin-annotation-context, .admin-annotation-tools, .admin-annotation-tabs {
+.admin-annotation-context, .admin-annotation-tabs {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -31,7 +31,7 @@
 .admin-annotation-context { gap: 10px; }
 .admin-annotation-context #admin-annotation-space { max-width: min(100%, 520px); }
 #admin-annotation-space span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-#pane-annotations:has(#admin-annotation-space:disabled) :is(.admin-annotation-tabs, .admin-annotation-tools, .admin-annotation-context) {
+#pane-annotations:has(#admin-annotation-space:disabled) :is(.admin-annotation-tabs, .list-search, .admin-annotation-context) {
   display: none;
 }
 .admin-annotation-prompt { display: none; }
@@ -40,19 +40,18 @@
   .admin-records:has(.admin-annotation-row):has(.admin-record-detail[hidden]) .admin-annotation-prompt {
     display: flex;
     min-height: clamp(280px, 50dvh, 560px);
-    background: var(--admin-paper);
+    background: var(--surface-stripe);
   }
   #admin-annotation-list { max-height: max(234px, calc(100dvh - 330px)); overflow: auto; overscroll-behavior: contain; }
 }
 #admin-annotations-next { margin-top: 8px; width: 100%; }
 .admin-annotation-tabs .muted { margin-left: auto; }
-.admin-annotation-tabs button { background: transparent; }
-.admin-annotation-tabs button[aria-pressed=true] { color: var(--admin-action); background: var(--surface-selected); }
-.admin-annotation-tools input { flex: 1; min-width: 0; }
-#admin-annotation-search-button { background-color: var(--surface-panel); }
+#admin-annotation-search-form { margin-bottom: 10px; }
+.admin-annotation-tabs .list-switch { background: var(--surface-panel); }
+.admin-annotation-tabs .list-switch button[aria-pressed=true] { background: var(--surface-selected); }
 .admin-mark-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 16px 0 12px; }
 .admin-mark-heading #admin-annotation-title { font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
-#admin-annotation-position { flex: none; font: 12px var(--font-mono); color: var(--admin-action); }
+#admin-annotation-position { flex: none; font: 12px var(--font-mono); color: var(--accent); }
 #admin-annotation-confirm-delete { background: var(--action-danger-fill); color: var(--action-danger); }
 .admin-content .admin-annotation-row { padding: 9px 8px; gap: 10px; justify-content: flex-start; }
 .admin-annotation-row > span { display: grid; min-width: 0; gap: 4px; }
@@ -81,23 +80,23 @@
 .admin-content .admin-annotation-row > .admin-mark-time { display: inline; }
 
 /* Uploaded reports and request history */
-.admin-log-tabs { display: flex; flex-wrap: wrap; max-width: 100%; background: var(--segment-fill); padding: 3px; border-radius: 8px; }
-.admin-log-tabs button { background: transparent; }
-.admin-log-tabs button[aria-pressed=true] { color: var(--admin-action); background: var(--admin-paper); }
-.admin-log-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.admin-log-toolbar, .admin-log-modes { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.admin-log-toolbar { justify-content: space-between; flex-wrap: wrap; margin-bottom: 12px; }
+.admin-log-modes { flex-wrap: wrap; }
 .admin-log-toolbar + .admin-records { margin-top: 16px; }
-.admin-log-pages { display: flex; align-items: center; gap: 4px; margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.admin-log-page-position { display: flex; align-items: center; gap: 2px; padding-right: 8px; border-radius: var(--radius-control); background: var(--surface-control); }
-.admin-content #logs-page { width: 42px; min-width: 32px; height: 32px; padding: 4px 6px; text-align: center; background: transparent; }
-.admin-log-pages span { color: var(--text-secondary); font-size: 12px; }
-.admin-content #logs-page, .admin-log-page-position #logs-page-count { font: 13px/1.4 var(--font-mono); color: var(--text); }
-@media (max-width: 600px) {
-  #logs-record-count { display: none; }
-  #logs-page-size > span { display: none; }
-  #logs-page-size::before { content: attr(data-page-size); }
-  .admin-content #logs-page-size { padding-inline: 6px; }
+#logs-record-count { font-size: 13px; font-variant-numeric: tabular-nums; }
+@container admin (max-width: 620px) {
+  .admin-log-toolbar { gap: 10px; }
+  .admin-log-modes { flex: 1 0 100%; justify-content: space-between; gap: 8px; }
+  .admin-log-modes .list-switch { flex: 1; min-width: min(100%, 218px); }
+  .admin-log-modes .list-switch button { padding-inline: 8px; }
+  #logs-pager { flex: 1 0 100%; justify-content: space-between; gap: 8px; }
+  #logs-pager > .choice-trigger { flex: 0 1 auto; height: auto; padding-inline: 8px; }
+  #logs-pager > .choice-trigger span { white-space: normal; overflow-wrap: anywhere; }
 }
-
+@container admin (max-width: 340px) {
+  .admin-log-toolbar:has(#logs-pager:not([hidden])) #logs-record-count { display: none; }
+}
 .admin-report-prompt { display: none; }
 @container admin (min-width: 721px) {
   #uploads-view:has(.admin-log-item) { grid-template-columns: minmax(210px, 29%) minmax(0, 1fr); }
@@ -105,7 +104,7 @@
     display: flex;
     margin-top: 30px;
     min-height: 300px;
-    background: var(--admin-paper);
+    background: var(--surface-stripe);
   }
   #uploads-view .admin-record-detail, .admin-report-prompt { position: sticky; top: 0; }
 }
@@ -135,7 +134,7 @@
   flex-direction: column;
   padding: var(--admin-inset);
   border-radius: var(--admin-radius);
-  background: var(--admin-paper);
+  background: var(--surface-stripe);
 }
 .admin-log-storage-card[data-log-store=runtime] { --storage-color: var(--mark-teal); }
 .admin-content .admin-log-storage-card h3 { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; font-weight: 600; }
@@ -178,7 +177,7 @@
 .admin-response-status { font-weight: 600; }
 .admin-response-status[data-category=ok] { color: var(--mark-teal); }
 .admin-response-status[data-category=error] { color: var(--action-danger); }
-#requests-view { border-radius: var(--admin-radius); background: var(--admin-paper); margin-top: 16px; padding: 6px; }
+#requests-view { border-radius: var(--admin-radius); background: var(--surface-stripe); margin-top: 16px; padding: 6px; }
 #requests-view > p { margin: 0 4px 8px; }
 .admin-request-row:nth-child(even) { background: var(--surface-stripe); }
 .admin-request-row { border-radius: 8px; }

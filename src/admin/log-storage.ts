@@ -1,5 +1,5 @@
 import type { LogStorageOverview } from '../../shared/service/logging.ts';
-import { t, th, msg } from '../i18n.ts';
+import { formatBytes, t, th, msg } from '../i18n.ts';
 import { localizedText } from '../ui/live-localization.ts';
 import { icon } from '../ui/icons.ts';
 
@@ -21,7 +21,7 @@ export function logStorageShell() {
     }).join('')}</div></section>`;
 }
 
-export function renderLogStorage(host: HTMLElement, storage: LogStorageOverview | undefined, bytes: (value: number) => string) {
+export function renderLogStorage(host: HTMLElement, storage: LogStorageOverview | undefined) {
   host.closest<HTMLElement>('section')!.hidden = !storage;
   if (!storage) return;
   for (const kind of kinds) {
@@ -34,8 +34,8 @@ export function renderLogStorage(host: HTMLElement, storage: LogStorageOverview 
       const bar = field<HTMLProgressElement>(name);
       bar.max = Math.max(1, limit); bar.value = Math.min(used, bar.max);
     };
-    localizedText(field('used'), () => bytes(value.bytes));
-    localizedText(field('limit'), () => t(msg('admin.storageLimit', '上限 {size}'), { size: bytes(value.maxBytes) }));
+    localizedText(field('used'), () => formatBytes(value.bytes));
+    localizedText(field('limit'), () => t(msg('admin.storageLimit', '上限 {size}'), { size: formatBytes(value.maxBytes) }));
     meter('bytes', value.bytes, value.maxBytes);
     localizedText(field('retention'), () => value.days
       ? t(msg('admin.logRetentionDays', '{days} 天后自动删除'), { days: value.days }) : t(msg('admin.logRetentionManual', '保留到手动删除')));
@@ -47,7 +47,7 @@ export function renderLogStorage(host: HTMLElement, storage: LogStorageOverview 
       }
       localizedText(field('policy'), () => t(msg('admin.logRejectFull', '满额拒收')));
     } else {
-      localizedText(field('policy'), () => t(msg('admin.logSegments', '按 {size} 或每天切段压缩'), { size: bytes(value.segmentBytes ?? 0) }));
+      localizedText(field('policy'), () => t(msg('admin.logSegments', '按 {size} 或每天切段压缩'), { size: formatBytes(value.segmentBytes ?? 0) }));
       localizedText(field('dropped'), () => t(msg('admin.logDropped', '丢弃 {count} 条'), { count: value.dropped ?? 0 }));
     }
     field('error').hidden = !value.error;

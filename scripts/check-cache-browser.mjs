@@ -53,7 +53,9 @@ try {
  releaseTab();await tabResponse;await page.unroute('**/api/admin/caches/annotation-previews?*',holdTab);
  assert.deepEqual(tabOpacity,['1','1','1'],'loading must not dim the whole cache tab strip');
  await page.waitForFunction(()=>document.querySelectorAll('.cache-row').length===50);await page.locator('#cache-more').click();await page.waitForFunction(()=>document.querySelectorAll('.cache-row').length===53);
- await page.locator('#cache-search').fill('光影');await page.locator('#cache-search-form button').click();await page.waitForFunction(()=>document.querySelectorAll('.cache-row').length===1);
+ await page.locator('#cache-search').fill('光影');
+ assert.equal(await page.locator('.cache-row').count(), 53, 'remote search waits for submit');
+ await page.locator('#cache-search-button').click();await page.waitForFunction(()=>document.querySelectorAll('.cache-row').length===1);
  await page.screenshot({path:browserArtifact(`voidplayer-caches-previews-light-${name}.png`)});
  await page.locator('.cache-row img').first().evaluate(node=>{window.retainedCacheImage=node;});
  const refreshed=page.waitForResponse('**/api/admin/caches/annotation-previews?*');
@@ -62,9 +64,12 @@ try {
  assert.equal(await page.locator('.cache-row img').first().evaluate(node=>node===window.retainedCacheImage),true,'unchanged refresh retains the decoded preview node');
  assert.equal(await page.locator('#cache-path').isVisible(),true);
  assert.match(await page.locator('#cache-annotation-previews-count').textContent(),/53/);
- await page.locator('#cache-search').fill('没有的关键词');await page.locator('#cache-search-form button').click();await page.getByText('没有匹配的缓存',{exact:true}).waitFor();
+ await page.locator('#cache-search').fill('没有的关键词');await page.locator('#cache-search').press('Enter');await page.getByText('没有匹配的缓存',{exact:true}).waitFor();
  assert.equal(await page.locator('.cache-list-heading').isVisible(),false,'the empty result does not retain column labels');
- await page.locator('#cache-search').fill('');await page.locator('#cache-search-form button').click();await page.waitForFunction(()=>document.querySelectorAll('.cache-row').length===50);
+ await page.locator('#cache-search-form .list-search-clear').click();
+ assert.equal(await page.locator('#cache-search').inputValue(), '');
+ assert.ok(await page.locator('#cache-search').evaluate(input => input === document.activeElement));
+ await page.waitForFunction(()=>document.querySelectorAll('.cache-row').length===50);
  await page.setViewportSize({width:390,height:844});await page.emulateMedia({colorScheme:'dark'});await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');await page.screenshot({path:browserArtifact(`voidplayer-caches-narrow-${name}.png`)});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'no horizontal overflow');
  await page.setViewportSize({width:1512,height:850});
  // A stale single-entry deletion must not remove a newly generated preview.

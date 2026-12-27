@@ -1,3 +1,4 @@
+import { installSearch, loadMoreButton, searchField } from './list-controls.ts';
 import { elementsWithPrefix } from './require-element.ts';
 import { diagnosticMessage } from './diagnostic-message.ts';
 import { AnnotationStorage } from '../review/annotation-storage.ts';
@@ -19,10 +20,12 @@ export function browserCachesShell() {
       <div><span>${th(msg('frontCache.storage', '浏览器存储（估算）'))}</span><strong id="browser-cache-usage">—</strong><div id="browser-cache-quota" class="browser-cache-bar" role="meter" aria-valuemin="0" aria-valuemax="100" hidden><span></span></div><span id="browser-cache-quota-label">—</span></div></div>
     <div class="browser-cache-types" role="group" aria-label="${th(msg('admin.cacheType', '缓存类型'))}">${kinds.map(kind => `<button type="button" data-browser-cache-kind="${kind}" aria-pressed="${kind === 'thumbnails'}"><span>${label(kind)}</span><strong id="browser-cache-${kind}-bytes">—</strong><span id="browser-cache-${kind}-count">—</span></button>`).join('')}</div></div>
     <div class="settings-section"><div class="settings-section-heading browser-cache-heading"><h4 class="settings-section-title" id="browser-cache-title">${label('thumbnails')}</h4><button type="button" id="browser-cache-clear" disabled>${icon('trash')}${th(msg('frontCache.clearType', '清理此类缓存'))}</button></div>
-    <div class="settings-card browser-cache-entries"><input id="browser-cache-search" type="search" aria-label="${th(msg('admin.searchCaches', '搜索缓存'))}" placeholder="${th(msg('admin.searchCaches', '搜索缓存'))}">
+    <div class="settings-card browser-cache-entries">${searchField({
+      id: 'browser-cache-search', label: th(msg('admin.searchCaches', '搜索缓存')), live: true,
+    })}
     <div id="browser-cache-confirm" class="browser-cache-confirm" hidden><span>${th(msg('frontCache.confirm', '清理所选缓存？图像可重新生成。'))}</span><button type="button" id="browser-cache-confirm-clear" class="remove-track">${th(msg('admin.confirmClear', '确认清理'))}</button><button type="button" id="browser-cache-cancel">${th(msg('admin.cancel', '取消'))}</button></div>
     <div class="browser-cache-list-heading" aria-hidden="true"><span>${th(msg('admin.listHeadMedia', '媒体 / 内容'))}</span><span>${th(msg('admin.listHeadSize', '占用'))}</span><span>${th(msg('admin.listHeadUpdated', '更新时间'))}</span><span></span></div>
-    <div id="browser-cache-list" aria-live="polite"></div><button type="button" id="browser-cache-more" hidden>${th(msg('admin.loadMore', '加载更多'))}</button></div></div>`;
+    <div id="browser-cache-list" aria-live="polite"></div>${loadMoreButton('browser-cache-more')}</div></div>`;
 }
 
 export function installBrowserCaches(signal: AbortSignal, toasts: ToastStack) {
@@ -87,7 +90,7 @@ export function installBrowserCaches(signal: AbortSignal, toasts: ToastStack) {
   for (const button of root.querySelectorAll<HTMLButtonElement>('[data-browser-cache-kind]')) button.onclick = () => {
     kind = button.dataset.browserCacheKind as Kind; limit = 40; confirming = false; render();
   };
-  $('search').addEventListener('input', () => { limit = 40; confirming = false; render(); }, { signal });
+  installSearch($<HTMLInputElement>('search'), signal, () => { limit = 40; confirming = false; render(); });
   $('more').onclick = () => { limit += 40; render(); };
   $('clear').onclick = () => { selected = undefined; confirming = true; render(); };
   $('cancel').onclick = () => { confirming = false; render(); };

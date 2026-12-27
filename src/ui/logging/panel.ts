@@ -1,3 +1,4 @@
+import { installPager, pagerShell } from '../pagination.ts';
 import { diagnosticMessage } from '../diagnostic-message.ts';
 import { localOnly } from '../../services/build-profile.ts';
 import { mountLocalizedShell } from '../localized-shell.ts';
@@ -16,7 +17,6 @@ export function installLogPanel(container: HTMLElement, toasts: ToastStack) {
   const panel = document.createElement('div'); panel.className = 'log-panel';
   const stopPanelLanguage = mountLocalizedShell(panel, () => {
     const tip = [th(msg("logPanel.keepsTheLast3SessionsLocallyFor", "本机保留最近 3 次会话最长 7 天")), th(msg("logPanel.logsIncludeDeviceInformationFilenamesActionsAnd", "日志包含设备信息、文件名、操作记录及你填写的问题描述不含视频或标注正文")), ...(localOnly ? [] : [th(msg("logPanel.sentToTheCurrentServerOnlyWhen", "仅点击“发送日志”后才发送到当前服务器"))])].join("\n");
-    const previous = th(msg("logPanel.previousPage", "上一页")), next = th(msg("savedWorkspaces.nextPage", "下一页"));
     const copy = th(msg("logPanel.copyLogs", "复制日志"));
     return `<div class="settings-section"><h4 class="settings-section-title">${localOnly ? th(msg("logPanel.localLogs", "本地日志")) : th(msg("logPanel.uploadLogs", "上传日志"))}<span class="section-title-info" role="img" tabindex="0" aria-label="${th(msg("logPanel.aboutLogs", "日志说明"))}" data-tooltip="${tip}">${icon('info')}</span></h4><div class="settings-card log-settings-card"><div class="log-session-row"><button type="button" id="log-session" class="settings-choice" aria-label="${th(msg("logPanel.logSession", "日志会话"))}"></button><div class="log-submit-row"><button type="button" data-action="download">${icon('download')}${th(msg("logPanel.downloadLogs", "下载日志"))}</button><button ${localOnly ? 'hidden' : ''} type="button" class="primary" data-action="upload">${icon('export')}${th(msg("logPanel.sendLogs", "发送日志"))}</button></div></div>
     <div class="log-description-field"><textarea id="log-description" class="settings-input" aria-label="${th(msg("logPanel.problemDescriptionOptional", "问题描述（选填）"))}" maxlength="${LOG_DESCRIPTION_LIMIT}" rows="1" placeholder="${th(msg("logPanel.reportDescriptionPlaceholder", "(可选) 填写日志下载/发送时的描述信息"))}" spellcheck="false"></textarea></div>
@@ -32,10 +32,7 @@ export function installLogPanel(container: HTMLElement, toasts: ToastStack) {
       </div>
     </section><section class="settings-section log-details"><h4 class="settings-section-title">${th(msg("logPanel.localLogs", "本地日志"))}</h4><section class="settings-card log-report" aria-label="${th(msg("logPanel.localLogs", "本地日志"))}"><header class="log-report-toolbar">
       <span class="log-preview-status" role="status"></span>
-      <div class="log-preview-navigation" role="group" aria-label="${th(msg("logPanel.logPages", "日志分页"))}" hidden>
-        <button type="button" class="icon-button" data-page="previous" aria-label="${previous}" title="${previous}">${icon('caretLeft')}</button>
-        <button type="button" class="icon-button" data-page="next" aria-label="${next}" title="${next}">${icon('caretRight')}</button>
-      </div>
+      ${pagerShell('log-preview', th(msg('logPanel.logPages', '日志分页')), 'arrows')}
       <button type="button" data-action="copy" aria-label="${copy}" title="${copy}">${icon('copy')}<span>${copy}</span></button>
     </header><textarea class="log-json" aria-label="${th(msg("logPanel.logContents", "日志内容"))}" readonly spellcheck="false" wrap="off"></textarea></section></section>`;
   });
@@ -78,18 +75,21 @@ export function installLogPanel(container: HTMLElement, toasts: ToastStack) {
     showFeedback();
   };
   const unsubscribe = sessionLog.subscribe(storageStatus);
+  const controlsLife = new AbortController();
+  const previewNavigation = panel.querySelector<HTMLElement>('#log-preview-pager')!;
+  previewNavigation.hidden = true;
+  const previewPager = installPager(previewNavigation, controlsLife.signal, page => {
+    previewPage = page - 1;
+    renderReport();
+  });
   let previewPage = 0;
   const renderReport = () => {
     if (!reportDocument) return;
     const preview = logPreview(reportDocument, previewPage, t(msg('logPanel.previewTruncated', ' …（完整内容见下载日志）'))); previewPage = preview.page;
     textarea.value = preview.text; textarea.rows = Math.max(1, Math.min(12, preview.text.split('\n').length)); textarea.dataset.sessionId = reportDocument.sessionId;
     panel.querySelector('.log-preview-status')!.textContent = t(msg('logPanel.pagination', '第 {page}/{pages} 页 · 共 {count} 条事件'), { page: preview.page + 1, pages: preview.pages, count: reportDocument.events.length });
-    panel.querySelector<HTMLElement>('.log-preview-navigation')!.hidden = preview.pages === 1;
-    panel.querySelector<HTMLButtonElement>('[data-page="previous"]')!.disabled = preview.page === 0;
-    panel.querySelector<HTMLButtonElement>('[data-page="next"]')!.disabled = preview.page === preview.pages - 1;
-  };
-  for (const button of panel.querySelectorAll<HTMLButtonElement>('[data-page]')) button.onclick = () => {
-    previewPage += button.dataset.page === 'next' ? 1 : -1; renderReport();
+    previewNavigation.hidden = preview.pages === 1;
+    previewPager.sync({ page: preview.page + 1, pages: preview.pages });
   };
   description.addEventListener('input', () => { fitDescription(); descriptions.set(selectedSession, description.value); message(); });
   async function snapshot(serialize = false, followLatest = true) {
@@ -197,5 +197,5 @@ export function installLogPanel(container: HTMLElement, toasts: ToastStack) {
   }));
   const onClose = () => { document.body.append(toasts.stack); refreshRequested = false; ++generation; ++snapshotGeneration; };
   dialog.addEventListener('close', onClose);
-  return () => { stopPanelLanguage(); stopDynamicLanguage(); disposed = true; ++generation; ++snapshotGeneration; menu.dispose(); unsubscribe(); dialog.removeEventListener('settings-pane-change', onPaneChange); dialog.removeEventListener('close', onClose); window.removeEventListener('resize', fitDescription); window.removeEventListener('focus', syncVisibleLogs); document.removeEventListener('visibilitychange', onVisibilityChange); clearInterval(syncTimer); panel.remove(); };
+  return () => { controlsLife.abort(); stopPanelLanguage(); stopDynamicLanguage(); disposed = true; ++generation; ++snapshotGeneration; menu.dispose(); unsubscribe(); dialog.removeEventListener('settings-pane-change', onPaneChange); dialog.removeEventListener('close', onClose); window.removeEventListener('resize', fitDescription); window.removeEventListener('focus', syncVisibleLogs); document.removeEventListener('visibilitychange', onVisibilityChange); clearInterval(syncTimer); panel.remove(); };
 }

@@ -107,7 +107,7 @@ export interface Sources {
   "admin.indexTitle": "媒体索引";
   "admin.interfaceLanguage": "界面语言";
   "admin.itemsCount": "{n, plural, other {# 条}}";
-  "admin.itemsPerPage": "{count} 条 / 页";
+  "admin.itemsPerPage": "每页 {count} 条";
   "admin.journalSize": "写入日志";
   "admin.kindFrameIndexes": "帧索引";
   "admin.kindPreviews": "标注预览";
@@ -150,11 +150,12 @@ export interface Sources {
   "admin.measureSource": "测量来源";
   "admin.measureTitle": "测速";
   "admin.mediaManagement": "媒体管理";
+  "admin.mediaPageCount": "共 {total} 项，仅读取非空且可用的媒体";
+  "admin.mediaPages": "媒体分页";
   "admin.mediaVersion": "媒体与版本";
   "admin.moveToTrash": "移入回收站";
   "admin.navCategory": "管理分类";
   "admin.netRate": "网络速率";
-  "admin.nextErrors": "下一页错误";
   "admin.nextPage": "下一页";
   "admin.noCacheKind": "暂无{label}缓存";
   "admin.noMarksAdmin": "暂无标注";
@@ -175,13 +176,11 @@ export interface Sources {
   "admin.originServerRead": "服务端文件读取（含系统缓存）";
   "admin.overviewTitle": "概览";
   "admin.overviewUpdated": "更新于 {time}";
-  "admin.pageCaption": "共 {total} 项 · 第 {n} 页，仅显示可读的非空文件";
   "admin.pageNumber": "页码";
   "admin.pageSize": "每页条目数";
   "admin.pageTitle": "管理 · VoidPlayer";
   "admin.paginationSummary": "第 {page} / {pages} 页，共 {total, plural, other {# 条}}";
   "admin.preferencesTitle": "首选项";
-  "admin.prevErrors": "上一页错误";
   "admin.prevPage": "上一页";
   "admin.procCpu": "进程 CPU";
   "admin.procMemory": "进程内存";
@@ -229,6 +228,7 @@ export interface Sources {
   "admin.saveDirs": "保存目录";
   "admin.saving": "正在保存…";
   "admin.scanCurrentProgress": "本轮已读取 {directories, plural, other {# 个目录}}、{media, plural, other {# 个媒体}}";
+  "admin.scanErrorPages": "读取错误分页";
   "admin.scanErrorTotal": "{count} 处读取错误";
   "admin.scanErrors": "{count, plural, other {# 处读取错误}}{truncated}";
   "admin.scanFullActive": "全量扫描中";
@@ -1426,6 +1426,8 @@ export interface Sources {
   "libraryLink.notLocationLink": "这不是媒体库位置链接";
   "libraryLink.otherService": "链接来自另一个媒体服务，请在浏览器中打开该链接";
   "libraryLink.pasteLink": "请粘贴复制的媒体库链接";
+  "list.clearSearch": "清空搜索";
+  "list.pageHelp": "输入页码，按回车跳转";
   "logPanel.aboutLogs": "日志说明";
   "logPanel.copyFailedDownloadLogsToSaveThe": "复制失败，请使用下载日志保存完整内容";
   "logPanel.copyLogs": "复制日志";
@@ -1447,7 +1449,6 @@ export interface Sources {
   "logPanel.noLogsYet": "暂无日志";
   "logPanel.pagination": "第 {page}/{pages} 页 · 共 {count} 条事件";
   "logPanel.previewTruncated": " …（完整内容见下载日志）";
-  "logPanel.previousPage": "上一页";
   "logPanel.problemDescriptionOptional": "问题描述（选填）";
   "logPanel.reportDescriptionPlaceholder": "(可选) 填写日志下载/发送时的描述信息";
   "logPanel.sendLogs": "发送日志";
@@ -1607,7 +1608,6 @@ export interface Sources {
   "pwa.webApp": "Web 应用";
   "resize.releaseToCollapse": "松开收起面板";
   "savedWorkspaces.guest": "访客";
-  "savedWorkspaces.nextPage": "下一页";
   "settings.analysisConcurrencyCount": "{count, plural, other {# 路}}";
   "settings.audioBehaviorOff": "默认关闭";
   "settings.audioBehaviorOn": "默认开启";
@@ -2125,11 +2125,12 @@ export interface MessageParameters {
   "admin.measureSource": {  };
   "admin.measureTitle": {  };
   "admin.mediaManagement": {  };
+  "admin.mediaPageCount": { "total": string | number };
+  "admin.mediaPages": {  };
   "admin.mediaVersion": {  };
   "admin.moveToTrash": {  };
   "admin.navCategory": {  };
   "admin.netRate": {  };
-  "admin.nextErrors": {  };
   "admin.nextPage": {  };
   "admin.noCacheKind": { "label": string | number };
   "admin.noMarksAdmin": {  };
@@ -2150,13 +2151,11 @@ export interface MessageParameters {
   "admin.originServerRead": {  };
   "admin.overviewTitle": {  };
   "admin.overviewUpdated": { "time": string | number };
-  "admin.pageCaption": { "n": string | number; "total": string | number };
   "admin.pageNumber": {  };
   "admin.pageSize": {  };
   "admin.pageTitle": {  };
   "admin.paginationSummary": { "page": string | number; "pages": string | number; "total": number };
   "admin.preferencesTitle": {  };
-  "admin.prevErrors": {  };
   "admin.prevPage": {  };
   "admin.procCpu": {  };
   "admin.procMemory": {  };
@@ -2204,6 +2203,7 @@ export interface MessageParameters {
   "admin.saveDirs": {  };
   "admin.saving": {  };
   "admin.scanCurrentProgress": { "directories": number; "media": number };
+  "admin.scanErrorPages": {  };
   "admin.scanErrorTotal": { "count": string | number };
   "admin.scanErrors": { "count": number; "truncated": string | number };
   "admin.scanFullActive": {  };
@@ -3401,6 +3401,8 @@ export interface MessageParameters {
   "libraryLink.notLocationLink": {  };
   "libraryLink.otherService": {  };
   "libraryLink.pasteLink": {  };
+  "list.clearSearch": {  };
+  "list.pageHelp": {  };
   "logPanel.aboutLogs": {  };
   "logPanel.copyFailedDownloadLogsToSaveThe": {  };
   "logPanel.copyLogs": {  };
@@ -3422,7 +3424,6 @@ export interface MessageParameters {
   "logPanel.noLogsYet": {  };
   "logPanel.pagination": { "count": string | number; "page": string | number; "pages": string | number };
   "logPanel.previewTruncated": {  };
-  "logPanel.previousPage": {  };
   "logPanel.problemDescriptionOptional": {  };
   "logPanel.reportDescriptionPlaceholder": {  };
   "logPanel.sendLogs": {  };
@@ -3582,7 +3583,6 @@ export interface MessageParameters {
   "pwa.webApp": {  };
   "resize.releaseToCollapse": {  };
   "savedWorkspaces.guest": {  };
-  "savedWorkspaces.nextPage": {  };
   "settings.analysisConcurrencyCount": { "count": number };
   "settings.audioBehaviorOff": {  };
   "settings.audioBehaviorOn": {  };

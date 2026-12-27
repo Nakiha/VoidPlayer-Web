@@ -1,7 +1,8 @@
 import { fetchLibraryPage, LibraryChangedError } from '../services/library.ts';
 import { PollingCadence } from '../services/polling-cadence.ts';
 import type { LibraryPage, LibraryEntry, LibraryRoot } from '../services/library.ts';
-import { onLanguageChange, t, msg } from '../i18n.ts';
+import { installSearch, mountSourceSearch } from './list-controls.ts';
+import { onLanguageChange, t, th, msg } from '../i18n.ts';
 import { createIconButton } from './controls.ts';
 import { icon } from './icons.ts';
 import { libraryAbsolutePath, writeClipboardText } from './library-file-menu.ts';
@@ -51,9 +52,10 @@ export function installLibraryBrowser(elements: LibraryBrowserElements, change: 
     compact=event.newValue!=='false'; syncDensity();
   },{signal});
   syncDensity();
-  const nav = document.createElement('div'); nav.className = 'library-navigation'; nav.id = 'library-navigation';
-  const address = document.createElement('input'); address.id = 'library-location'; address.className = 'library-location';
-  address.type = 'search'; address.autocomplete = 'off'; address.spellcheck = false;
+  const address = mountSourceSearch(tools, signal, 'library-location',
+    () => th(msg('libraryBrowser.locationLabel', '搜索当前目录或输入媒体库路径')));
+  const nav = address.form!;
+  nav.id = 'library-navigation';
   const manage = document.createElement('a'); manage.id = 'library-manage'; manage.className = 'library-manage';
   manage.href = '/admin#library'; manage.target = '_blank'; manage.rel = 'opener'; manage.innerHTML = icon('externalLink');
   const manageLabel = document.createElement('span'); manageLabel.className = 'library-manage-label'; manage.append(manageLabel);
@@ -63,11 +65,12 @@ export function installLibraryBrowser(elements: LibraryBrowserElements, change: 
     manage.dataset.tooltip = t(msg('libraryBrowser.openManagement', '在新标签页打开媒体库管理'));
   }
   localizeManage();
-  nav.append(address);
   const back = createIconButton({ glyph: 'caretLeft', label: t(msg('libraryBrowser.goBack', '后退')), className: 'crumbs-back', attributes:{'data-tooltip-suppressed':''} });
   const forward = createIconButton({ glyph: 'caretRight', label: t(msg('libraryBrowser.goForward', '前进')), className: 'crumbs-forward', attributes:{'data-tooltip-suppressed':''} });
   const historyControls = document.createElement('div'); historyControls.className = 'library-history';
-  historyControls.append(back, forward); tools.replaceChildren(historyControls, nav, compactButton);
+  historyControls.append(back, forward);
+  tools.prepend(historyControls);
+  tools.append(compactButton);
   if (elements.view) tools.append(elements.view);
   if (elements.trailing) tools.append(elements.trailing);
   const pathbar = document.createElement('nav'); pathbar.id = 'library-pathbar'; pathbar.className = 'library-pathbar';
@@ -110,16 +113,13 @@ export function installLibraryBrowser(elements: LibraryBrowserElements, change: 
       search = appliedSearch; controls();
     } else searchFor(address.value);
   };
-  address.addEventListener('input', event => { if (!(event as InputEvent).isComposing) edit(); }, { signal });
-  address.addEventListener('compositionend', edit, { signal });
-  address.addEventListener('keydown', event => {
-    if (event.isComposing || event.keyCode === 229) return;
-    if (event.key === 'Escape') { event.preventDefault(); searchFor(''); address.blur(); return; }
-    if (event.key !== 'Enter') return;
-    event.preventDefault();
-    if (!locationInput()) { clearTimeout(searchTimer); if (pendingSearch) reset(); return; }
-    void enterLocation();
-  }, { signal });
+  installSearch(address, signal, edit, {
+    escape: () => address.blur(),
+    enter() {
+      if (locationInput()) void enterLocation();
+      else { clearTimeout(searchTimer); if (pendingSearch) reset(); }
+    },
+  });
   async function enterLocation() {
     let ticket = sequence;
     try {
@@ -213,7 +213,7 @@ export function installLibraryBrowser(elements: LibraryBrowserElements, change: 
   function controls() {
     back.disabled = historyIndex === 0;
     forward.disabled = historyIndex === history.length - 1;
-    address.setAttribute('aria-label', t(msg('libraryBrowser.locationLabel', '搜索当前目录或输入媒体库路径')));
+    nav.toggleAttribute('data-folder', document.activeElement !== address && !search);
     address.placeholder = t(msg('libraryBrowser.searchUnder', '{scope} 下搜索'), { scope: displayName() });
     if (document.activeElement !== address) address.value = search || displayName();
     renderPathbar();

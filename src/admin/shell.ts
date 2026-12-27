@@ -1,3 +1,4 @@
+import { pagerShell } from '../ui/pagination.ts';
 import { overviewShell } from './overview.ts';
 import { logStorageShell } from './log-storage.ts';
 import { recordBackButton } from './presentation.ts';
@@ -56,7 +57,7 @@ export function adminShell() {
           <span>${th(msg('admin.scanStatus', '扫描状态'))}</span>
         </div><div id="root-editor" class="admin-root-editor"></div>
           <p id="roots-empty" class="admin-caption" hidden>${th(msg('admin.emptyRoots', '添加服务器上的媒体目录后，这里会显示扫描状态。'))}</p>
-          <div id="scan-issues" hidden><div class="admin-section-heading"><h3 id="scan-error-count"></h3><div id="scan-error-pages" class="admin-button-group"><button type="button" id="errors-prev" class="icon-button" aria-label="${th(msg("admin.prevErrors", "上一页错误"))}">${icon('previous')}</button><button type="button" id="errors-next" class="icon-button" aria-label="${th(msg("admin.nextErrors", "下一页错误"))}">${icon('next')}</button></div></div><div id="scan-errors" class="admin-error-list"></div></div>
+          <div id="scan-issues" hidden><div class="admin-section-heading"><h3 id="scan-error-count"></h3>${pagerShell('errors', th(msg('admin.scanErrorPages', '读取错误分页')))}</div><div id="scan-errors" class="admin-error-list"></div></div>
         </form>
         <h2 id="media-management-heading">${th(msg('admin.mediaManagement', '媒体管理'))}</h2>
         <section class="admin-panel admin-library-card" aria-labelledby="media-management-heading"><div id="admin-library-browser" class="library-pane" aria-label="${th(msg('shell.browseLibrary', '浏览媒体库'))}"></div></section>
@@ -64,15 +65,16 @@ export function adminShell() {
       <section id="pane-logs" hidden><header class="admin-heading"><h1>${th(msg("admin.logsTitle", "日志"))}</h1><button type="button" id="refresh-logs" class="icon-button" aria-label="${th(msg("admin.refreshLogs", "刷新日志"))}">${icon('refreshRegular')}</button></header>
 
         ${logStorageShell()}
-        <div class="admin-log-toolbar"><div class="admin-log-tabs" role="group" aria-label="${th(msg("admin.logType", "日志类型"))}"><button type="button" data-log-mode="uploads" aria-pressed="true">${th(msg("admin.uploadedLogs", "上传日志"))}</button><button type="button" data-log-mode="requests" aria-pressed="false">${th(msg("admin.requestRecords", "请求记录"))}</button></div>
-          <form id="log-pages" class="admin-log-pages" aria-label="${th(msg('admin.logPagination', '日志翻页'))}">
-            <span id="logs-record-count"></span>
-            <div class="library-history"><button type="button" id="logs-prev" class="icon-button" aria-label="${th(msg('admin.prevPage', '上一页'))}" disabled>${icon('caretLeft')}</button>
-            <button type="button" id="logs-next" class="icon-button" aria-label="${th(msg('admin.nextPage', '下一页'))}" disabled>${icon('caretRight')}</button></div>
-            <div class="admin-log-page-position"><input id="logs-page" type="text" inputmode="numeric" pattern="[1-9][0-9]*" maxlength="10" value="1" required aria-label="${th(msg('admin.pageNumber', '页码'))}"><span id="logs-page-count"></span></div>
-            <button type="submit">${th(msg('admin.goToPage', '跳转'))}</button>
-            <button type="button" id="logs-page-size" class="choice-trigger" aria-label="${th(msg('admin.pageSize', '每页条目数'))}"></button>
-          </form></div>
+        <div class="admin-log-toolbar">
+          <div class="admin-log-modes">
+            <div class="admin-log-tabs list-switch" role="group" aria-label="${th(msg('admin.logType', '日志类型'))}">
+              <button type="button" data-log-mode="uploads" aria-pressed="true">${th(msg('admin.uploadedLogs', '上传日志'))}</button>
+              <button type="button" data-log-mode="requests" aria-pressed="false">${th(msg('admin.requestRecords', '请求记录'))}</button>
+            </div>
+            <span id="logs-record-count" class="muted"></span>
+          </div>
+          ${pagerShell('logs', th(msg('admin.logPagination', '日志翻页')), 'sized')}
+        </div>
         <div id="uploads-view" class="admin-records"><div class="admin-record-list"><h2>${th(msg('admin.uploadedReports', '上传报告'))}</h2><div class="admin-panel admin-list-panel"><div id="log-list" class="library-row-surface"></div></div></div>
           <div class="admin-report-prompt admin-empty">
             ${icon('fileText')}<strong>${th(msg('admin.reportDetails', '报告详情'))}</strong>
