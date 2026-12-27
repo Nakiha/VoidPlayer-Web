@@ -39,9 +39,12 @@ export class CachedContainerAudio {
   private size: number;
   private peek: AudioPeek;
   private windows: (ptsUs: number) => Promise<CachedWindow[]>;
-  constructor(size: number, peek: AudioPeek, windows: (ptsUs: number) => Promise<CachedWindow[]> = async () => [], container?: string) {
+  private parallel: 4 | 8;
+  constructor(size: number, peek: AudioPeek, windows: (ptsUs: number) => Promise<CachedWindow[]> = async () => [],
+    container?: string, parallel: 4 | 8 = 4) {
+    this.parallel = parallel;
     this.size = size; this.peek = peek; this.windows = windows;
-    if (container === 'mpegts') this.ts = new TsCachedAudio(peek, windows);
+    if (container === 'mpegts') this.ts = new TsCachedAudio(peek, windows, this.parallel);
   }
   private createInput() {
     return new Input({ formats: [MP4, QTFF, MATROSKA, WEBM, MPEG_TS], source: new CachedPeekSource(this.size, async (start, end) => {
@@ -68,7 +71,7 @@ export class CachedContainerAudio {
       if (!this.sink) {
         this.input ??= this.createInput();
         if (await this.input.getFormat() instanceof MpegTsInputFormat) {
-          this.ts ??= new TsCachedAudio(this.peek, this.windows); return await this.ts.read(ptsUs);
+          this.ts ??= new TsCachedAudio(this.peek, this.windows, this.parallel); return await this.ts.read(ptsUs);
         }
         const track = await this.input.getPrimaryAudioTrack();
         const config = await track?.getDecoderConfig();

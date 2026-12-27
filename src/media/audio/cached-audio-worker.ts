@@ -24,7 +24,7 @@ onmessage = event => {
     const port: MessagePort | undefined = message.port;
     cache = audioCacheClient(port ? probe => port.postMessage(probe) : send);
     if (port) port.onmessage = event => cache.receive(event.data);
-    parser = new CachedContainerAudio(message.size, cache.peek, cache.windows, message.container);
+    parser = new CachedContainerAudio(message.size, cache.peek, cache.windows, message.container, port ? 8 : 4);
   } else if (message.type === 'windows' || message.type === 'bytes') cache.receive(message);
   else if (message.type === 'query') { latest = message; void run(); }
 };

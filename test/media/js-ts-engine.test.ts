@@ -17,6 +17,31 @@ import { openJsTsAnalysisInput } from '../../shared/analysis/bitstream/js-ts-inp
 import { analyzePicture } from '../../shared/analysis/bitstream/runner.ts';
 import { JsContainerEngine } from '../../src/media/decoding/js-container-engine.ts';
 
+test('packet-worker closes an audio observer on engine replacement and explicit dispose', async () => {
+  const worker = new Worker(new URL('../../src/media/decoding/packet-worker.ts', import.meta.url));
+  const rpc = new WorkerRpc<PacketCommands>(worker as unknown as globalThis.Worker);
+  const file = new Blob([await readFile('fixtures/ts-analysis/h264-static.ts')]);
+  const prepare = async (sourceVersion: string) => {
+    const result = await rpc.call('prepare-ts', { input: { file }, sourceVersion });
+    assert.equal(result.admitted, true);
+  };
+  try {
+    await prepare('original');
+    for (const replace of [true, false]) {
+      const port = rpc.connectPacketAudio()!;
+      const closed = once(port, 'close', { signal: AbortSignal.timeout(5000) });
+      try {
+        const ready = once(port, 'message', { signal: AbortSignal.timeout(3000) });
+        port.postMessage({ type: 'windows', ptsUs: 0, id: 1 });
+        await ready;
+        if (replace) await prepare('next');
+        else await rpc.call('dispose', {});
+        await closed;
+      } finally { port.close(); }
+    }
+  } finally { rpc.terminate(); }
+});
+
 test('closing before completeIndex observes cancellation and a real resumed scan error still propagates', async () => {
   const bytes = await readFile('fixtures/video/mpeg2_10s_1280x720.ts');
   let fail = false;

@@ -11,7 +11,12 @@ export class TsCachedAudio {
   private cursor = 0;
   private peek: AudioPeek;
   private windows: (ptsUs: number) => Promise<CachedWindow[]>;
-  constructor(peek: AudioPeek, windows: (ptsUs: number) => Promise<CachedWindow[]>) { this.peek = peek; this.windows = windows; }
+  private parallel: 4 | 8;
+  constructor(peek: AudioPeek, windows: (ptsUs: number) => Promise<CachedWindow[]>, parallel: 4 | 8 = 4) {
+    this.peek = peek;
+    this.windows = windows;
+    this.parallel = parallel;
+  }
   async read(ptsUs: number): Promise<CachedAudioBatch> {
     if (this.disabled) return { packets: [] };
     const ranges = await this.windows(ptsUs), packets: CachedAudioBatch['packets'] = [];
@@ -34,7 +39,13 @@ export class TsCachedAudio {
       chosen.set(range.offset, range);
     }
     const ordered = [...chosen.values()].sort((a, b) => a.offset - b.offset);
-    const buffers = await Promise.all(ordered.map(r => this.peek(r.offset, Math.min(r.length, 65536))));
+    // The shared RPC also serves other probes. Only a dedicated cache
+    // channel can spend all eight slots in a single round trip.
+    const buffers: (Uint8Array | undefined)[] = [];
+    for (let i = 0; i < ordered.length; i += this.parallel) {
+      const group = ordered.slice(i, i + this.parallel);
+      buffers.push(...await Promise.all(group.map(r => this.peek(r.offset, Math.min(r.length, 65536)))));
+    }
     let parts: Uint8Array[] = [], pesTime: number | undefined, previousEnd = -1, continuity: number | undefined;
     const flush = () => {
       if (pesTime === undefined || !parts.length) { parts = []; return; }

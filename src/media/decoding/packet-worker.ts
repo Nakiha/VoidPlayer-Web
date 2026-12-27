@@ -24,6 +24,24 @@ async function start() {
   let audioPort: MessagePort | undefined;
   let audioTimer: ReturnType<typeof setTimeout> | undefined;
   let audioRequest: { pts: number; generation: number } | undefined;
+  function stopAudio() {
+    clearTimeout(audioTimer);
+    audioTimer = undefined;
+    audioRequest = undefined;
+    if (audioPort) {
+      audioPort.onmessage = null;
+      audioPort.close();
+      audioPort = undefined;
+    }
+  }
+  function closeEngine() {
+    stopAudio();
+    tsSession = undefined;
+    const current = engine;
+    engine = undefined;
+    current?.close();
+  }
+
   // 轴排序缓存：同一包表只付一次排序成本，hover/缩放只做区间二分与有界物化。
   // 首个大索引的同步排序仍会短暂占用本 worker 线程（与解码同线程），因此
   // 主线程只在视口需要时查询，且结果按像素宽度聚合，不逐帧全量索取。
@@ -39,10 +57,7 @@ async function start() {
       return;
     }
     if (message.type === 'observe-audio') {
-      if (!message.enabled || message.port) {
-        audioPort?.close();
-        audioPort = undefined;
-      }
+      if (!message.enabled || message.port) stopAudio();
       if (message.port && message.enabled && engine && !(engine instanceof FlvEngine)) {
         audioPort = message.port;
         serveAudioCache(audioPort, engine);
@@ -59,14 +74,14 @@ async function start() {
         audioTimer = undefined;
         const request = audioRequest; audioRequest = undefined;
         if (!request) return;
-          try {
+        try {
           const data = engine instanceof FlvEngine && engine.index
             ? engine.cachedAudio.read(engine.index, request.pts) : { packets: [] };
           send({ id: 0, type: 'cached-audio', generation: request.generation, data }, data.packets.map(p => p.data.buffer as ArrayBuffer));
         } catch {
-            /* Optional audio cannot fail the video command chain. */
-          }
-        }, 0);
+          /* Optional audio cannot fail the video command chain. */
+        }
+      }, 0);
       return;
     }
     if (message.type === 'analysis-flv-index') {
@@ -110,7 +125,7 @@ async function start() {
       const { id, type } = message;
       try {
         if (type === 'prepare-ts'||type==='prepare-js') {
-          engine?.close(); engine = undefined; tsSession = undefined;
+          closeEngine();
           const candidate = type==='prepare-ts'?new TsEngine(message.input,message.sourceVersion):new JsContainerEngine(message.input,message.sourceVersion,{persistent:message.persistent},message.format);
           try {
             const progress = (data: IndexProgress) => send({ id, type: 'index-progress', data });
@@ -130,7 +145,8 @@ async function start() {
             send(reply(message, {admitted:false, reason:error.message}));
           }
         } else if (type === 'prepare') {
-          engine?.close(); engine = new FlvEngine(message.input);
+          closeEngine();
+          engine = new FlvEngine(message.input);
           send(reply(message, await engine.prepare(progress => send({ id, type: 'progress', progress }))));
         } else if (type === 'native' && engine instanceof FlvEngine) {
           const data = await engine.open('', undefined, false, message.threads, progress => send({ id, type: 'progress', progress }), true);
@@ -140,7 +156,8 @@ async function start() {
           if (preparedTs && (!(engine instanceof JsContainerEngine) || message.preparedTsSession !== tsSession
             || engine.playbackSourceVersion !== message.sourceVersion || message.container !== engine.format)) throw new MediaOpenError('input','JS TS admission session changed');
           if (!(engine instanceof FlvEngine && message.container === 'flv') && !preparedTs) {
-            engine?.close(); engine = message.container === 'mp4' ? new Mp4Engine(message.input) : 'sourceVersion' in message?new JsContainerEngine(message.input,message.sourceVersion,{persistent:message.persistent},message.container): new FlvEngine(message.input, 'prepared' in message?message.prepared:undefined);
+            closeEngine();
+            engine = message.container === 'mp4' ? new Mp4Engine(message.input) : 'sourceVersion' in message?new JsContainerEngine(message.input,message.sourceVersion,{persistent:message.persistent},message.container): new FlvEngine(message.input, 'prepared' in message?message.prepared:undefined);
           }
           tsSession = undefined;
           if (!engine) throw new MediaOpenError('input','Packet engine is not initialized');
@@ -161,7 +178,8 @@ async function start() {
         } else if (type === 'switch-native' && (engine instanceof FlvEngine || engine instanceof Mp4Engine || engine instanceof JsContainerEngine)) {
           send(reply(message, await engine.switchToNative()));
         } else if (type === 'dispose') {
-          engine?.close(); engine = undefined; send(reply(message, null));
+          closeEngine();
+          send(reply(message, null));
         } else if ((type === 'extract' || type === 'at' || type === 'next') && engine) {          const result = type==='at'?await engine.at(message.pts,message.recycle):type==='next'?await engine.next(message.pts,message.recycle):await engine.extract(message.position, message.recycle);
           if(!result){send(reply(message, null));return;}
           if (engine instanceof FlvEngine) {

@@ -141,17 +141,30 @@ test('TS reuses cached PAT/PMT and original PES time; missing windows remain sil
   const result = await audio.read(2000000);
   const windows = Array.from({ length: 512 }, (_, i) => ({ offset: i * 65536, length: 65536, playback: i === 406 }));
   const requests: number[] = [];
-  let observedPts: number | undefined;
+  let observedPts: number | undefined, active = 0, peak = 0;
   const distant = new TsCachedAudio(async (offset, length) => {
     requests.push(offset);
+    peak = Math.max(peak, ++active);
+    await Promise.resolve();
+    active--;
     assert.ok(length <= 65536);
     if (offset === 0) return Buffer.concat([pat, pmt, tsPacket(8191, [])]);
     if (offset === windows[407].offset) return Buffer.concat([tsPacket(8191, []), tsPacket(257, pes(2000000)), tsPacket(257, pes(2100000), 1)]);
   }, async pts => { observedPts = pts; return windows; });
   assert.deepEqual((await distant.read(2000000)).packets.map(p => p.ptsUs), [2000000, 2100000]);
   assert.equal(observedPts, 2000000);
+  assert.ok(peak <= 4, 'shared cache RPC reserves capacity for other readers');
   assert.ok(requests.length <= 8 && new Set(requests).size === requests.length);
   assert.ok(requests.includes(0) && requests.includes(windows[406].offset));
+  peak = 0;
+  const dedicated = new TsCachedAudio(async () => {
+    peak = Math.max(peak, ++active);
+    await Promise.resolve();
+    active--;
+    return undefined;
+  }, async () => windows, 8);
+  await dedicated.read(2000000);
+  assert.equal(peak, 8, 'a dedicated MessagePort can probe the same windows in one batch');
   assert.equal(result.config?.sampleRate, 48000); assert.equal(result.config?.numberOfChannels, 2);
   assert.deepEqual(result.packets.map(p => p.ptsUs), [2000000, 2100000]);
   assert.deepEqual(result.packets[0].data, Uint8Array.of(11, 22, 33)); assert.ok(reads <= 8);
