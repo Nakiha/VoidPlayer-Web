@@ -1,10 +1,22 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { createServer } from 'node:net';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+
+function startListener(args: string[]) {
+  const preload = process.platform === 'win32'
+    ? ['--import', new URL('../helpers/windows-sigterm.mjs', import.meta.url).href] : [];
+  return spawn(process.execPath, [...preload, ...args], {
+    stdio: preload.length ? ['ignore', 'pipe', 'pipe', 'ipc'] : ['ignore', 'pipe', 'pipe'],
+  });
+}
+function terminate(child: ChildProcess) {
+  if (process.platform === 'win32') child.send('SIGTERM');
+  else child.kill('SIGTERM');
+}
 
 async function freePorts(count: number) {
   const listeners: ReturnType<typeof createServer>[] = [];
@@ -35,7 +47,8 @@ test('one dev process starts both listeners, proxies API and closes both on SIGT
   const [apiPort, port] = await freePorts(2);
   assert.notEqual(apiPort, port);
   let output = '';
-  const child = spawn(process.execPath, ['scripts/dev.ts', '--folder', folder, '--data-dir', path.join(folder, 'data'), '--port', String(port), '--api-port', String(apiPort), '--no-logs'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = startListener(['scripts/dev.ts', '--folder', folder, '--data-dir', path.join(folder, 'data'), '--port', String(port), '--api-port', String(apiPort), '--no-logs']);
+  assert.ok(child.stdout && child.stderr);
   child.stdout.on('data', chunk => { output += chunk; }); child.stderr.on('data', chunk => { output += chunk; });
   const exited = new Promise<number | null>(resolve => child.once('exit', resolve));
   try {
@@ -55,11 +68,15 @@ test('one dev process starts both listeners, proxies API and closes both on SIGT
     // Exercise the optimized runtime imports that returned 504 while HTML
     // still returned 200. An SPA fallback is not a valid module response.
     const catalog = await moduleText('/src/i18n/generated/zh-CN.js');
+    assert.doesNotMatch(catalog, /diagnostic\.source\.changed/);
+    const english = await moduleText('/src/i18n/generated/en.js');
+    assert.match(english, /diagnosticSources/);
+    assert.match(await moduleText('/src/i18n/generated/diagnostics.js'), /diagnostic\.source\.changed/);
     const dependencies = [...catalog.matchAll(/from "([^"]+)"/g)].map(match => match[1]);
     assert.ok(dependencies.some(url => url.includes('node_modules')));
     for (const dependency of dependencies) await moduleText(dependency);
     assert.equal((await fetch(`http://127.0.0.1:${apiPort}/api/health`)).status, 200);
-    child.kill('SIGTERM');
+    terminate(child);
     assert.equal(await exited, 0);
     await assert.rejects(fetch(`http://127.0.0.1:${port}/api/health`));
     await assert.rejects(fetch(`http://127.0.0.1:${apiPort}/api/health`));
@@ -71,13 +88,14 @@ test('production start serves the built page and API from one listener; missing 
   const folder = await mkdtemp(path.join(os.tmpdir(), 'vp-prod-'));
   const [port] = await freePorts(1); let output = '';
   await mkdir(path.join(folder, 'web')); await writeFile(path.join(folder, 'web/index.html'), '<title>Release</title>');
-  const child = spawn(process.execPath, ['server/main.ts', '--folder', folder, '--data-dir', path.join(folder, 'data'), '--static', path.join(folder, 'web'), '--port', String(port), '--no-logs'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = startListener(['server/main.ts', '--folder', folder, '--data-dir', path.join(folder, 'data'), '--static', path.join(folder, 'web'), '--port', String(port), '--no-logs']);
+  assert.ok(child.stdout && child.stderr);
   child.stdout.on('data', chunk => { output += chunk; }); child.stderr.on('data', chunk => { output += chunk; });
   const exited = new Promise<number | null>(resolve => child.once('exit', resolve));
   try {
     await until(async () => fetch(`http://127.0.0.1:${port}/api/ready`).then(r => r.ok).catch(() => false), () => output);
     assert.match(await (await fetch(`http://127.0.0.1:${port}/`)).text(), /Release/);
-    child.kill('SIGTERM'); assert.equal(await exited, 0);
+    terminate(child); assert.equal(await exited, 0);
     const bad = spawn(process.execPath, ['server/main.ts', '--folder', folder, '--data-dir', path.join(folder, 'data'), '--static', path.join(folder, 'missing')], { stdio: 'ignore' });
     assert.equal(await new Promise(resolve => bad.once('exit', resolve)), 1);
   } finally { child.kill('SIGKILL'); await exited; await fsCleanup(folder); }
