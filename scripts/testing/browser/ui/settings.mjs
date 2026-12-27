@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { withBrowserFixture } from '../../browser-fixture.mjs';
+import { settleAppearance } from '../../browser-contracts.mjs';
 import { checkScrollBoundary } from '../../scroll-boundary.mjs';
 const name=process.argv[2]??'webkit';
 const sectionLabelBox = locator => locator.evaluate(element => {
@@ -319,6 +320,9 @@ await withBrowserFixture({ caseName: 'settings', engine: name, pageOptions: { vi
     await page.waitForFunction(mode=>document.querySelector('#color-flow-diagram').dataset.mode===mode,mode);
     for(const width of [1280,620,550,390,320]) {
      await page.setViewportSize({width,height:800});
+     // WebKit may expose the previous grid display while layout is switching
+     // to the vertical container query. Read one settled layout per width.
+     await settleAppearance(page);
      if(mode==='reference') {
       const fits=await decoderGroup.evaluate(group=>[...group.children].every(button=>{
        const range=document.createRange();range.selectNodeContents(button);
@@ -334,7 +338,7 @@ await withBrowserFixture({ caseName: 'settings', engine: name, pageOptions: { vi
      for(const lane of lanes) {
       if(lane.horizontal) {
        const centers=lane.icons.map(icon=>icon.y+icon.height/2);
-       assert.ok(Math.max(...centers)-Math.min(...centers)<1,'node icons share one axis');
+       assert.ok(Math.max(...centers)-Math.min(...centers)<1,`${mode} ${width}px: node icons share one axis (${centers})`);
        assert.ok(Math.max(...lane.titles.map(title=>title.y))-Math.min(...lane.titles.map(title=>title.y))<1,'node titles align');
        lane.links.forEach(link=>{
         assert.ok(Math.abs(link.arrow.y+link.arrow.height/2-centers[0])<1,'arrows align to the node axis');
