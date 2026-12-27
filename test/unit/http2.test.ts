@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { IncomingMessage as Http1Request, ServerResponse as Http1Response } from 'node:http';
+import { Socket } from 'node:net';
 import { connect, constants } from 'node:http2';
 import type { ClientHttp2Session, IncomingHttpHeaders, OutgoingHttpHeaders } from 'node:http2';
 import { mkdtemp, mkdir, writeFile, rm, utimes } from 'node:fs/promises';
@@ -175,6 +177,19 @@ test('HTTP/2 retains the gateway peer instead of trusting loopback or forwarded 
     front.closeAllConnections(); backend.closeAllConnections();
     await Promise.all([front, backend].map(server => new Promise<void>(resolve => server.close(() => resolve()))));
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('disconnects during asset or Range open do not write headers or start a pipeline on a closed response', async () => {
+  for (const range of [undefined, 'bytes=0-23']) {
+    const req = new Http1Request(new Socket()), res = new Http1Response(req);
+    if (range) req.headers.range = range;
+    try {
+      const serving = serveFile(req, res, import.meta.filename);
+      res.destroy();
+      await serving;
+      assert.equal(res.headersSent, false);
+    } finally { req.destroy(); }
   }
 });
 

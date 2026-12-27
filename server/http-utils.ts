@@ -49,10 +49,14 @@ export function parseRange(header: string | undefined, size: number): { start: n
 
 export async function serveFile(req: IncomingMessage, res: ServerResponse, absPath: string, contentType?: string, expectedVersion?: string,
   asset?: { file?: string; etag?: string; cacheControl: string; encoding?: string }) {
+  if (res.destroyed || res.writableEnded) return;
   const handle = await fs.open(asset?.file ?? absPath, 'r').catch(() => null);
-  if (!handle) { sendJson(res, 404, { error: 'not found' }); return; }
   try {
+    // Navigation or a cancelled Range can close the response during either I/O operation.
+    if (res.destroyed || res.writableEnded) return;
+    if (!handle) { sendJson(res, 404, { error: 'not found' }); return; }
     const stat = await handle.stat().catch(() => null);
+    if (res.destroyed || res.writableEnded) return;
     if (!stat?.isFile()) { sendJson(res, 404, { error: 'not found' }); return; }
     if (expectedVersion && fileVersion(stat) !== expectedVersion) { sendJson(res, 409, { error: '媒体内容已改变，请重新载入。' }); return; }
     const size = stat.size;
@@ -82,5 +86,5 @@ export async function serveFile(req: IncomingMessage, res: ServerResponse, absPa
       // A client can close a Range or static-file response as soon as it has enough bytes.
       if (!res.destroyed || (error as NodeJS.ErrnoException).code !== 'ERR_STREAM_PREMATURE_CLOSE') throw error;
     }
-  } finally { await handle.close(); }
+  } finally { await handle?.close(); }
 }
