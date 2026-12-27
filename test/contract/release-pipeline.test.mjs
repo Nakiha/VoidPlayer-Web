@@ -436,7 +436,7 @@ test('POSIX releases fix missing execute bits and private umask before archiving
     } finally { await rm(root, { recursive: true, force: true }); }
   });
 
-const locked = { bunVersion: '1.4.4', coreSource: { revision: 'b'.repeat(40) }, analysisSource: {revision:'c'.repeat(40)} };
+const locked = { bunVersion: (await readFile(new URL('../../.bun-version', import.meta.url), 'utf8')).trim(), coreSource: { revision: 'b'.repeat(40) }, analysisSource: {revision:'c'.repeat(40)} };
 async function makeSet(root        , mutate = (_     , __        ) => {}) {
   const directory = path.join(root, 'set'); await mkdir(directory, { recursive: true });
   const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot , 'System32', 'tar.exe') : 'tar';
