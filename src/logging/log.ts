@@ -9,7 +9,15 @@ export type LogDocument = {
 };
 export type LogSummary = Pick<LogDocument, 'sessionId' | 'startedAt' | 'updatedAt' | 'droppedEvents'> & { events: number };
 export const logSummary = (d: LogDocument): LogSummary => ({ sessionId: d.sessionId, startedAt: d.startedAt, updatedAt: d.updatedAt, droppedEvents: d.droppedEvents, events: d.events.length });
-export interface LogStorage { save(document: LogDocument): Promise<void>; list(): Promise<LogDocument[]>; summaries?(): Promise<LogSummary[]>; get?(id: string): Promise<LogDocument | undefined>; }
+export interface LogStorage {
+  save(document: LogDocument): Promise<void>;
+  // Opt in only for trusted sinks that never mutate event objects or environment data.
+  saveCurrent?(document: Readonly<LogDocument>): Promise<void>;
+  list(): Promise<LogDocument[]>;
+  summaries?(): Promise<LogSummary[]>;
+  get?(id: string): Promise<LogDocument | undefined>;
+  close?(): void;
+}
 export type LogQuery = { sinceSeq?: number; level?: LogLevel; limit?: number; sessionId?: string };
 const rank = { debug: 0, info: 1, warn: 2, error: 3 };
 
@@ -83,7 +91,7 @@ export class SessionLog {
     this.dirty = true;
     if (this.storage) {
       this.storageState = 'pending';
-      this.timer ??= setTimeout(() => { this.timer = undefined; void this.flush(); }, 250);
+      this.timer ??= setTimeout(() => { this.timer = undefined; void this.flush(); }, 1000);
     }
     this.notify();
   }
@@ -102,9 +110,13 @@ export class SessionLog {
     if (this.writes) return this.writes;
     this.writes = (async () => {
       while (this.dirty) {
-        const document = this.snapshot(); this.dirty = false;
+        const storage = this.storage!;
+        this.dirty = false;
         try {
-          await this.storage!.save(document);
+          if (storage.saveCurrent) {
+            // Appends replace neither event payloads nor metadata. Only the array mutates.
+            await storage.saveCurrent({ ...this.document, events: this.document.events.slice() });
+          } else await storage.save(this.snapshot());
           this.storageState = this.dirty ? 'pending' : 'saved'; this.storageError = null;
         } catch (error) {
           this.dirty = true; this.storageState = 'failed';
@@ -119,7 +131,13 @@ export class SessionLog {
   async summaries() { return this.storage?.summaries ? this.storage.summaries() : (await this.archives()).map(logSummary); }
   async archive(id: string) { return this.storage?.get ? this.storage.get(id) : (await this.archives()).find(d => d.sessionId === id); }
   async archives() { return this.storage ? this.storage.list() : []; }
-  dispose() { clearTimeout(this.timer); this.listeners.clear(); return this.flush(); }
+  async dispose() {
+    this.listeners.clear();
+    const storage = this.storage;
+    await this.flush();
+    if (this.storage === storage) this.storage = undefined;
+    storage?.close?.();
+  }
 }
 export const sessionLog = new SessionLog();
 let activeContext: OperationContext | undefined;

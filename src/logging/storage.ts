@@ -1,3 +1,4 @@
+import { LocalDatabase } from '../storage/local-database.ts';
 import { buildInfo } from '../build-info.ts';
 import { contextLog, log, sessionLog, logSummary } from './log.ts';
 import type { LogDocument, LogStorage, LogSummary } from './log.ts';
@@ -8,67 +9,113 @@ export function retainLogs<T extends Pick<LogDocument, 'sessionId' | 'startedAt'
   return [current, ...documents.filter(d => d.sessionId !== current.sessionId && Date.parse(d.updatedAt) >= now - LOG_RETENTION.days * 86400000)
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, LOG_RETENTION.sessions - 1)];
 }
+const BLOCK_SIZE = 64;
+const STORES = ['sessions', 'summaries', 'blocks'];
+type StoredSummary = LogSummary & { chunked?: boolean };
+type Header = Omit<LogDocument, 'events'> & { eventCount: number };
+const recent = (value: { updatedAt: string }) => Date.parse(value.updatedAt) >= Date.now() - LOG_RETENTION.days * 86400000;
+const range = (id: string, end = Number.MAX_SAFE_INTEGER) => IDBKeyRange.bound([id, 0], [id, end]);
+
+// Absolute block numbers stay fixed when the bounded log drops its oldest event.
+// A one-event append rewrites at most the two partial blocks, regardless of capacity.
+function saveBlocks(store: IDBObjectStore, document: LogDocument, previous?: StoredSummary) {
+  const { sessionId: id, droppedEvents: start, events } = document;
+  const end = start + events.length;
+  const reuse = previous?.chunked && previous.droppedEvents <= start && previous.droppedEvents + previous.events <= end;
+  const oldEnd = reuse ? previous.droppedEvents + previous.events : 0;
+  const first = Math.floor(start / BLOCK_SIZE);
+  if (!reuse) store.delete(range(id));
+  else if (first > Math.floor(previous.droppedEvents / BLOCK_SIZE)) store.delete(range(id, first - 1));
+  for (let index = first; index * BLOCK_SIZE < end; index++) {
+    const offset = index * BLOCK_SIZE, next = offset + BLOCK_SIZE;
+    if (reuse && next <= oldEnd && (index !== first || start === previous.droppedEvents)) continue;
+    store.put(events.slice(Math.max(0, offset - start), next - start), [id, index]);
+  }
+}
+
 export function indexedDBLogStorage(): LogStorage {
-  const database = new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open('voidplayer-diagnostics', 2);
-    let blocked = false;
-    request.onupgradeneeded = () => {
-      const db = request.result;
-      const sessions = db.objectStoreNames.contains('sessions') ? request.transaction!.objectStore('sessions') : db.createObjectStore('sessions', { keyPath: 'sessionId' });
-      const summaries = db.createObjectStore('summaries', { keyPath: 'sessionId' });
-      // One-time upgrade; routine writes never read report bodies back.
-      const cursor = sessions.openCursor();
-      cursor.onsuccess = () => { if (cursor.result) { summaries.put(logSummary(cursor.result.value)); cursor.result.continue(); } };
+  const database = new LocalDatabase('voidplayer-diagnostics', 3, (db, tx) => {
+    db.createObjectStore('blocks');
+    if (db.objectStoreNames.contains('summaries')) return;
+    const sessions = db.objectStoreNames.contains('sessions') ? tx.objectStore('sessions') : db.createObjectStore('sessions', { keyPath: 'sessionId' });
+    const summaries = db.createObjectStore('summaries', { keyPath: 'sessionId' });
+    // Legacy bodies remain readable in place. Only v1 needs summaries backfilled.
+    const cursor = sessions.openCursor();
+    cursor.onsuccess = () => {
+      if (!cursor.result) return;
+      summaries.put(logSummary(cursor.result.value));
+      cursor.result.continue();
     };
-    request.onerror = () => reject(request.error);
-    request.onblocked = () => { blocked = true; reject(new Error('日志存储被其他页面阻塞。')); };
-    request.onsuccess = () => {
-      if (blocked) { request.result.close(); return; }
-      request.result.onversionchange = () => request.result.close();
-      resolve(request.result);
-    };
-  });
+  }, '日志存储被其他页面阻塞。');
+
+  async function write(document: LogDocument, append: boolean) {
+    const db = await database.open();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORES, 'readwrite');
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error ?? new Error('日志保存事务中断。'));
+      const sessions = tx.objectStore('sessions'), summaries = tx.objectStore('summaries'), blocks = tx.objectStore('blocks');
+      const read = summaries.getAll();
+      read.onsuccess = () => {
+        const existing = read.result as StoredSummary[], summary = logSummary(document);
+        const retained = new Set(retainLogs(existing, summary).map(d => d.sessionId));
+        for (const old of existing) {
+          if (retained.has(old.sessionId)) continue;
+          sessions.delete(old.sessionId);
+          summaries.delete(old.sessionId);
+          blocks.delete(range(old.sessionId));
+        }
+        // Another tab may have evicted this session. Check inside the transaction.
+        saveBlocks(blocks, document, append ? existing.find(old => old.sessionId === document.sessionId) : undefined);
+        const { events, ...header } = document;
+        sessions.put({ ...header, eventCount: events.length } satisfies Header);
+        summaries.put({ ...summary, chunked: true });
+      };
+    });
+  }
+
+  async function readReports(id?: string) {
+    const db = await database.open();
+    return new Promise<LogDocument[]>((resolve, reject) => {
+      const tx = db.transaction(['sessions', 'blocks']);
+      const reports: LogDocument[] = [];
+      tx.oncomplete = () => resolve(reports);
+      tx.onabort = () => reject(tx.error ?? new Error('日志读取事务中断。'));
+      const request = tx.objectStore('sessions').getAll(id);
+      request.onsuccess = () => {
+        for (const row of request.result as (LogDocument | Header)[]) {
+          if (!recent(row)) continue;
+          if ('events' in row) { reports.push(row); continue; }
+          const { eventCount, ...header } = row;
+          const report: LogDocument = { ...header, events: [] };
+          reports.push(report);
+          const pages = tx.objectStore('blocks').getAll(range(header.sessionId));
+          pages.onsuccess = () => {
+            report.events = pages.result.flat();
+            if (report.events.length !== eventCount) {
+              reject(new Error('本地日志记录不完整。'));
+              tx.abort();
+            }
+          };
+        }
+      };
+    });
+  }
+
   return {
-    async save(document) {
-      const db = await database;
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(['sessions', 'summaries'], 'readwrite');
-        tx.oncomplete = () => resolve(); tx.onabort = () => reject(tx.error ?? new Error('日志保存事务中断。'));
-        const store = tx.objectStore('sessions');
-        const summaries = tx.objectStore('summaries');
-        const read = summaries.getAll();
-        read.onsuccess = () => {
-          const existing = read.result as LogSummary[];
-          const retained = new Set(retainLogs(existing, logSummary(document)).map(d => d.sessionId));
-          for (const old of existing) if (!retained.has(old.sessionId)) { store.delete(old.sessionId); summaries.delete(old.sessionId); }
-          store.put(document); summaries.put(logSummary(document));
-        };
-      });
-    },
+    save: document => write(document, false),
+    saveCurrent: document => write(document, true),
     async summaries() {
-      const db = await database;
+      const db = await database.open();
       return new Promise<LogSummary[]>((resolve, reject) => {
         const request = db.transaction('summaries').objectStore('summaries').getAll();
-        request.onsuccess = () => resolve(request.result.filter((d: LogSummary) => Date.parse(d.updatedAt) >= Date.now() - LOG_RETENTION.days * 86400000));
+        request.onsuccess = () => resolve((request.result as StoredSummary[]).filter(recent).map(({ chunked, ...summary }) => summary));
         request.onerror = () => reject(request.error);
       });
     },
-    async get(id) {
-      const db = await database;
-      return new Promise<LogDocument | undefined>((resolve, reject) => {
-        const request = db.transaction('sessions').objectStore('sessions').get(id);
-        request.onsuccess = () => { const d = request.result as LogDocument | undefined; resolve(d && Date.parse(d.updatedAt) >= Date.now() - LOG_RETENTION.days * 86400000 ? d : undefined); };
-        request.onerror = () => reject(request.error);
-      });
-    },
-    async list() {
-      const db = await database;
-      return new Promise<LogDocument[]>((resolve, reject) => {
-        const request = db.transaction('sessions').objectStore('sessions').getAll();
-        request.onsuccess = () => resolve(request.result.filter((d: LogDocument) => Date.parse(d.updatedAt) >= Date.now() - LOG_RETENTION.days * 86400000));
-        request.onerror = () => reject(request.error);
-      });
-    },
+    async get(id) { return (await readReports(id))[0]; },
+    list: () => readReports(),
+    close: () => database.close(),
   };
 }
 export function environmentInfo() {
@@ -84,11 +131,7 @@ export function environmentInfo() {
 }
 export function startBrowserLogging() {
   const environment = environmentInfo();
-  // Synchronous access denial becomes a recoverable storage failure, never an app crash.
-  let storage: LogStorage;
-  try { storage = indexedDBLogStorage(); }
-  catch (error) { storage = { save: async () => { throw error; }, list: async () => { throw error; } }; }
-  void sessionLog.attach(storage, environment);
+  void sessionLog.attach(indexedDBLogStorage(), environment);
   log.info('session', '会话启动', environment);
   const error = (event: ErrorEvent) => {
     log.error('error', '未捕获的异常', { error: event.error ?? event.message, source: event.filename.split(/[?#]/)[0], line: event.lineno });

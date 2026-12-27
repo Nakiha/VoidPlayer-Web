@@ -1,8 +1,10 @@
+import 'fake-indexeddb/auto';
+import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SessionLog, logData, readLogPage, traceOperation, operationContext, sessionLog, exportLog, withLogDescription, LOG_DESCRIPTION_LIMIT } from '../../src/logging/log.ts';
 import type { LogDocument, LogStorage } from '../../src/logging/log.ts';
-import { retainLogs } from '../../src/logging/storage.ts';
+import { indexedDBLogStorage, retainLogs } from '../../src/logging/storage.ts';
 import { reviewTools } from '../../src/agent.ts';
 import { ReviewSession } from '../../src/session.ts';
 
@@ -167,4 +169,70 @@ test('summary lookup and a selected archive never enumerate historical report bo
   assert.equal((await logger.summaries()).length, 1);
   assert.equal((await logger.archive(report.sessionId))?.sessionId, report.sessionId);
   assert.equal(lists, 0); assert.equal(gets, 1); await logger.dispose();
+});
+
+test('IndexedDB appends bounded event blocks, recovers an aborted append and prunes older sessions', async t => {
+  globalThis.indexedDB = new IDBFactory();
+  const logger = new SessionLog(2000), db = indexedDBLogStorage();
+  t.after(() => logger.dispose());
+  for (let i = 0; i < 2000; i++) logger.append('info', 'media', 'earlier', { i });
+  await logger.attach(db, {});
+  const id = logger.summary().sessionId;
+  const writes: number[] = [], put = IDBObjectStore.prototype.put;
+  let fail = false;
+  t.mock.method(IDBObjectStore.prototype, 'put', function (this: IDBObjectStore, ...args: Parameters<typeof put>) {
+    const value = args[0], events = Array.isArray(value) ? value : value.events;
+    const request = put.apply(this, args);
+    if (Array.isArray(events)) {
+      writes.push(events.length);
+      if (fail) {
+        fail = false;
+        request.addEventListener('success', () => this.transaction.abort());
+      }
+    }
+    return request;
+  });
+  const snapshots = t.mock.method(logger, 'snapshot');
+  logger.append('warn', 'ui', 'delta');
+  await logger.flush();
+  assert.equal(logger.storageState, 'saved');
+  assert.ok(writes.length && writes.reduce((a, b) => a + b) <= 128, 'one new event updates only the head and tail blocks');
+  assert.equal(snapshots.mock.callCount(), 0, 'persistence avoids the full deep-copy export path');
+  const saved = logger.snapshot();
+  assert.deepEqual(await logger.archive(id), saved);
+  fail = true;
+  for (let i = 0; i < 132; i++) logger.append('warn', 'media', 'retry', { i });
+  await logger.flush();
+  assert.equal(logger.storageState, 'failed');
+  assert.deepEqual(await logger.archive(id), saved, 'failed transaction rolls back the header and every block');
+  await logger.flush();
+  assert.deepEqual(await logger.archive(id), logger.snapshot());
+  for (let i = 0; i < 3; i++) {
+    const other = new SessionLog();
+    await other.attach(db, {});
+    await other.dispose();
+  }
+  assert.equal(await logger.archive(id), undefined);
+  assert.equal((await logger.archives()).length, 3);
+  logger.append('info', 'session', 'active again');
+  await logger.flush();
+  assert.deepEqual(await logger.archive(id), logger.snapshot(), 'the active page repopulates a session evicted by other tabs');
+});
+
+test('a storage reset closes the current log connection and the next flush restores all live events', async t => {
+  globalThis.indexedDB = new IDBFactory();
+  const logger = new SessionLog();
+  t.after(() => logger.dispose());
+  logger.append('info', 'media', 'first');
+  await logger.attach(indexedDBLogStorage(), {});
+  await new Promise<void>((resolve, reject) => {
+    const request = indexedDB.deleteDatabase('voidplayer-diagnostics');
+    request.onblocked = () => reject(new Error('stale database connection'));
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => resolve();
+  });
+  logger.append('info', 'media', 'new');
+  await logger.flush();
+  assert.equal(logger.storageState, 'saved');
+  assert.deepEqual(await logger.archives(), [logger.snapshot()]);
 });

@@ -37,10 +37,11 @@ those drops. Event payload strings, depth and collection lengths are truncated;
 video bytes and annotation bodies are omitted. Old diagnostics can therefore be
 lost during long sessions; capture an important report soon after the incident.
 
-IndexedDB stores at most three session documents. Saving overwrites the current
+IndexedDB stores at most three session documents. Saving updates the current
 session by ID and prunes older sessions; historical sessions older than seven
 days by updatedAt are excluded. Merely leaving a page open does not create an
-unbounded number of archives. Persistence is batched with a 250 ms timer. One
+unbounded number of archives. Ordinary writes batch for up to a second.
+Unhandled errors, hiding the page and disposal request an immediate flush. One
 writer saves at a time and coalesces intervening updates to the latest bounded
 snapshot, so stalled storage does not create an unbounded Promise queue.
 
@@ -50,9 +51,9 @@ and the media decoder's buffers are separate. Storage errors remain visible and
 do not stop playback. The current log record may remain active for over seven
 days; the event-count limit still applies.
 
-Uploading is explicit. Uploaded reports are server files with separate lifetime:
-the backend currently offers management/deletion but no automatic age/size
-rotation for them. Long browser uptime alone does not upload any reports.
+Uploading is explicit. Uploaded reports follow the independent
+[server quotas and retention policy](server-logging.md). Long browser uptime
+alone does not upload any reports.
 
 ## Bounded log preview and history reads
 
@@ -62,11 +63,19 @@ problem description does not serialize or replace the preview. Copy, download
 and explicit upload serialize the full retained report, not the preview; a
 clipboard failure offers download instead of selecting an incomplete preview.
 
-IndexedDB schema 2 stores small session summaries alongside report documents.
-Opening the history menu reads summaries; selecting history reads only that
-report. Retention during saves reads summaries instead of cloning every prior
-report body. Existing schema 1 reports are migrated once in the upgrade
-transaction. The retention policy itself remains unchanged.
+IndexedDB schema 3 keeps small session summaries, headers and blocks of 64
+events. Writes update only the new or partially changed blocks, including the
+oldest block as events expire. All three stores and retention changes commit
+together. If another tab prunes a still-active session, the next flush
+reconstructs it from memory. The history menu reads summaries and selecting
+one report reads its header and blocks in one transaction. Schema 1 reports
+gain summaries on upgrade. Schema 1 and 2 bodies stay readable in place.
+
+Diagnostics, thumbnails, annotation drafts and persistent file handles use
+separate databases with the same retryable connection lifecycle. A blocked
+open surfaces a recoverable error. Late connections close and a version
+change or database reset invalidates the cached connection. An older client
+cannot open a newer schema. Reload the updated app to resume persistence.
 
 Progressive-index waits are temporary runtime states, not failed tracks; see
 [progressive-indexing.md](progressive-indexing.md).
