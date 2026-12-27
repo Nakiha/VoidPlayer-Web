@@ -637,13 +637,19 @@ test('required reference ABI rejects old or incomplete cores before analysis', a
   current._vpa_abi = () => 1;
   assert.throws(() => validateAnalysisCore(current), /known timestamp feed/);
   current._vpa_feed_known = () => 0;
-  assert.doesNotThrow(() => validateAnalysisCore(current));
+  assert.throws(() => validateAnalysisCore(current), /heap|exports/);
+  const methods = ['_malloc', '_free', '_vpa_open', '_vpa_feed', '_vpa_step', '_vpa_drain', '_vpa_take', '_vpa_close',
+    '_vpa_ordinal', '_vpa_count', '_vpa_invalid', '_vpa_depth', '_vpa_blocks', '_vpa_width', '_vpa_height', '_vpa_pts', '_vpa_record_bytes'];
+  const complete = { ...current, HEAPU8: new Uint8Array(1), ...Object.fromEntries(methods.map(name => [name, () => 0])) };
+  assert.doesNotThrow(() => validateAnalysisCore(complete));
+  for (const name of [...methods, 'HEAPU8'])
+    assert.throws(() => validateAnalysisCore({ ...complete, [name]: undefined }), /heap|exports/);
   assert.throws(() => validateAnalysisCore({ _vpa_abi: () => 1 }), /reference ABI 1/);
   for (const name of REFERENCE_EXPORTS) {
-    const broken = {...current}; delete broken[name];
+    const broken = { ...complete, [name]: undefined };
     assert.throws(() => validateAnalysisCore(broken), /ABI mismatch/);
   }
-  assert.throws(() => validateAnalysisCore({...current, _vpa_reference_abi: () => 2}), /ABI mismatch/);
+  assert.throws(() => validateAnalysisCore({...complete, _vpa_reference_abi: () => 2}), /ABI mismatch/);
 });
 
 test('retry admission distinguishes transient failures from unsupported capabilities', async () => {

@@ -5,7 +5,7 @@ import {RETRY_FULL} from '../../shared/analysis/bitstream/execution-error.ts';
 import {AnalysisFailure, coreFailure} from '../../shared/analysis/bitstream/failure.ts';
 import {metadataBudgetBytes, PRODUCT_LIMIT} from '../../shared/analysis/bitstream/products.ts';
 import type {AnalysisOutput} from '../../shared/analysis/bitstream/products.ts';
-import {createThreadedAnalysisCore} from '../../shared/analysis/bitstream/core-memory.ts';
+import { createThreadedAnalysisCore, instantiateAnalysisModule } from '../../shared/analysis/bitstream/core-memory.ts';
 const result=(au:number,attempt:string):AnalysisOutput=>({picture:{au},attempt,blocks:[]} as unknown as AnalysisOutput);
 const cost=(r:AnalysisOutput)=>metadataBudgetBytes(r)+40;
 const policyOptions=()=>({fast:true,policy:executionPolicy(),signal:new AbortController().signal});
@@ -13,7 +13,7 @@ const policyOptions=()=>({fast:true,policy:executionPolicy(),signal:new AbortCon
 test('threaded analysis reads the current shared memory after growth outside the main runtime', async () => {
  const memory = new WebAssembly.Memory({ initial: 1, maximum: 3, shared: true });
  const binary = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);
- const core = await createThreadedAnalysisCore(async options => {
+ const core = await instantiateAnalysisModule(async options => {
   options.instantiateWasm({ env: { memory } }, () => {});
   return { HEAPU8: new Uint8Array(memory.buffer) };
  }, binary, 2);
@@ -105,4 +105,12 @@ test('missing reservation and incomplete execution extension fail closed',async(
  assert.equal(hasExecutionExtension({}),false);
  assert.throws(()=>hasExecutionExtension({_vpa_execution_path:()=>0}),/Incomplete/);
  assert.throws(()=>hasExecutionExtension({_vpa_execution_abi:()=>1}),/mismatch/);
+});
+
+test('a threaded analyzer that fails initialization releases its partial pthread pool before rejecting', async () => {
+  const moduleHeader = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0);
+  let stopped = 0;
+  const factory = async () => ({ PThread: { terminateAllThreads() { stopped++; } } });
+  await assert.rejects(createThreadedAnalysisCore(factory, moduleHeader, 2), /memory|ABI mismatch/);
+  assert.equal(stopped, 1);
 });

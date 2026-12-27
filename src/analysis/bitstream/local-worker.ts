@@ -23,7 +23,7 @@ scope.onmessage = async ({ data }) => {
   if (data.event === 'index') { const reply = indexReply; indexReply = undefined; reply?.(data.index); return; }
   if(data.event==='coverage-miss'){const ack=acknowledgement;acknowledgement=undefined;ack?.(false);return;}
   if (data.ok) { const ack = acknowledgement; acknowledgement = undefined; ack?.(true); return; }
-  let threadedCore: any;
+  let threadedCore: Awaited<ReturnType<typeof createThreadedAnalysisCore>> | undefined;
   try {
     const { threads, contexts } = data.decoder;
     const threaded = threads > 1;
@@ -38,12 +38,12 @@ scope.onmessage = async ({ data }) => {
       const initStarted=performance.now();
       const stem = threaded ? 'voidplayer-analysis-mt' : 'voidplayer-analysis';
       const module = await import(/* @vite-ignore */ asset(stem + '.js'));
-      let core;
+      let core: unknown;
       if (threaded) {
         const response = await fetch(asset(stem + '.wasm'));
         if (!response.ok) throw new Error('Analysis core unavailable');
         core = threadedCore = await createThreadedAnalysisCore(module.default, new Uint8Array(await response.arrayBuffer()), threads);
-        if (core._vpa_configure_threads(threads, contexts) !== 0) throw new Error('Analysis decoder thread settings rejected');
+        if (threadedCore._vpa_configure_threads(threads, contexts) !== 0) throw new Error('Analysis decoder thread settings rejected');
       } else {
         core = await module.default({ locateFile: asset });
       }

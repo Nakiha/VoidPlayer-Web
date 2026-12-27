@@ -1,3 +1,4 @@
+import type { AnalysisWasmCore, PredictionAbi } from './core-types.ts';
 import { AnalysisFailure } from './failure.ts';
 import { validAnalysisGeometry } from './limits.ts';
 
@@ -6,16 +7,20 @@ export const isPredictionProduct = (value: unknown): value is PredictionProduct 
 export const predictionStride = (product: PredictionProduct) => product === 'prediction-intra' ? 16 : 32;
 export const PREDICTION_BYTES = 2 * 1024 * 1024;
 export const PREDICTION_EXPORTS = ['_vpa_prediction_abi', '_vpa_prediction_select', '_vpa_prediction_count', '_vpa_predictions'] as const;
-export function checkPredictionAbi(core: Record<string, any>) {
-  if (PREDICTION_EXPORTS.some(key => typeof core[key] !== 'function') || core._vpa_prediction_abi() !== 1)
+export function checkPredictionAbi(core: Partial<PredictionAbi>): asserts core is PredictionAbi {
+  if (PREDICTION_EXPORTS.some(key => typeof core[key] !== 'function') ||
+      typeof core._vpa_prediction_abi !== 'function' || core._vpa_prediction_abi() !== 1)
     throw new AnalysisFailure('unsupported-picture-layout', 'This analysis core does not provide prediction ABI 1');
 }
 
-export function copyPredictions(core: Record<string, any>, product: PredictionProduct) {
+type PredictionMemory = Pick<AnalysisWasmCore, 'HEAPU8' | '_vpa_predictions' | '_vpa_prediction_count'>;
+export function copyPredictions(core: Partial<PredictionMemory>, product: PredictionProduct) {
+  if (!core._vpa_prediction_count) throw Error('Missing prediction count');
   const count = core._vpa_prediction_count(), stride = predictionStride(product);
   if (count === -48) throw new AnalysisFailure('resource-limit', 'Prediction record budget exceeded');
   if (count === -52) throw new AnalysisFailure('unsupported-picture-layout', 'Prediction requires a supported progressive 4:2:0 picture');
   if (!Number.isSafeInteger(count) || count < 0 || count * stride > PREDICTION_BYTES) throw Error('Invalid prediction count');
+  if (!core._vpa_predictions || !core.HEAPU8) throw Error('Missing prediction memory');
   const ptr = core._vpa_predictions(), bytes = count * stride;
   if (!Number.isSafeInteger(ptr) || ptr < 0 || (!ptr && bytes) || ptr + bytes > core.HEAPU8.byteLength) throw Error('Invalid prediction pointer');
   return new Uint8Array(core.HEAPU8.buffer, ptr, bytes).slice().buffer;

@@ -1,40 +1,67 @@
-type WasmMemory = { readonly buffer: ArrayBufferLike };
-type WasmImports = Record<string, Record<string, unknown>>;
-type WasmInstance = { readonly exports: object };
-// Both hosts use the same memory contract, including runtimes without DOM type declarations.
-type WasmRuntime = {
-  compile(bytes: Uint8Array<ArrayBuffer>): Promise<object>;
-  Memory: new (options: { initial: number; maximum?: number; shared?: boolean }) => WasmMemory;
-  Instance: new (module: object, imports: WasmImports) => WasmInstance;
+import type * as Wasm from '../../wasm/runtime-types.d.ts';
+import { liveHeap } from '../../wasm/core.ts';
+import { isRecord } from '../../utils/values.ts';
+import { validateAnalysisCore } from './core-abi.ts';
+import type { AnalysisWasmCore, ThreadingAbi } from './core-types.ts';
+
+declare const WebAssembly: typeof Wasm;
+type ThreadedOptions = {
+  wasmBinary: Uint8Array<ArrayBuffer>;
+  analysisThreads: number;
+  instantiateWasm(imports: Wasm.Imports, receive: (instance: Wasm.Instance, module: Wasm.Module) => void): object;
 };
 
+function hasThreadPool(value: unknown): value is Pick<ThreadingAbi, 'PThread'> {
+  return isRecord(value) && isRecord(value.PThread) && typeof value.PThread.terminateAllThreads === 'function';
+}
+
 /** Pthread growth does not resize the main thread's fixed SharedArrayBuffer view. */
-export async function createThreadedAnalysisCore(
-  factory: (options: Record<string, any>) => Promise<any>, wasmBinary: Uint8Array<ArrayBuffer>, analysisThreads: number,
+export async function instantiateAnalysisModule<T>(
+  factory: (options: ThreadedOptions) => Promise<T>, wasmBinary: Uint8Array<ArrayBuffer>, analysisThreads: number,
 ) {
-  const wasm = (globalThis as unknown as { WebAssembly?: WasmRuntime }).WebAssembly;
-  if (!wasm) throw new Error('Threaded analysis requires WebAssembly');
-  const compiled = await wasm.compile(wasmBinary);
-  let memory: WasmMemory | undefined;
+  if (typeof WebAssembly === 'undefined') throw new Error('Threaded analysis requires WebAssembly');
+  const compiled = await WebAssembly.compile(wasmBinary);
+  let memory: Wasm.Memory | undefined;
   const core = await factory({
     wasmBinary, analysisThreads,
-    instantiateWasm(imports: WasmImports, receive: (instance: WasmInstance, module: object) => void) {
-      memory = Object.values(imports).flatMap(namespace => Object.values(namespace)).find(value => value instanceof wasm.Memory) as WasmMemory | undefined;
+    instantiateWasm(imports, receive) {
+      memory = Object.values(imports).flatMap(Object.values).find((value): value is Wasm.Memory => value instanceof WebAssembly.Memory);
       if (!memory) throw new Error('Threaded analysis core must import its WASM memory');
-      const instance = new wasm.Instance(compiled, imports);
+      const instance = new WebAssembly.Instance(compiled, imports);
       receive(instance, compiled);
       return instance.exports;
     },
   });
-  let heap: Uint8Array = core.HEAPU8;
-  Object.defineProperty(core, 'HEAPU8', {
-    configurable: true, enumerable: true,
-    get() {
-      const buffer = memory!.buffer;
-      if (heap.buffer !== buffer || heap.byteLength !== buffer.byteLength) heap = new Uint8Array(buffer);
-      return heap;
-    },
-    set(value: Uint8Array) { heap = value; },
-  });
-  return core;
+  try {
+    if (!memory) throw new Error('Threaded analysis factory did not initialize memory');
+    const heap = liveHeap(memory);
+    Object.defineProperty(core, 'HEAPU8', {
+      configurable: true, enumerable: true, get: heap,
+      // Emscripten may assign a new view on growth. Read the actual imported memory instead.
+      set() {},
+    });
+    return core;
+  } catch (error) {
+    if (hasThreadPool(core)) core.PThread.terminateAllThreads();
+    throw error;
+  }
+}
+
+function validateThreading(core: AnalysisWasmCore): asserts core is AnalysisWasmCore & ThreadingAbi {
+  if (!hasThreadPool(core) || typeof core._vpa_configure_threads !== 'function')
+    throw new Error('Threaded analysis core does not export pthread cleanup or configuration');
+}
+
+export async function createThreadedAnalysisCore(
+  factory: (options: ThreadedOptions) => Promise<unknown>, wasmBinary: Uint8Array<ArrayBuffer>, analysisThreads: number,
+): Promise<AnalysisWasmCore & ThreadingAbi> {
+  const core = await instantiateAnalysisModule(factory, wasmBinary, analysisThreads);
+  try {
+    validateAnalysisCore(core);
+    validateThreading(core);
+    return core;
+  } catch (error) {
+    if (hasThreadPool(core)) core.PThread.terminateAllThreads();
+    throw error;
+  }
 }

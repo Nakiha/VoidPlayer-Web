@@ -1,3 +1,4 @@
+import type { AnalysisCoreSource, AnalysisWasmCore } from './core-types.ts';
 import {checkPredictionAbi, copyPredictions, isPredictionProduct} from './predictions.ts';
 import type {PredictionProduct} from './predictions.ts';
 import type {AnalysisPredictions} from './products.ts';
@@ -43,16 +44,16 @@ class MissingDecodedPictures extends AnalysisFailure {
   constructor() { super('incomplete-reference-state', 'Target picture was not output'); }
 }
 // Bind a host's codec-aware loader only after the input has identified its decoder.
-function coreForInput(core: any, codec: AnalysisResult['codec'], wholeStreamConfig?: Uint8Array) {
-  const factory = typeof core?.forCodec === 'function' ? () => core.forCodec(codec, wholeStreamConfig) : core;
-  if (typeof factory !== 'function') return core;
-  let instance: Promise<any> | undefined;
+function coreForInput(source: AnalysisCoreSource, codec: AnalysisResult['codec'], wholeStreamConfig?: Uint8Array) {
+  const factory = 'forCodec' in source ? () => source.forCodec(codec, wholeStreamConfig) : source;
+  if (typeof factory !== 'function') return factory;
+  let instance: Promise<AnalysisWasmCore> | undefined;
   return () => instance ??= Promise.resolve().then(() => factory());
 }
 async function runPictureAttempt(
   reader: AnalysisReader,
   target: AnalysisTarget,
-  core: any,
+  source: AnalysisCoreSource,
   buildId: string,
   signal: AbortSignal,
   options: {
@@ -77,7 +78,9 @@ async function runPictureAttempt(
   validateTarget(options.stream || options.viewport || options.desiredAus ? {...target,product:undefined} : target);
   const started = performance.now(),
     input = options.input ?? (await openAnalysisInput(reader, signal, !!options.stream, {sourceVersion:target.sourceVersion,indexIdentity:target.indexIdentity}));
-  core = coreForInput(core, input.codec);
+  const load = coreForInput(source, input.codec);
+  // A cache-only plan never instantiates a core. All decoder operations start at open().
+  let core!: AnalysisWasmCore;
   let opened = false, selectedPrediction = false, collectBits = false;
   try {
     const firstPacket=input.packets[0];
@@ -120,19 +123,19 @@ async function runPictureAttempt(
     const containerHeaders = new Map<number, ReturnType<typeof readContainerHeader>>();
     let pointer = 0;
     const open = async () => {
-      if (typeof core === 'function') core = await core();
+      core = typeof load === 'function' ? await load() : load;
       signal.throwIfAborted();
       validateAnalysisCore(core);
-      collectBits = hasBlockBitsExtension(core);
-      if (collectBits && core._vpa_block_bits_enable() !== 0)
+      const bits = hasBlockBitsExtension(core) ? core : null;
+      collectBits = !!bits;
+      if (bits && bits._vpa_block_bits_enable() !== 0)
         throw new AnalysisFailure('internal-error', 'Analysis block bits selection rejected');
       if (isPredictionProduct(target.product)) {
-        checkPredictionAbi(core);
         if (input.codec === 'h264' && target.product === 'prediction-inter')
           throw new AnalysisFailure('unsupported-codec', 'AVC inter prediction details are unavailable');
       }
-      const execution = hasExecutionExtension(core);
-      if (execution && core._vpa_execution_mode(options.executionMode ?? 0) !== 0)
+      const execution = hasExecutionExtension(core) ? core : null;
+      if (execution && execution._vpa_execution_mode(options.executionMode ?? 0) !== 0)
         throw new AnalysisFailure('internal-error', 'Analysis execution mode rejected');
       if (!containerHeaders.has(configuration)) containerHeaders.set(configuration, readContainerHeader(input.codec, description));
       pointer = core._malloc(description.length);
@@ -144,6 +147,7 @@ async function runPictureAttempt(
       try {
         core.HEAPU8.set(description, pointer);
         if (isPredictionProduct(target.product)) {
+          checkPredictionAbi(core);
           if (core._vpa_prediction_select(target.product === 'prediction-intra' ? 1 : 2, plan.target.au) !== 0)
             throw new AnalysisFailure('internal-error', 'Prediction selection rejected');
           selectedPrediction = true;
@@ -155,7 +159,7 @@ async function runPictureAttempt(
         );
         if (ret < 0) throw coreFailure(ret, "Analysis open failed");
         opened = true;
-        const path = execution ? core._vpa_execution_path() : 0;
+        const path = execution ? execution._vpa_execution_path() : 0;
         if (path !== 0 && path !== 1) throw new AnalysisFailure('internal-error', 'Invalid analysis execution path');
         options.onExecution?.(path === 1);
       } finally {
@@ -615,7 +619,7 @@ function reusableResult(hit: AnalysisOutput, codec: AnalysisResult['codec'], bui
 async function runRange(
   reader: AnalysisReader,
   target: AnalysisRangeTarget,
-  core: any,
+  source: AnalysisCoreSource,
   buildId: string,
   signal: AbortSignal,
   onResult: (result: AnalysisOutput) => Promise<void>,
@@ -626,7 +630,7 @@ async function runRange(
   // Reuse this independent metadata plan across all picture chunks; the
   // decoder session owns its reader and closes it on success or failure.
   const input = await openAnalysisInput(reader, signal, false, {sourceVersion:target.sourceVersion,indexIdentity:target.indexIdentity});
-  core = coreForInput(core, input.codec);
+  let core = coreForInput(source, input.codec);
   const missing = new Set<number>();
   let lastCached: AnalysisOutput | undefined;
   try {
@@ -694,7 +698,7 @@ async function runRange(
 /** Reconstruct coverage from validated picture chunks; skip only cache-covered
  * groups with a verified safe continuation. Misses retain continuous decode. */
 async function runStream(
-  reader: AnalysisReader, target: AnalysisStreamTarget, core: any, buildId: string,
+  reader: AnalysisReader, target: AnalysisStreamTarget, source: AnalysisCoreSource, buildId: string,
   signal: AbortSignal, onResult: (result: AnalysisOutput) => Promise<void>,
   onProgress: (progress: StreamProgress) => Promise<void>,
   frontier?: () => Promise<AnalysisIndexFrontier>,
@@ -729,7 +733,7 @@ async function runStream(
     const input = await openAnalysisInput(reader, signal, false, {
       sourceVersion: target.sourceVersion, indexIdentity: target.indexIdentity, perOutputBudget: true,
     });
-    core = coreForInput(core, input.codec);
+    const core = coreForInput(source, input.codec);
     try {
       const demandPlan=makeDemandPlan(input.packets,target,buildId); if(demandPlan)onPlan?.(demandPlan);
       const groups = viewportAnalysisGops(input.packets, target.firstPtsUs, target.window);
@@ -781,7 +785,7 @@ async function runStream(
   const input = await openAnalysisInput(reader, signal, true, {  sourceVersion:target.sourceVersion,indexIdentity:target.indexIdentity,frontier,
     waiting: async waitingForIndex => { await report({ ...latest, waitingForIndex }); } });
   const first = input.packets[0];
-  core = coreForInput(core, input.codec, input.configurations[first.configuration]);
+  const core = coreForInput(source, input.codec, input.configurations[first.configuration]);
   const pictureTarget = { product: target.product, indexIdentity: target.indexIdentity, sourceVersion: target.sourceVersion,
     sourcePtsUs: first.pts, normalizedMediaUs: Math.max(0, first.pts - target.firstPtsUs) };
   const streamOptions = { input, sequential: true, stream: target, onResult, onProgress: report, cached };
@@ -804,7 +808,7 @@ async function runStream(
           const committed = new Set<number>();
           let consumerFailed = false;
           let selectedFast = false;
-          let instance: any;
+          let instance: AnalysisWasmCore | undefined;
           const factory = core;
           const load = async () => instance ??= typeof factory === 'function' ? await factory() : factory;
           const callConsumer = async <T,>(deliver: (value: T) => Promise<void>, value: T) => {
@@ -842,13 +846,49 @@ async function runStream(
 }
 
 // Legacy defaults remain source-compatible. Products are explicit opt-in.
-export function analyzePicture(reader: AnalysisReader,target: AnalysisTarget & {product:PredictionProduct},core:any,buildId:string,signal:AbortSignal):Promise<AnalysisPredictions>;
-export function analyzePicture(reader: AnalysisReader, target: AnalysisTarget & {product:'blocks'}, core:any, buildId:string, signal:AbortSignal): Promise<AnalysisProduct>;
-export function analyzePicture(reader: AnalysisReader, target: AnalysisTarget & {product?:undefined}, core:any, buildId:string, signal:AbortSignal, options?: Parameters<typeof runPicture>[5]): Promise<AnalysisResult>;
+type Legacy<T> = T & { product?: undefined };
+type PictureCall<T extends AnalysisTarget> = [reader: AnalysisReader, target: T, core: AnalysisCoreSource, buildId: string, signal: AbortSignal];
+export function analyzePicture(...args: PictureCall<AnalysisTarget & { product: PredictionProduct }>): Promise<AnalysisPredictions>;
+export function analyzePicture(...args: PictureCall<AnalysisTarget & { product: 'blocks' }>): Promise<AnalysisProduct>;
+export function analyzePicture(...args: [
+  ...PictureCall<Legacy<AnalysisTarget>>, options?: Parameters<typeof runPicture>[5],
+]): Promise<AnalysisResult>;
 export function analyzePicture(...args: Parameters<typeof runPicture>) { return runPicture(...args); }
-export function analyzeRange(reader:AnalysisReader,target:AnalysisRangeTarget & {product?:undefined},core:any,buildId:string,signal:AbortSignal,onResult:(result:AnalysisResult)=>Promise<void>,cached?:(picture:SourcePictureKey)=>Promise<AnalysisResult|null>):Promise<AnalysisResult>;
-export function analyzeRange(reader:AnalysisReader,target:AnalysisRangeTarget,core:any,buildId:string,signal:AbortSignal,onResult:(result:AnalysisOutput)=>Promise<void>,cached?:(picture:SourcePictureKey)=>Promise<AnalysisOutput|null>):Promise<AnalysisOutput>;
-export function analyzeRange(...args:any[]) { return runRange(...args as Parameters<typeof runRange>); }
-export function analyzeStream(reader:AnalysisReader,target:AnalysisStreamTarget & {product?:undefined},core:any,buildId:string,signal:AbortSignal,onResult:(result:AnalysisResult)=>Promise<void>,onProgress:(progress:StreamProgress)=>Promise<void>,frontier?:()=>Promise<AnalysisIndexFrontier>,cached?:(picture:SourcePictureKey)=>Promise<AnalysisResult|null>,onPlan?:(plan:DemandPlan)=>void):Promise<AnalysisResult>;
-export function analyzeStream(reader:AnalysisReader,target:AnalysisStreamTarget,core:any,buildId:string,signal:AbortSignal,onResult:(result:AnalysisOutput)=>Promise<void>,onProgress:(progress:StreamProgress)=>Promise<void>,frontier?:()=>Promise<AnalysisIndexFrontier>,cached?:(picture:SourcePictureKey)=>Promise<AnalysisOutput|null>,onPlan?:(plan:DemandPlan)=>void):Promise<AnalysisOutput>;
-export function analyzeStream(...args:any[]) { return runStream(...args as Parameters<typeof runStream>); }
+
+type Delivery<T, R extends AnalysisOutput> = [
+  reader: AnalysisReader, target: T, core: AnalysisCoreSource, buildId: string, signal: AbortSignal, onResult: (result: R) => Promise<void>,
+];
+type LegacyRange = [...Delivery<Legacy<AnalysisRangeTarget>, AnalysisResult>, cached?: (picture: SourcePictureKey) => Promise<AnalysisResult | null>];
+type LegacyStream = [
+  ...Delivery<Legacy<AnalysisStreamTarget>, AnalysisResult>, onProgress: (progress: StreamProgress) => Promise<void>,
+  frontier?: () => Promise<AnalysisIndexFrontier>, cached?: (picture: SourcePictureKey) => Promise<AnalysisResult | null>,
+  onPlan?: (plan: DemandPlan) => void,
+];
+type RangeCall = Parameters<typeof runRange>;
+type StreamCall = Parameters<typeof runStream>;
+
+function legacyRequest(args: RangeCall | StreamCall | LegacyRange | LegacyStream): args is LegacyRange | LegacyStream {
+  return args[1].product === undefined;
+}
+function deliverBlocks(deliver: (frame: AnalysisResult) => Promise<void>) {
+  return (value: AnalysisOutput) => {
+    if (isProduct(value)) throw new AnalysisFailure('internal-error', 'Expected decoded analysis blocks');
+    return deliver(value);
+  };
+}
+
+export function analyzeRange(...args: LegacyRange): Promise<AnalysisResult>;
+export function analyzeRange(...args: RangeCall): Promise<AnalysisOutput>;
+export function analyzeRange(...args: LegacyRange | RangeCall) {
+  if (!legacyRequest(args)) return runRange(...args);
+  const [reader, target, core, buildId, signal, onResult, cached] = args;
+  return runRange(reader, target, core, buildId, signal, deliverBlocks(onResult), cached);
+}
+
+export function analyzeStream(...args: LegacyStream): Promise<AnalysisResult>;
+export function analyzeStream(...args: StreamCall): Promise<AnalysisOutput>;
+export function analyzeStream(...args: LegacyStream | StreamCall) {
+  if (!legacyRequest(args)) return runStream(...args);
+  const [reader, target, core, buildId, signal, onResult, ...rest] = args;
+  return runStream(reader, target, core, buildId, signal, deliverBlocks(onResult), ...rest);
+}

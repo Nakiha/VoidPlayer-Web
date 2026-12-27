@@ -1,3 +1,4 @@
+import type { AnalysisWasmCore } from '../../../shared/analysis/bitstream/core-types.ts';
 import { emptyCounters, countCore, countProduct } from '../../../shared/analysis/bitstream/counters.ts';
 import { isProduct, isSummary, metadataBudgetBytes, SUMMARY_BATCH_LIMIT } from '../../../shared/analysis/bitstream/products.ts';
 import type { AnalysisOutput, AnalysisSummary } from '../../../shared/analysis/bitstream/products.ts';
@@ -22,7 +23,7 @@ import { readCodingFeatures, configuredPicturePixels } from '../../../shared/med
 import { decoderForCodec } from '../../../shared/analysis/bitstream/threading.ts';
 import type { AnalysisResult } from '../../../shared/analysis/bitstream/contract.ts';
 const buildId: string = workerData.buildId;
-let core: any;
+let core: AnalysisWasmCore | undefined;
 try {
   const file = await open(workerData.filePath, "r");
   const stat = await file.stat();
@@ -74,12 +75,16 @@ try {
       const { threads, contexts } = decoderForCodec(codec, workerData.threadBudget, workerData.decoder, pixels);
       if (threads < workerData.threadBudget) parentPort!.postMessage({ type: 'decoder-threads', threads });
       const wasmBinary = await readFile(path.join(workerData.coreDir, stem + '.wasm'));
-      core = workerData.threaded
-        ? await createThreadedAnalysisCore(module.default, wasmBinary, threads > 1 ? threads : 0)
-        : await module.default({ wasmBinary });
-      validateAnalysisCore(core);
-      if (workerData.threaded && core._vpa_configure_threads(threads, contexts) !== 0)
-        throw new AnalysisFailure('internal-error', 'Analysis decoder thread settings rejected');
+      if (workerData.threaded) {
+        const threaded = await createThreadedAnalysisCore(module.default, wasmBinary, threads > 1 ? threads : 0);
+        core = threaded;
+        if (threaded._vpa_configure_threads(threads, contexts) !== 0)
+          throw new AnalysisFailure('internal-error', 'Analysis decoder thread settings rejected');
+      } else {
+        const instance: unknown = await module.default({ wasmBinary });
+        validateAnalysisCore(instance);
+        core = instance;
+      }
       counters.init++;
       counters.initMs += performance.now() - initStarted;
       return countCore(core, counters);
