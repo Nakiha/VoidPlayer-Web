@@ -787,9 +787,13 @@ export function installBitstreamControls(session: ReviewSession, canvases: Recor
     }, {signal:life.signal});
   }
   window.addEventListener('blur', clearHover, {signal:life.signal});
-  const offFrames=session.subscribePresentedFrames(slot=>{
-    const entry=entries.get(slot);if(!entry)return;
-    entry.message=undefined;
+  const offFrames = session.subscribePresentedFrames(slot => {
+    const entry = entries.get(slot);
+    if (!entry) return;
+    entry.message = undefined;
+    // Invalidate the multi-track card at commit. Keep the pointer for the
+    // next animation frame, after the overlays have adopted the new picture.
+    if (entry.enabled && hoverPointer) hoverCard.hide();
     // The overlay renderer observes each presentation itself. The toolbar
     // follows ordinary state updates while playing; hovering still tracks AUs.
     if (lastState.playing) { scheduleHover(); return; }
