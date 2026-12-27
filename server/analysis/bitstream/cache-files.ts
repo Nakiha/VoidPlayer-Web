@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, open, readdir, rename, stat, unlink, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { FileAccess, retryBusyFile } from '../../file-access.ts';
 import { AnalysisFailure } from '../../../shared/analysis/bitstream/failure.ts';
 import { PRODUCT_LIMIT } from '../../../shared/analysis/bitstream/products.ts';
 
@@ -41,19 +42,6 @@ async function readBoundedFile(file: string, max: number, product: boolean): Pro
   } finally { await handle.close(); }
 }
 
-// External Windows readers (such as a file indexer) may temporarily deny
-// replacement. Never unlink the valid destination to force a rename.
-async function replaceFile(temp: string, target: string) {
-  for (let attempt = 0; ; attempt++) {
-    try { await rename(temp, target); return; }
-    catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (process.platform !== 'win32' || attempt >= 4 || (code !== 'EPERM' && code !== 'EBUSY')) throw error;
-      await new Promise(resolve => setTimeout(resolve, 4 << attempt));
-    }
-  }
-}
-
 /** Single writer owned by AnalysisStore. Bootstrap from disk once, then
  * account only committed renames and successful evictions in LRU order. */
 export class AnalysisCacheFiles {
@@ -63,7 +51,7 @@ export class AnalysisCacheFiles {
   private indexed = false;
   private entries = new Map<string, Entry>();
   private total = 0;
-  private access = new Map<string, Promise<void>>();
+  private access = new FileAccess();
 
   constructor(directory: string, quota: number, protectedFiles: () => Set<string>) {
     this.directory = directory;
@@ -71,18 +59,8 @@ export class AnalysisCacheFiles {
     this.protectedFiles = protectedFiles;
   }
 
-  // Drain handles on this file before rename. Different pages and all CPU
-  // validation remain independent of the writer and of each other.
-  private async withFile<T>(file: string, action: () => Promise<T>): Promise<T> {
-    const result = (this.access.get(file) ?? Promise.resolve()).then(action);
-    const drained = result.then(() => {}, () => {});
-    this.access.set(file, drained);
-    try { return await result; }
-    finally { if (this.access.get(file) === drained) this.access.delete(file); }
-  }
-
   read(file: string, max: number, product = false) {
-    return this.withFile(file, () => readBoundedFile(file, max, product));
+    return this.access.run(file, () => readBoundedFile(file, max, product));
   }
 
   private async load() {
@@ -113,7 +91,7 @@ export class AnalysisCacheFiles {
       entry.touched = now;
     }
     // Updating persistent recency is advisory, never part of validating data.
-    await this.withFile(file, () => utimes(file, new Date(now), new Date(now))).catch(() => {});
+    await this.access.run(file, () => utimes(file, new Date(now), new Date(now))).catch(() => {});
   }
 
   async replace(target: string, data: string | Uint8Array, protectedFiles = new Set<string>()) {
@@ -129,7 +107,7 @@ export class AnalysisCacheFiles {
         if (file !== target && !protectedFiles.has(file) && !active.has(file)) { victim = file; break; }
       }
       if (!victim) throw new AnalysisFailure('resource-limit', 'Analysis cache quota cannot retain pending results');
-      try { await this.withFile(victim, () => unlink(victim)); }
+      try { await this.access.run(victim, () => retryBusyFile(() => unlink(victim))); }
       catch (error) { if (!missing(error)) throw error; }
       this.total -= this.entries.get(victim)!.bytes;
       this.entries.delete(victim);
@@ -137,7 +115,7 @@ export class AnalysisCacheFiles {
     const temp = path.join(this.directory, randomUUID() + '.tmp');
     try {
       await writeFile(temp, data, { flag: 'wx' });
-      await this.withFile(target, () => replaceFile(temp, target));
+      await this.access.run(target, () => retryBusyFile(() => rename(temp, target)));
     } catch (error) {
       if (missing(error)) this.indexed = false;
       await unlink(temp).catch(() => {});

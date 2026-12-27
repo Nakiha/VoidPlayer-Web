@@ -92,6 +92,33 @@ test('request history cannot block writes and retries a segment sealed during a 
   } finally { gate.resolve(); await Promise.allSettled([page, logs.close()]); }
 }));
 
+test('transient busy handles during rotation, eviction and history reads never drop accepted records', async t => fixture(async directory => {
+  const logs = new RuntimeLog(directory, { ...runtimePolicy, segmentBytes: 400 });
+  await logs.start();
+  const unlink = fs.unlink, sync = RequestHistory.prototype.sync;
+  const busy = new Set(['.jsonl', '.jsonl.gz']);
+  let reads = 0;
+  t.mock.method(fs, 'unlink', async (file: string) => {
+    const suffix = String(file).endsWith('.gz') ? '.jsonl.gz' : '.jsonl';
+    if (busy.delete(suffix)) throw Object.assign(Error('busy segment'), { code: 'EPERM' });
+    return unlink(file);
+  });
+  t.mock.method(RequestHistory.prototype, 'sync', async function(this: RequestHistory, files: Parameters<typeof sync>[0]) {
+    if (!reads++) throw Object.assign(Error('busy segment'), { code: 'EBUSY' });
+    return sync.call(this, files);
+  });
+  try {
+    await fs.writeFile(path.join(directory, segment(Date.now() - 21 * 86400000)), gzipSync('expired'));
+    for (const requestId of ['a', 'b', 'c']) logs.write({ event: 'http-request', requestId, url: '/', payload: 'x'.repeat(302) });
+    await logs.flush();
+    assert.equal(logs.status().dropped, 0);
+    assert.equal(busy.size, 0);
+    assert.equal((await logs.requests(1)).total, 3);
+    assert.equal(reads, 2);
+  } finally { await logs.close(); }
+  assert.deepEqual((await records(directory)).map(entry => entry.requestId).sort(), ['a', 'b', 'c']);
+}));
+
 test('slow report bodies occupy bounded reader slots, leaving commits free and draining at shutdown', async () => fixture(async directory => {
   const reports = new ReportLogs(directory, { ...reportPolicy, maxFiles: 8, maxBytes: 10000 });
   const entered = deferred<void>(), gate = deferred<void>();
@@ -269,7 +296,7 @@ test('log policy validates bounded storage and explicit report expiration', () =
 
 test('service launcher drains child stdout/stderr into compressed bounded logs without an append-only console file', async () => fixture(async directory => {
   for (const name of ['scripts/service-runner.mjs', 'server/logging/runtime.ts', 'server/logging/request-history.ts',
-    'server/logging/files.ts', 'server/library-store.ts', 'server/sqlite.ts', 'shared/service/logging.ts']) {
+    'server/logging/files.ts', 'server/file-access.ts', 'server/library-store.ts', 'server/sqlite.ts', 'shared/service/logging.ts']) {
     await fs.mkdir(path.dirname(path.join(directory, name)), { recursive: true });
     await fs.copyFile(new URL('../../' + name, import.meta.url), path.join(directory, name));
   }

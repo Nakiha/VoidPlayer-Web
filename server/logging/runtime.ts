@@ -4,6 +4,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createGzip } from 'node:zlib';
 import { pipeline } from 'node:stream/promises';
+import { FileAccess, retryBusyFile } from '../file-access.ts';
 import { logFiles } from './files.ts';
 import { RequestHistory } from './request-history.ts';
 import { lockDatabase } from '../library-store.ts';
@@ -36,7 +37,8 @@ export class RuntimeLog {
   private unlock?: () => void;
   private rescan = false;
   private io: Promise<unknown> = Promise.resolve();
-  private history = new RequestHistory();
+  private access = new FileAccess();
+  private history = new RequestHistory(this.access);
   private historyQueue: Promise<void> = Promise.resolve();
   private queries = 0;
   private exclusive<T>(work: () => Promise<T>) {
@@ -53,7 +55,7 @@ export class RuntimeLog {
         // Only take the segment names and committed lengths under the writer lock.
         const files = await this.exclusive(() => this.snapshot());
         try {
-          await this.history.sync(files);
+          await retryBusyFile(() => this.history.sync(files));
           return this.history.page(page, pageSize);
         } catch (error) {
           // The writer can seal or evict a segment between snapshot and open.
@@ -76,7 +78,7 @@ export class RuntimeLog {
     await fs.mkdir(this.directory, { recursive: true, mode: 0o700 });
     this.unlock = lockDatabase(path.join(this.directory, 'writer'));
     try {
-      for await (const file of logFiles(this.directory, name => owned.test(name) && name.endsWith('.tmp'))) await fs.unlink(file.file);
+      for await (const file of logFiles(this.directory, name => owned.test(name) && name.endsWith('.tmp'))) await this.remove(file.file);
       await this.prune();
       // A crash may leave a complete or partial JSONL segment. Preserve its bytes.
       for await (const file of logFiles(this.directory, name => owned.test(name) && name.endsWith('.jsonl'))) await this.compress(file.file);
@@ -161,6 +163,9 @@ export class RuntimeLog {
     }
     await this.compress(file);
   }
+  private remove(file: string) {
+    return this.access.run(file, () => retryBusyFile(() => fs.unlink(file)));
+  }
   private async compress(file: string) {
     const temporary = file + '.gz.tmp';
     try {
@@ -173,8 +178,8 @@ export class RuntimeLog {
       await pipeline(createReadStream(file), gzip, createWriteStream(temporary, { flags: 'wx', mode: 0o600 }));
       const target = await fs.open(temporary, 'r+');
       try { await target.sync(); } finally { await target.close(); }
-      await fs.rename(temporary, file + '.gz');
-      await fs.unlink(file);
+      await retryBusyFile(() => fs.rename(temporary, file + '.gz'));
+      await this.remove(file);
     } finally { await fs.rm(temporary, { force: true }); }
     await this.prune();
   }
@@ -184,14 +189,14 @@ export class RuntimeLog {
     const cutoff = Date.now() - this.policy.days * 86400000;
     for await (const file of logFiles(this.directory, name => owned.test(name))) {
       const protectedFile = file.file === this.active || file.file === preserve;
-      if (!protectedFile && Number(owned.exec(file.name)![2]) < cutoff) { await fs.unlink(file.file); continue; }
+      if (!protectedFile && Number(owned.exec(file.name)![2]) < cutoff) { await this.remove(file.file); continue; }
       bytes += file.stat.size; files++;
       if (!protectedFile) candidates.push(file);
     }
     candidates.sort((a, b) => a.name.localeCompare(b.name));
     for (const file of candidates) {
       if (bytes + reserve <= this.policy.maxBytes && files < MAX_FILES) break;
-      await fs.unlink(file.file); bytes -= file.stat.size; files--;
+      await this.remove(file.file); bytes -= file.stat.size; files--;
     }
     this.bytes = bytes; this.files = files;
     if (bytes + reserve > this.policy.maxBytes) throw Error('Runtime log storage quota exceeded');
