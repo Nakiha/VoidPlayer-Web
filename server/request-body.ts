@@ -5,8 +5,12 @@ import { AdminError } from './admin-error.ts';
  * buffer so a large index can transfer ownership directly to its worker. */
 export async function readRequestBody(req: IncomingMessage, max: number,
   tooLarge: () => Error = () => new AdminError(413, '提交内容过大。'), timeoutMs = 30000) {
-  const length = req.headers['content-length'];
-  if (length !== undefined && (!Number.isSafeInteger(Number(length)) || Number(length) < 0 || Number(length) > max)) throw tooLarge();
+  const header = req.headers['content-length'];
+  if (header !== undefined && (typeof header !== 'string' || !/^[0-9]+$/.test(header))) {
+    throw new AdminError(400, '请求正文长度无效。');
+  }
+  const length = header === undefined ? undefined : Number(header);
+  if (length !== undefined && (!Number.isSafeInteger(length) || length > max)) throw tooLarge();
   const chunks: Buffer[] = [];
   let size = 0;
   const timer = setTimeout(() => req.destroy(new AdminError(408, '接收请求正文超时。')), timeoutMs);
@@ -16,7 +20,7 @@ export async function readRequestBody(req: IncomingMessage, max: number,
       if (size > max) throw tooLarge();
       chunks.push(chunk);
     }
-    if (req.destroyed && !req.complete || length !== undefined && size !== Number(length)) throw new AdminError(400, '请求正文不完整。');
+    if (req.destroyed && !req.complete || length !== undefined && size !== length) throw new AdminError(400, '请求正文不完整。');
     const result = Buffer.alloc(size);
     let offset = 0;
     for (const chunk of chunks) { result.set(chunk, offset); offset += chunk.length; }

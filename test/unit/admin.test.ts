@@ -41,6 +41,23 @@ test('all JSON writes enforce the body deadline without an explicit timeout', as
   } finally { req.destroy(); await pending.catch(() => {}); }
 });
 
+test('body length uses decimal digits, distinguishing malformed declarations from a valid oversize', async () => {
+  const read = (value: string) => {
+    const req = new IncomingMessage(new Socket());
+    req.headers['content-length'] = value;
+    req.push(Buffer.from('a'));
+    req.complete = true;
+    req.push(null);
+    return readRequestBody(req, 2).finally(() => req.destroy());
+  };
+  for (const invalid of ['', 'abc', '1e0', '+1', '-1', '0x1', '1.0', '1, 1']) {
+    await assert.rejects(read(invalid), { status: 400 }, invalid);
+  }
+  for (const oversized of ['3', '99999999999999999999999']) await assert.rejects(read(oversized), { status: 413 });
+  await assert.rejects(read('2'), { status: 400 });
+  assert.equal((await read('001')).toString(), 'a');
+});
+
 test('binary uploads reject excessive or stalled streams and return only the owned payload', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const stream = (body: string, done = true) => {
