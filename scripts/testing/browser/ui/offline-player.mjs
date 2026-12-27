@@ -6,7 +6,6 @@ import path from 'node:path';
 import { loadConfig } from '../../../../server/config.ts';
 import { startService } from '../../../../server/runtime.ts';
 import { annexBFixture, withLeadingSei } from '../../../../test/helpers/media/annex-b-fixture.ts';
-import { chromium } from '../../browser-engines.mjs';
 import { isPlayerAsset, writePlayerWorker } from '../../../pwa/build.mjs';
 
 function installMockFileLaunch() {
@@ -44,14 +43,15 @@ function holdFileLaunchStartup() {
   };
 }
 
-export async function verifyOfflinePlayer(browser, engine, staticDir) {
+export async function verifyOfflinePlayer(browser, browserType, staticDir) {
+  const engine = browserType.name();
   const root = await mkdtemp(path.join(tmpdir(), 'vp-offline-')), dist = path.join(root, 'dist');
   let service, context;
   try {
     // CDP now reports in-incognito as an installability error. Use a throwaway
     // normal profile for the installation and the subsequent offline launches.
     context = engine === 'chromium'
-      ? await chromium.launchPersistentContext(path.join(root, 'profile'), { headless: true, locale: 'en-US' })
+      ? await browserType.launchPersistentContext(path.join(root, 'profile'), { headless: true, locale: 'en-US' })
       : await browser.newContext({ locale: 'en-US' });
     await cp(staticDir, dist, { recursive: true });
     await mkdir(path.join(root, 'media'));

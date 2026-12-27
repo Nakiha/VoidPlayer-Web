@@ -188,7 +188,7 @@ try {
     await slow.clock.fastForward(20000);
     assert.equal(await slow.locator('#startup-fallback').isVisible(), false);
     await slow.close();
-    await verifyOfflinePlayer(browser, name, config.staticDir);
+    await verifyOfflinePlayer(browser, engine, config.staticDir);
     await browser.close(); browser = undefined;
     console.log(`PASS ${name}: early theme, GPU admission, complete first interactive UI frame, development/built entry/static/dynamic module failures, optimized dependency 504, fallback without retry, timeout/late recovery and disarmed guard`);
   }
