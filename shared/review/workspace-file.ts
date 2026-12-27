@@ -1,3 +1,4 @@
+import { isRecord, oneOf } from '../utils/values.ts';
 import type { ColorMode, ReferenceDecode } from '../color/decode-policy-types.ts';
 import { validateColorOutput } from '../color/color-output.ts';
 import type { ColorOutput } from '../color/color-output.ts';
@@ -53,9 +54,19 @@ export type WorkspaceFile = {
   thumbnails?: { id: string; url: string; width: number; height: number }[];
 };
 const MAX_BYTES = 32 * 1024 * 1024;
-function object(value: unknown): Record<string, any> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('工作区内容无效。');
-  return value as Record<string, any>;
+function object(value: unknown) {
+  if (!isRecord(value)) throw new Error('工作区内容无效。');
+  return value;
+}
+function supportedVersion(value: unknown) { return value === 1 || value === 2 || value === 3; }
+function selections<const T extends string>(value: unknown, choices: readonly T[], error: string): T[] | undefined {
+  if (value === undefined) return;
+  const values = array(value, choices.length), unique = new Set<T>();
+  for (const item of values) {
+    if (!oneOf(item, choices) || unique.has(item)) throw new Error(error);
+    unique.add(item);
+  }
+  return [...unique];
 }
 function text(value: unknown, max = 2000): string {
   if (typeof value !== 'string' || value.length > max) throw new Error('工作区文本字段无效。');
@@ -65,7 +76,7 @@ function integer(value: unknown): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value)) throw new Error('工作区数值无效。');
   return value;
 }
-function array(value: unknown, max: number): any[] {
+function array(value: unknown, max: number): unknown[] {
   if (!Array.isArray(value) || value.length > max) throw new Error('工作区列表无效或过大。');
   return value;
 }
@@ -98,12 +109,12 @@ function frame(value: unknown): FrameInfo {
 export function parseWorkspace(value: unknown, baseUrl?: string): WorkspaceFile {
   let d = object(value);
   // Read the previous review export too; it did not contain a view or position.
-  if (d.schema === 'voidplayer-web-review' && [1,2,3].includes(d.version)) d = { ...d, schema: 'voidplayer-workspace', tracks: d.alignment, serverUrl: baseUrl, positionUs: 0, viewport: new Viewport().snapshot() };
-  if (d.schema !== 'voidplayer-workspace' || ![1,2,3].includes(d.version)) throw new Error('不支持的工作区文件或版本。');
+  if (d.schema === 'voidplayer-web-review' && supportedVersion(d.version)) d = { ...d, schema: 'voidplayer-workspace', tracks: d.alignment, serverUrl: baseUrl, positionUs: 0, viewport: new Viewport().snapshot() };
+  if (d.schema !== 'voidplayer-workspace' || !supportedVersion(d.version)) throw new Error('不支持的工作区文件或版本。');
   const serverUrl = workspaceUrl(d.serverUrl, baseUrl);
   const media: MediaInfo[] = array(d.media, 1000).map(value => {
     const m = object(value);
-    if (!['webcodecs', 'ffmpeg-wasm'].includes(m.decoder)) throw new Error('工作区媒体信息无效。');
+    if (!oneOf(m.decoder, ['webcodecs', 'ffmpeg-wasm'])) throw new Error('工作区媒体信息无效。');
     const result: MediaInfo = { id: text(m.id, 200), name: text(m.name), size: timeUs(m.size), lastModified: timeUs(m.lastModified), codec: text(m.codec), decoder: m.decoder, width: timeUs(m.width), height: timeUs(m.height), durationUs: timeUs(m.durationUs), firstPtsUs: integer(m.firstPtsUs) };
     if (m.source) { const source = object(m.source); if (source.kind !== 'library') throw new Error('工作区片源类型无效。'); result.source = { kind: 'library', id: text(source.id, 200), url: workspaceUrl(source.url, serverUrl) }; }
     return result;
@@ -117,10 +128,10 @@ export function parseWorkspace(value: unknown, baseUrl?: string): WorkspaceFile 
   if (enhancements?.some(entry => !tracks.some(track => track.slot === entry.slot))) throw new Error('工作区画面增强轨道引用无效。');
   const marks: Mark[] = array(d.marks, 10000).map(value => {
     const m = object(value), mediaId = text(m.mediaId, 200), severity = integer(m.severity);
-    if (!ids.has(mediaId) || severity < 1 || severity > 5 || !['human', 'agent'].includes(m.origin)) throw new Error('工作区标注引用或属性无效。');
+    if (!ids.has(mediaId) || severity < 1 || severity > 5 || !oneOf(m.origin, ['human', 'agent'])) throw new Error('工作区标注引用或属性无效。');
     const drawings = drawingsValue(m.drawings);
     const mark: Mark = { id: text(m.id, 200), text: text(m.text), severity, origin: m.origin, createdAt: text(m.createdAt, 100), slot: slotValue(m.slot), mediaId, frame: frame(m.frame), region: regionValue(m.region), ...(drawings.length ? { drawings } : {}), comparison: array(m.comparison, SLOTS.length).map(value => {
-      const c = object(value); if (!ids.has(c.mediaId)) throw new Error('标注对比片源不存在。');
+      const c = object(value); if (typeof c.mediaId !== 'string' || !ids.has(c.mediaId)) throw new Error('标注对比片源不存在。');
       return { slot: slotValue(c.slot), mediaId: text(c.mediaId, 200), frame: frame(c.frame), ...(c.offsetUs === undefined ? {} : { offsetUs: integer(c.offsetUs) }) };
     }) };
     Object.assign(mark, discussionValue(m));
@@ -131,14 +142,18 @@ export function parseWorkspace(value: unknown, baseUrl?: string): WorkspaceFile 
   });
   const markIds = new Set(marks.map(m => m.id));
   if (markIds.size !== marks.length || markIds.has('')) throw new Error('工作区标注 ID 重复或为空。');
-  const viewport = new Viewport(); viewport.apply(object(d.viewport));
+  const viewport = new Viewport(), patch = object(d.viewport);
+  for (const key of ['zoom', 'splitPos', 'offsetX', 'offsetY']) {
+    if (patch[key] !== undefined && !Number.isFinite(patch[key])) throw new Error('工作区数值无效。');
+  }
+  viewport.apply(patch);
   const panBasis = parsePanBasis(d.panBasis);
   let layout: WorkspaceLayout | undefined;
   if (d.layout) {
     const l = object(d.layout), p = object(l.panels);
     layout = { panels: { inspector: boolean(p.inspector), subtracks: boolean(p.subtracks), sources: boolean(p.sources), ...(p.analysis === undefined ? {} : { analysis: boolean(p.analysis) }) }, selected: slotValue(l.selected), dockHeight: timeUs(l.dockHeight), marksExpanded: boolean(l.marksExpanded) };
     if (l.inspectorTab !== undefined) {
-      if (!['info', 'analysis'].includes(l.inspectorTab)) throw new Error('Invalid inspector tab');
+      if (!oneOf(l.inspectorTab, ['info', 'analysis'])) throw new Error('Invalid inspector tab');
       layout.inspectorTab = l.inspectorTab;
     }
     for (const key of ['filenameWidth', 'marksWidth', 'localSourcesHeight'] as const) if (l[key] !== undefined) layout[key] = timeUs(l[key]);
@@ -159,16 +174,20 @@ export function parseWorkspace(value: unknown, baseUrl?: string): WorkspaceFile 
       if (a.axis !== 'pts' && a.axis !== 'dts') throw new Error('分析时间基准无效。');
       if (typeof a.windowUs !== 'number' || !BITRATE_WINDOW_OPTIONS_US.includes(a.windowUs)) throw new Error('分析码率窗口无效。');
       if (a.layoutMode !== 'merged' && a.layoutMode !== 'rows') throw new Error('分析布局无效。');
-      if (a.diagram !== undefined && !['overview', 'nalu', 'nalu-size', 'nalu-types', 'references'].includes(a.diagram)) throw new Error('Invalid analysis diagram');
-      if (a.diagrams !== undefined && (!Array.isArray(a.diagrams) || a.diagrams.length > ANALYSIS_DIAGRAMS.length || a.diagrams.some((value: unknown) => !ANALYSIS_DIAGRAMS.includes(value as AnalysisDiagram)) || new Set(a.diagrams).size !== a.diagrams.length)) throw new Error('Invalid analysis diagrams');
-      if (a.loadMetrics !== undefined && (!Array.isArray(a.loadMetrics) || a.loadMetrics.length > 2 || a.loadMetrics.some((value: unknown) => value !== 'bitrate' && value !== 'qp') || new Set(a.loadMetrics).size !== a.loadMetrics.length)) throw new Error('Invalid load metrics');
+      if (a.numAxis !== undefined && !oneOf(a.numAxis, ['pts', 'dts'])) throw new Error('分析时间基准无效。');
+      if (a.diagram !== undefined && !oneOf(a.diagram, ['overview', 'nalu', 'nalu-size', 'nalu-types', 'references']))
+        throw new Error('Invalid analysis diagram');
+      const diagrams = selections(a.diagrams, ANALYSIS_DIAGRAMS, 'Invalid analysis diagrams');
+      const loadMetrics = selections(a.loadMetrics, ['bitrate', 'qp'], 'Invalid load metrics');
+      const selected = array(a.selected, SLOTS.length).map(slotValue);
+      if (new Set(selected).size !== selected.length) throw new Error('工作区轨道重复。');
       layout.analysisView = {
-        ...(a.loadMetrics === undefined ? {} : {loadMetrics: [...a.loadMetrics]}),
+        ...(loadMetrics === undefined ? {} : { loadMetrics }),
         view, axis: a.axis, windowUs: a.windowUs, layoutMode: a.layoutMode,
         showBitrate: boolean(a.showBitrate), showSize: boolean(a.showSize),
-        follow: boolean(a.follow), selected: array(a.selected, SLOTS.length).map(slotValue),
+        follow: boolean(a.follow), selected,
         numAxis: a.numAxis === 'dts' ? 'dts' : 'pts',
-        ...(a.diagrams === undefined ? {} : { diagrams: [...a.diagrams] }),
+        ...(diagrams === undefined ? {} : { diagrams }),
         ...(a.diagram === undefined ? {} : { diagram: a.diagram }),
       };
     }
@@ -176,13 +195,19 @@ export function parseWorkspace(value: unknown, baseUrl?: string): WorkspaceFile 
   let comparison: ComparisonConditions | undefined;
   if (d.comparison !== undefined) {
     const c = object(d.comparison), decode = object(c.referenceDecode);
-    if (!['reference','browser'].includes(c.colorMode)||!['hardware','software'].includes(decode.decoder)||![1,2,4,8].includes(decode.depth)) throw new Error('工作区比较条件不受支持，请使用匹配的播放器版本。');
-    const common={colorMode:c.colorMode,referenceDecode:{decoder:decode.decoder,depth:decode.depth}};
+    const { depth, decoder } = decode;
+    if (!oneOf(c.colorMode, ['reference', 'browser']) || !oneOf(decoder, ['hardware', 'software'])
+      || (depth !== 1 && depth !== 2 && depth !== 4 && depth !== 8))
+      throw new Error('工作区比较条件不受支持，请使用匹配的播放器版本。');
+    const referenceDecode: ReferenceDecode = { decoder, depth };
+    const common = { colorMode: c.colorMode, referenceDecode };
     if(c.version===1&&c.presentation==='voidplayer-sdr-v1'&&c.outputColorSpace==='srgb')comparison={...common,version:1,presentation:c.presentation,outputColorSpace:c.outputColorSpace};
     else if(c.version===2&&c.presentation==='voidplayer-color-v2'){
-      const output=object(c.colorOutput) as ColorOutput;validateColorOutput(output);
-      if(c.outputColorSpace!==(output.target==='hdr'?'display-p3':'srgb'))throw new Error('工作区显示目标不一致。');
-      comparison={...common,version:2,presentation:c.presentation,outputColorSpace:c.outputColorSpace,colorOutput:structuredClone(output)};
+      const output = c.colorOutput;
+      validateColorOutput(output);
+      const outputColorSpace = output.target === 'hdr' ? 'display-p3' : 'srgb';
+      if (c.outputColorSpace !== outputColorSpace) throw new Error('工作区显示目标不一致。');
+      comparison = { ...common, version: 2, presentation: c.presentation, outputColorSpace, colorOutput: structuredClone(output) };
     }else throw new Error('工作区比较条件不受支持，请使用匹配的播放器版本。');
   }
   const thumbnails = array(d.thumbnails ?? [], 10000).map(value => {

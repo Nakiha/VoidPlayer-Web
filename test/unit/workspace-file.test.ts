@@ -60,6 +60,9 @@ test('analysis panel state survives workspace round trips, invalid blocks are re
   assert.equal(parseWorkspace(document()).layout,undefined);
   for(const invalid of [
     {...analysisView,axis:'dts2'},
+    {...analysisView,numAxis:'frame'},
+    {...analysisView,diagrams:['size', 0]},
+    {...analysisView,selected:['A','A']},
     {...analysisView,windowUs:123},
     {...analysisView,layoutMode:'auto'},
     {...analysisView,view:{start:2000000,end:1000000}},
@@ -77,7 +80,14 @@ test('comparison contract round trips and rejects unsupported semantics rather t
   for (const invalid of [{ ...comparison, presentation: 'hdr-reference' }, { ...comparison, version: 2 }, { ...comparison, referenceDecode: { decoder: 'hardware', depth: 3 } }]) assert.throws(() => parseWorkspace({ ...document(), comparison: invalid }));
 });
 
- test('track visibility is optional for older workspaces and validated when present', async () => {
+test('workspace coordinates are finite numbers before viewport conversion', () => {
+  for (const key of ['zoom', 'splitPos', 'offsetX', 'offsetY']) {
+    const value = document();
+    assert.throws(() => parseWorkspace({ ...value, viewport: { ...value.viewport, [key]: '1' } }));
+  }
+});
+
+test('track visibility is optional for older workspaces and validated when present', async () => {
    const old = document();
    assert.equal(parseWorkspace(old).tracks[0].visible, undefined);
    const value = { ...old, tracks: [{ ...old.tracks[0], visible: false }] };
@@ -91,6 +101,9 @@ test('v2 HDR comparison retains all mapping conditions and rejects ambiguous tar
   const comparison={version:2,colorMode:'reference',referenceDecode:{decoder:'hardware',depth:4},presentation:'voidplayer-color-v2',outputColorSpace:'display-p3',colorOutput:output};
   const parsed=parseWorkspace({...document(),comparison});
   assert.deepEqual((await readWorkspaceFile(await compressWorkspace(parsed),'http://localhost/')).comparison,comparison);
+  assert.throws(() => parseWorkspace({ ...document(), comparison: {
+    ...comparison, colorOutput: { ...output, preview: null },
+  } }), /Unsupported HDR preview policy/);
   output.preview.sourcePeakNits=1000;assert.equal(parsed.comparison?.version===2&&parsed.comparison.colorOutput.preview.sourcePeakNits,4000);
   for(const change of [{outputColorSpace:'srgb'},{presentation:'unknown'},{colorOutput:{...output,hdrWhiteNits:0}},{colorOutput:{...output,preview:{...output.preview,hlgSystemGamma:3}}},{colorOutput:{...output,target:'unknown'}}])assert.throws(()=>parseWorkspace({...document(),comparison:{...comparison,...change}}));
 });
