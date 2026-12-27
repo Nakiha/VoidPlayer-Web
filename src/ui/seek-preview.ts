@@ -49,7 +49,7 @@ export function syncTimelineProgress(input: HTMLInputElement) {
   input.parentElement!.style.setProperty('--progress-ratio', String(ratio));
 }
 
-export function bindTimelinePreview(input: HTMLInputElement, output: HTMLElement) {
+export function bindTimelinePreview(input: HTMLInputElement, output: HTMLElement, signal: AbortSignal) {
   const marker = input.parentElement!.querySelector<HTMLElement>('.timeline-hover')!;
   const time = document.createElement('time');
   const label = document.createTextNode('');
@@ -110,27 +110,34 @@ export function bindTimelinePreview(input: HTMLInputElement, output: HTMLElement
     if (input.disabled) { hide(); return; }
     pointerX = event.clientX; keyboardUs = null; schedule();
   };
-  input.addEventListener('pointermove', update);
-  input.addEventListener('pointerenter', update);
-  input.addEventListener('pointerleave', hide);
-  input.addEventListener('blur', hide);
-  window.addEventListener('resize', hide);
+  input.addEventListener('pointermove', update, { signal });
+  input.addEventListener('pointerenter', update, { signal });
+  input.addEventListener('pointerleave', hide, { signal });
+  input.addEventListener('blur', hide, { signal });
+  window.addEventListener('resize', hide, { signal });
   window.addEventListener('scroll', event => {
     // Indexing can scroll a sibling media-library list. That does not move
     // this anchor and must not dismiss/reopen its glass preview.
     if (event.target instanceof Node && event.target.contains(input)) hide();
-  }, true);
+  }, { capture: true, signal });
   document.addEventListener('beforetoggle', event => {
     if ((event as ToggleEvent).newState === 'open' && event.target instanceof Element &&
       event.target.matches('dialog, .popup-menu, .header-actions[popover]')) hide();
-  }, true);
-  new ResizeObserver(() => { geometry = null; schedule(); }).observe(input);
-  new MutationObserver(() => {
+  }, { capture: true, signal });
+  const resize = new ResizeObserver(() => { geometry = null; schedule(); });
+  resize.observe(input);
+  const mutations = new MutationObserver(() => {
     if (input.disabled) { hide(); return; }
     if (maximum !== input.max) { maximum = input.max; schedule(); }
-  }).observe(input, { attributes: true, attributeFilter: ['max', 'disabled'] });
+  });
+  mutations.observe(input, { attributes: true, attributeFilter: ['max', 'disabled'] });
   input.addEventListener('input', () => {
     syncTimelineProgress(input);
     keyboardUs = Number(input.value); schedule();
-  });
+  }, { signal });
+  signal.addEventListener('abort', () => {
+    resize.disconnect();
+    mutations.disconnect();
+    hide();
+  }, { once: true });
 }

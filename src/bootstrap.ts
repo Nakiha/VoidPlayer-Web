@@ -24,7 +24,7 @@ try {
     revealApp(); // The guide is usable while its connection probe is still pending.
     await ready;
   } else {
-    // Reveal on main.ts's first ready frame after GPU admission. Explicit
+    // Reveal the wired shell. Media operations wait for GPU admission. Explicit
     // annotation deep-link restoration remains async; module failures still
     // surface here.
     let shellReady!: () => void;
@@ -53,4 +53,13 @@ try {
   } catch { /* Keep the built-in Chinese fallback. */ }
 }
 
-window.addEventListener('pagehide', () => disposeLanguage(), {once:true});
+function onPageHide(event: PageTransitionEvent) {
+  if (event.persisted) return;
+  window.removeEventListener('pagehide', onPageHide);
+  disposeLanguage();
+}
+window.addEventListener('pagehide', onPageHide);
+import.meta.hot?.dispose(() => {
+  window.removeEventListener('pagehide', onPageHide);
+  disposeLanguage();
+});

@@ -123,6 +123,7 @@
     "src/ui/playback-icon.ts",
     "src/ui/progress-ring.ts",
     "src/ui/resize-gesture.ts",
+    "src/ui/require-element.ts",
     "src/ui/seek-preview.ts",
     "src/ui/settings-shell.ts",
     "src/ui/settings.ts",

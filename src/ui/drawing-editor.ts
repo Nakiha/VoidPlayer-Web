@@ -17,7 +17,7 @@ import { renderAnnotations, svgElement, textElement, annotationFrameRect } from 
 import type { ReviewSession } from '../session.ts';
 
 
-const $ = <T extends Element = HTMLElement>(id: string) => document.getElementById(id) as unknown as T;
+import { requireElement as $ } from './require-element.ts';
 type Group = { markId?: string; drawings: Drawing[] };
 type Draft = { mediaId: string; ptsUs: number; groups: Group[] };
 type Tool = Drawing['tool'] | 'select' | 'eraser';

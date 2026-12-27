@@ -24,17 +24,18 @@ export function chromiumLaunchOptions(options = {}, platform = process.platform,
   }
   return { ...options, ...(['linux','win32'].includes(platform)?{headless:false}:{}), args: [...new Set([...args, '--enable-unsafe-webgpu', `--use-angle=${backend}`, ...software])] };
 }
+function launchOptions(options = {}) {
+  const launch = chromiumLaunchOptions(options);
+  // Opt in on Windows machines with a GPU-backed full headless Chromium.
+  if (process.platform === 'win32' && process.env.VOIDPLAYER_CHROMIUM_HEADLESS === '1' && options.headless !== false) {
+    return { ...launch, channel: 'chromium', headless: true };
+  }
+  return launch;
+}
 const chromium = new Proxy(nativeChromium, {
   get(target, key) {
-    if (key === 'launch') return (options = {}) => {
-      const launch = chromiumLaunchOptions(options);
-      // Opt in on Windows machines with a working GPU-backed full headless
-      // Chromium. Never override cases that explicitly require a visible UI.
-      if (process.platform === 'win32' && process.env.VOIDPLAYER_CHROMIUM_HEADLESS === '1' && options.headless !== false) {
-        return target.launch({ ...launch, channel: 'chromium', headless: true });
-      }
-      return target.launch(launch);
-    };
+    if (key === 'launch') return options => target.launch(launchOptions(options));
+    if (key === 'launchPersistentContext') return (dir, options) => target.launchPersistentContext(dir, launchOptions(options));
     const value = Reflect.get(target, key);
     return typeof value === 'function' ? value.bind(target) : value;
   },

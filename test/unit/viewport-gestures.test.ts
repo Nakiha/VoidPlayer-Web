@@ -101,7 +101,9 @@ function gestureFixture(t: test.TestContext, annotationActive = () => false, can
     return id;
   };
   globalThis.cancelAnimationFrame = id => { frames.delete(id); };
+  const life = new AbortController();
   t.after(() => {
+    life.abort();
     globalThis.requestAnimationFrame = oldRaf;
     globalThis.cancelAnimationFrame = oldCancelRaf;
     if (oldDocument) Object.defineProperty(globalThis, 'document', oldDocument);
@@ -118,6 +120,7 @@ function gestureFixture(t: test.TestContext, annotationActive = () => false, can
   const viewport = new Viewport();
   let transformUpdates = 0;
   installViewportGestures({
+    signal: life.signal,
     $: <T extends Element = HTMLElement>(id: string) => elements.get(id) as unknown as T,
     screens: screens as unknown as HTMLElement,
     viewport,
@@ -132,7 +135,7 @@ function gestureFixture(t: test.TestContext, annotationActive = () => false, can
     annotationActive, cancelAnnotationGesture,
   });
 
-  return { documentStub, frames, viewport, elements, screens, updates: () => transformUpdates };
+  return { documentStub, life, frames, viewport, elements, screens, updates: () => transformUpdates };
 }
 
 test('touch pan and pinch preserve the midpoint anchor and rebase after a finger lifts', t => {
@@ -200,4 +203,31 @@ test('two-finger translation does not accumulate zoom drift at either zoom limit
     assert.equal(viewport.zoom, zoom, 'separate pointer events must preserve the pair scale');
     assert.deepEqual([viewport.offsetX, viewport.offsetY], [40, 60]);
   }
+});
+
+test('divider paints once per frame, flushes on release and stops responding on teardown', t => {
+  const { life, viewport, elements, frames, screens, updates } = gestureFixture(t);
+  let reads = 0;
+  Object.assign(screens, { getBoundingClientRect() { reads++; return { left: 10, width: 100 }; } });
+  const divider = elements.get('divider')!;
+  function pointer(type: string, x: number) {
+    divider.dispatchEvent(Object.assign(new Event(type), { pointerId: 11, button: 0, clientX: x }));
+  }
+  pointer('pointerdown', 30);
+  for (let x = 31; x <= 70; x++) pointer('pointermove', x);
+  assert.equal(updates(), 0);
+  assert.equal(frames.size, 1);
+  pointer('pointerup', 70);
+  assert.equal(frames.size, 0);
+  assert.equal(reads, 1);
+  assert.equal(updates(), 1);
+  assert.equal(viewport.splitPos, .6);
+  pointer('pointerdown', 70);
+  pointer('pointermove', 80);
+  life.abort();
+  assert.equal(frames.size, 0);
+  pointer('pointermove', 90);
+  pointer('pointerup', 90);
+  assert.equal(updates(), 1);
+  assert.equal(viewport.splitPos, .6);
 });

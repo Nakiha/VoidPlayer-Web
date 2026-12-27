@@ -28,6 +28,7 @@ import { analysisConcurrency, ANALYSIS_CONCURRENCY_EVENT } from './ui/analysis/c
 import { installSettings } from './ui/settings.ts';
 import { matchesShortcut, PANEL_SHORTCUTS } from './ui/shortcuts.ts';
 import { installFocusFeedback } from './ui/focus-feedback.ts';
+import { requireElement as $ } from './ui/require-element.ts';
 import { createFrameTask } from './ui/frame-task.ts';
 import { installChoiceMenu } from './ui/choice-menu.ts';
 import { installNumericChoice } from './ui/numeric-choice.ts';
@@ -86,7 +87,6 @@ const uiEvents = new AbortController();
 let openingFileLaunch = false;
 installFocusFeedback(uiEvents.signal);
 
-const $ = <T extends Element = HTMLElement>(id: string) => document.getElementById(id) as unknown as T;
 mountLocalizedShell($<HTMLElement>('app'), shell, uiEvents.signal);
 const toasts = installToasts(uiEvents.signal);
 installLanguageControls(uiEvents.signal, toasts);
@@ -101,20 +101,25 @@ const removeBrandEffects = installBrandEffects($<HTMLButtonElement>('brand-about
   () => settings.openPane('about', $<HTMLElement>('brand-about')));
 const canvases = Object.fromEntries(SLOTS.map(slot => [slot, $<HTMLCanvasElement>(`canvas-${slot}`)])) as Record<Slot, HTMLCanvasElement>;
 try{const saved=localStorage.getItem('voidplayer.color-output');if(saved)setColorOutput(JSON.parse(saved));}catch{}
-// Finish WebGPU preparation before exposing load/restore actions. The shell
-// remains usable on unsupported systems; video commands report the stored error.
+// The shell can operate while WebGPU starts. Gate media admission in the session
+// so agent, OS file launch, URI restoration and UI loads share one cancellable wait.
 configureFrameResourceDemand(keepNativeGpuResource);
 let gpuStartupError: unknown;
 const gpuReady = initializeGpuPresentation(Object.values(canvases)).catch(error => {
   gpuStartupError = error;
   log.warn('media', 'WebGPU 初始化失败，视频显示不可用。', {error: String(error)});
 });
-await gpuReady;
-const session = new ReviewSession((slot, frame) => paintFrame(canvases[slot], frame));
+const session = new ReviewSession((slot, frame) => paintFrame(canvases[slot], frame), gpuReady);
 const framePositions = installFramePositions(session, uiEvents.signal);
 session.setBitstreamAnalysisConcurrency(analysisConcurrency());
 window.addEventListener(ANALYSIS_CONCURRENCY_EVENT, event => session.setBitstreamAnalysisConcurrency((event as CustomEvent<number>).detail), { signal: uiEvents.signal });
-session.onColorModeChange=async()=>{const {refreshGpuColorMode}=await import('./presentation/webgpu-presenter.ts');await refreshGpuColorMode();};
+session.onColorModeChange = async () => {
+  await gpuReady;
+  uiEvents.signal.throwIfAborted();
+  const { refreshGpuColorMode } = await import('./presentation/webgpu-presenter.ts');
+  uiEvents.signal.throwIfAborted();
+  await refreshGpuColorMode();
+};
 const colorButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-color-mode]')];
 const outputButtons=[...document.querySelectorAll<HTMLButtonElement>('[data-color-target]')];
 const peakMenu=installChoiceMenu('hdr-source-peak',()=>[1000,2000,4000,10000].map(n=>({value:String(n),label:`${n} nits`})),value=>{
@@ -149,10 +154,13 @@ const renderColorMode=()=>{
 for(const button of outputButtons)button.onclick=()=>{if(session.getState().busy)return;void act(()=>session.setColorOutput({...session.getState().colorOutput,target:button.dataset.colorTarget as 'sdr'|'hdr'})).finally(renderColorMode);};
 let pendingDisplayRefresh=false;
 const refreshDisplay=()=>{const state=session.getState();if(!pendingDisplayRefresh||state.busy||state.playing)return;pendingDisplayRefresh=false;queueMicrotask(()=>void act(()=>session.refreshColorOutput()).finally(renderColorMode));};
-matchMedia('(dynamic-range: high)').addEventListener('change',()=>{pendingDisplayRefresh=true;refreshDisplay();});
-session.subscribe(refreshDisplay);
-void gpuReady.then(()=>{const state=session.getState();if(hdrDisplayAvailable()&&state.colorOutput.target==='hdr'&&state.tracks.some(track=>track.presentation?.actualTarget!=='hdr')){pendingDisplayRefresh=true;refreshDisplay();}});
-session.subscribe(renderColorMode);renderColorMode();
+matchMedia('(dynamic-range: high)').addEventListener('change', () => {
+  pendingDisplayRefresh = true;
+  refreshDisplay();
+}, { signal: uiEvents.signal });
+const removeDisplayRefresh = session.subscribe(refreshDisplay);
+const removeColorRender = session.subscribe(renderColorMode);
+renderColorMode();
 for(const button of colorButtons)button.onclick=()=>{if(session.getState().busy)return;void act(()=>session.setColorMode(button.dataset.colorMode as 'reference'|'browser')).finally(renderColorMode);};
 for(const button of decoderButtons)button.onclick=()=>{if(session.getState().busy)return;void act(()=>session.setReferenceDecode({...session.getState().referenceDecode,decoder:button.dataset.referenceDecoder as 'hardware'|'software'})).finally(renderColorMode);};
 session.onDecoderPressure = kind => {
@@ -188,7 +196,7 @@ const removeTrackDrag = installTrackDrag(session);
 const sourceActions = localOnly ? { render(_state: ReturnType<ReviewSession['getState']>) {}, dispose() {} } : installSourceActions(session, act, () => { void workbench.refreshLibrary(); }, notify, {
   toasts, refresh: buildId => uriState.refreshForUpdate(buildId),
 });
-bindTimelinePreview($<HTMLInputElement>('timeline'), $('timeline-preview'));
+bindTimelinePreview($<HTMLInputElement>('timeline'), $('timeline-preview'), uiEvents.signal);
 let timelineDragging = false;
 let pendingTimelineUs: number | null = null;
 let timelineRequest = 0;
@@ -252,7 +260,7 @@ async function act(action: () => unknown | Promise<unknown>, name = 'ui.action',
 }
 for (const slot of SLOTS) bindPresentationResources(canvases[slot], session.resources, frame => session.recordRecoveredPresentation(slot, frame));
 window.addEventListener('voidplayer:presentation-recovering', () => session.pause(), {signal: uiEvents.signal});
-if (gpuStartupError) queueMicrotask(() => showError(gpuStartupError));
+
 window.addEventListener('voidplayer:presentation-error', () => {
   session.pause();
   showWarning(tr(msg('player.graphicsRecoveryFailed', '画面恢复失败，请刷新页面；若仍无画面，请完全退出并重新打开浏览器')));
@@ -261,14 +269,6 @@ window.addEventListener('voidplayer:ui-error', event => showError((event as Cust
 const annotationSync = installAnnotationSync(session, () => drawingEditor.active());
 const viewport = new Viewport();
 const viewportTrace = installViewportTrace(session, viewport, settings.wheelBehavior, settings.close, uiEvents.signal);
-// Recovery's pagehide listener must capture the scene before disposal clears its tracks.
-window.addEventListener('pagehide', event => {
-  if (event.persisted) return;
-  void session.dispose();
-  removeBrandEffects();
-  viewportChrome.dispose();
-  disposePresentation();
-});
 const screens = document.querySelector<HTMLElement>('.screens')!;
 const grids = Object.fromEntries(SLOTS.map(slot => [slot, installPixelGrid($<HTMLCanvasElement>(`grid-${slot}`), $(`grid-label-${slot}`))])) as Record<Slot, ReturnType<typeof installPixelGrid>>;
 let watchingStateChanged = () => {};
@@ -540,7 +540,7 @@ for (const slot of SLOTS) {
   }, { signal: uiEvents.signal });
   stage.addEventListener('pointercancel', () => { drawingStart = undefined; clickedDrawing = undefined; }, { signal: uiEvents.signal });
 }
-installViewportGestures({ $, screens, viewport, session, trace: viewportTrace, wheelBehavior: settings.wheelBehavior, getTrigger: () => inputTrigger,
+installViewportGestures({ $, signal: uiEvents.signal, screens, viewport, session, trace: viewportTrace, wheelBehavior: settings.wheelBehavior, getTrigger: () => inputTrigger,
   annotationActive: drawingEditor.active, cancelAnnotationGesture: drawingEditor.cancelGesture,
   applyViewTransform, zoomAnchor: viewBindings.zoomAnchor, syncSplitGeometry, syncZoomSelect, render });
 installTimeInput($<HTMLInputElement>('position'),{
@@ -568,7 +568,7 @@ const syncFullscreenLabel = () => {
   const label = document.fullscreenElement ? tr(msg("player.exitFullscreen", "退出全屏")) : tr(msg("shell.fullscreen", "全屏"));
   $('fullscreen').setAttribute('aria-label', label); $('fullscreen').title = label;
 };
-document.addEventListener('fullscreenchange', syncFullscreenLabel);
+document.addEventListener('fullscreenchange', syncFullscreenLabel, { signal: uiEvents.signal });
 onLanguageChange(syncFullscreenLabel, uiEvents.signal);
 $<HTMLButtonElement>('fullscreen').disabled = !document.fullscreenEnabled;
 $('open').onclick = () => {
@@ -609,7 +609,7 @@ document.addEventListener('keydown', e => {
     if (drawingEditor.active()) $('mark-close').click();
     $('play').click();
   } finally { inputTrigger = 'pointer'; }
-}, { capture: true });
+}, { capture: true, signal: uiEvents.signal });
 document.addEventListener('keydown', e => {
   if (e.repeat || e.isComposing || document.querySelector('dialog[open]') || drawingEditor.active()) return;
   if (e.target instanceof HTMLElement && (e.target.matches('input,textarea,select') || e.target.isContentEditable)) return;
@@ -628,7 +628,7 @@ document.addEventListener('keydown', e => {
   const button = $<HTMLButtonElement>(`toggle-${panel}`);
   if (button.disabled) return;
   e.preventDefault(); button.click();
-});
+}, { signal: uiEvents.signal });
 document.addEventListener('keydown', e => {
   if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || document.querySelector('dialog[open]') || drawingEditor.active()) return;
   // Directional widgets keep their own keys. Ordinary focused buttons must not
@@ -664,7 +664,7 @@ document.addEventListener('keydown', e => {
       }
     }
   } finally { inputTrigger = 'pointer'; }
-});
+}, { signal: uiEvents.signal });
 // Semantic inputs only: no per-keystroke text capture or pointer-move traffic.
 for (const eventName of ['click', 'change', 'invalid'] as const) document.addEventListener(eventName, event => {
   if (!(event.target instanceof Element)) return;
@@ -686,8 +686,8 @@ onLanguageChange(() => {
   workbench.localize();
   render();
 }, uiEvents.signal);
-session.subscribe(render);
-session.subscribeProgress(renderProgress);
+const removeRender = session.subscribe(render);
+const removeProgress = session.subscribeProgress(renderProgress);
 const unregister = registerReviewTools(session, uriState);
 const apiCall = <T>(name: string, data: unknown, action: () => T) => traceOperation('api', name, data, action);
 const api = {
@@ -733,11 +733,54 @@ const api = {
 Object.defineProperty(window, 'voidPlayer', { value: Object.freeze(api), configurable: true });
 // Capture the temporary host marker before the bridge consumes its document credential.
 if (import.meta.env.PROD && window.top === window && !document.querySelector('meta[name="voidplayer-page-bridge"]')) {
-  window.addEventListener('voidplayer:startup-ready', () => { void installOfflineControls(toasts, identitySettings.ready); }, { once: true });
+  window.addEventListener('voidplayer:startup-ready', () => { void installOfflineControls(toasts, identitySettings.ready); }, { once: true, signal: uiEvents.signal });
 }
 if (!localOnly) installPageBridge(session,api.tools,uiEvents.signal);
-import.meta.hot?.dispose(() => { unregister(); annotationSync.dispose(); identitySettings.dispose(); uriState.dispose(); removeThemeControls(); settings.dispose(); depthMenu.dispose(); zoomMenu.dispose(); pixelMenu.dispose(); channelMenu.dispose(); removeHeaderActions(); viewportChrome.dispose(); drawingEditor.dispose(); markPreviewBackfill.dispose(); disposePresentation(); unbindDrop(); dropFeedback.dispose(); removeTooltips(); removeLogPanel(); workbench.dispose(); sourceActions.dispose(); removeTrackDrag(); Object.values(grids).forEach(grid => grid.dispose()); uiEvents.abort(); resizeObserver.disconnect(); fitTask.dispose(); void session.dispose().finally(stopLogging); });
+function disposeApp() {
+  if (uiEvents.signal.aborted) return;
+  uiEvents.abort();
+  if (Object.getOwnPropertyDescriptor(window, 'voidPlayer')?.value === api) Reflect.deleteProperty(window, 'voidPlayer');
+  unregister();
+  removeRender();
+  removeProgress();
+  removeDisplayRefresh();
+  removeColorRender();
+  resizeObserver.disconnect();
+  fitTask.dispose();
+  uriState.dispose();
+  void annotationSync.dispose();
+  identitySettings.dispose();
+  removeThemeControls();
+  removeBrandEffects();
+  settings.dispose();
+  for (const menu of [depthMenu, peakMenu, zoomMenu, pixelMenu, channelMenu]) menu.dispose();
+  removeHeaderActions();
+  viewportChrome.dispose();
+  drawingEditor.dispose();
+  markPreviewBackfill.dispose();
+  unbindDrop();
+  dropFeedback.dispose();
+  removeTooltips();
+  removeLogPanel();
+  workbench.dispose();
+  sourceActions.dispose();
+  removeTrackDrag();
+  for (const grid of Object.values(grids)) grid.dispose();
+  disposePresentation();
+  void session.dispose().finally(stopLogging);
+}
+// Recovery must capture the scene before disposal clears tracks. Retain BFCache pages.
+window.addEventListener('pagehide', event => { if (!event.persisted) disposeApp(); }, { signal: uiEvents.signal });
+import.meta.hot?.dispose(disposeApp);
 render();
-// GPU admission is complete and handlers are wired. Explicit deep-link loads
-// are already async, so bootstrap can reveal without waiting for them.
+void gpuReady.then(() => {
+  if (uiEvents.signal.aborted) return;
+  if (gpuStartupError) { showError(gpuStartupError); return; }
+  fitTask.schedule();
+  const state = session.getState();
+  if (hdrDisplayAvailable() && state.colorOutput.target === 'hdr' && state.tracks.some(track => track.presentation?.actualTarget !== 'hdr')) {
+    pendingDisplayRefresh = true;
+    refreshDisplay();
+  }
+});
 window.dispatchEvent(new Event('voidplayer:shell-ready'));

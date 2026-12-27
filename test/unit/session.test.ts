@@ -1582,3 +1582,22 @@ test('a progressive draw interrupted after frame selection releases the candidat
     assert.equal(session.getState().tracks.length, 0);
   } finally { await session.dispose(); await original.dispose(); }
 });
+
+test('opening waits for presentation readiness and superseded requests never start', { timeout: 2000 }, async () => {
+  const gate = deferred<void>(), opened: string[] = [];
+  const session = new ReviewSession(() => {}, gate.promise);
+  try {
+    const load = (id: string) => session.load('A', async () => { opened.push(id); return media(id).source; });
+    const cancelled = assert.rejects(load('cancelled'), { name: 'AbortError' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(opened, []);
+    const current = load('current');
+    await cancelled;
+    assert.equal(session.getState().mediaLoad?.state, 'loading');
+    assert.deepEqual(opened, []);
+    gate.resolve();
+    await current;
+    assert.deepEqual(opened, ['current']);
+    assert.equal(session.getState().tracks.length, 1);
+  } finally { gate.resolve(); await session.dispose(); }
+});

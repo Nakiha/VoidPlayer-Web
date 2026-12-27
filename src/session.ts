@@ -89,6 +89,7 @@ export class ReviewSession {
     }
   }
   private async openCandidate(open: SourceOpener, signal: AbortSignal, progress: MediaOpenProgress = () => {}, configuration:DecodeConfiguration=this.configuration.snapshot()) {
+    if (this.presentationReady) await abortableLoad(this.presentationReady, signal);
     const source = await abortableLoad(Promise.resolve().then(() => {
       signal.throwIfAborted(); return open(signal, progress, configuration);
     }), signal, late => late.dispose());
@@ -296,7 +297,9 @@ export class ReviewSession {
     slotValue(slot);
     return this.bitstream.run(slot, signal, initial, run, intent, streamTarget);
   }
-  constructor(draw: (slot: Slot, frame: DecodedFrame) => void) {
+  private readonly presentationReady?: Promise<void>;
+  constructor(draw: (slot: Slot, frame: DecodedFrame) => void, presentationReady?: Promise<void>) {
+    this.presentationReady = presentationReady;
     this.draw=(slot,frame)=>{
       draw(slot,frame);
       if(frame.presentedCommit===undefined)return;

@@ -8,6 +8,10 @@ import { chromium, webkit } from './testing/browser-engines.mjs';
 import { loadConfig } from '../server/config.ts';
 import { startService } from '../server/runtime.ts';
 
+const engines = new Map([['webkit', webkit], ['chromium', chromium]]);
+const selected = process.argv.slice(2);
+if (selected.some(name => !engines.has(name))) throw new Error('Usage: check-startup-browser.mjs [webkit] [chromium]');
+
 const temp = await mkdtemp(join(tmpdir(), 'vp-startup-'));
 let service, web, browser;
 try {
@@ -22,7 +26,8 @@ try {
   await web.listen();
   const base = `http://127.0.0.1:${web.httpServer.address().port}`;
   const builtBase = `http://127.0.0.1:${service.server.address().port}`;
-  for (const [name, engine] of [['webkit', webkit], ['chromium', chromium]]) {
+  for (const [name, engine] of engines) {
+    if (selected.length && !selected.includes(name)) continue;
     browser = await engine.launch({ headless: true });
     for (const theme of ['dark', 'light']) {
       const page = await browser.newPage({locale:'zh-CN',  colorScheme: theme });
@@ -40,7 +45,7 @@ try {
         await route.continue();
       });
       await page.addInitScript(() => {
-        // Hold GPU admission after shell insertion; media APIs must stay closed.
+        // A suspended adapter must not block the shell or admit a media source.
         window.releaseStartupGpu = null;
         const gate = new Promise(resolve => { window.releaseStartupGpu = resolve; });
         Object.defineProperty(navigator, 'gpu', { configurable: true, value: { requestAdapter: async () => { await gate; return null; } } });
@@ -57,11 +62,6 @@ try {
       await page.goto(base);
       await page.waitForFunction(() => !!document.querySelector('#settings-open'));
       assert.equal(await page.locator('html').evaluate(el => getComputedStyle(el).backgroundColor), theme === 'dark' ? 'rgb(33, 33, 33)' : 'rgb(245, 245, 247)');
-      // 2.1 prepares WebGPU before exposing load/restore APIs. A slow module
-      // graph may show the guard card; hidden DOM is not an interactive frame.
-      assert.equal(await page.evaluate(()=>!!window.voidPlayer),false,'pending GPU admission does not expose media APIs');
-      assert.equal(await page.locator('#app').evaluate(el=>!el.getClientRects().length||el.inert),true);
-      await page.evaluate(() => window.releaseStartupGpu());
       await page.waitForFunction(() => {
         const app=document.querySelector('#app');
         return !!window.voidPlayer&&!app.hidden&&!app.inert&&!app.hasAttribute('data-initializing');
@@ -77,6 +77,9 @@ try {
       assert.ok((await page.evaluate(() => window.startupFrames)).every(frame => frame.ready && frame.single && !frame.inert));
       assert.deepEqual(errors, []);
       assert.equal(await page.evaluate(() => navigator.serviceWorker.getRegistration().then(Boolean)), false, 'development uses live modules');
+      assert.equal(await page.locator('#settings-open').isEnabled(), true);
+      assert.deepEqual(await page.evaluate(() => window.voidPlayer.getState().tracks), []);
+      await page.evaluate(() => window.releaseStartupGpu());
       releaseHealth();
       await page.locator('#identity-welcome').waitFor();
       assert.equal(qualityRequests.length, 0, 'unused measurement and evidence dialogs do not load at startup');
@@ -89,6 +92,17 @@ try {
         await page.locator('#identity-welcome').waitFor({state:'detached'});
         await page.locator('#settings-open').click();
         await page.locator('#settings-tab-experimental').click();
+        const lifecycle = await page.evaluate(() => {
+          const api = window.voidPlayer;
+          window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+          const retained = api === window.voidPlayer;
+          window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false }));
+          const space = new KeyboardEvent('keydown', { code: 'Space', key: ' ', cancelable: true, bubbles: true });
+          document.dispatchEvent(space);
+          return { retained, disposed: !window.voidPlayer, prevented: space.defaultPrevented };
+        });
+        assert.deepEqual(lifecycle, { retained: true, disposed: true, prevented: false });
+        assert.deepEqual(errors, []);
       }
       await page.close();
     }

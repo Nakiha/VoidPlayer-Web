@@ -6,6 +6,7 @@ import path from 'node:path';
 import { loadConfig } from '../../../../server/config.ts';
 import { startService } from '../../../../server/runtime.ts';
 import { annexBFixture, withLeadingSei } from '../../../../test/helpers/media/annex-b-fixture.ts';
+import { chromium } from '../../browser-engines.mjs';
 import { isPlayerAsset, writePlayerWorker } from '../../../pwa/build.mjs';
 
 function installMockFileLaunch() {
@@ -45,9 +46,13 @@ function holdFileLaunchStartup() {
 
 export async function verifyOfflinePlayer(browser, engine, staticDir) {
   const root = await mkdtemp(path.join(tmpdir(), 'vp-offline-')), dist = path.join(root, 'dist');
-  const context = await browser.newContext({ locale: 'en-US' });
-  let service;
+  let service, context;
   try {
+    // CDP now reports in-incognito as an installability error. Use a throwaway
+    // normal profile for the installation and the subsequent offline launches.
+    context = engine === 'chromium'
+      ? await chromium.launchPersistentContext(path.join(root, 'profile'), { headless: true, locale: 'en-US' })
+      : await browser.newContext({ locale: 'en-US' });
     await cp(staticDir, dist, { recursive: true });
     await mkdir(path.join(root, 'media'));
     const config = await loadConfig(['--folder', path.join(root, 'media'), '--data-dir', root, '--static', dist], 'production');
@@ -172,7 +177,9 @@ export async function verifyOfflinePlayer(browser, engine, staticDir) {
       await offline.waitForFunction(() => window.deliverFiles, null, { timeout: 5000 });
       await deliverBytes('offline-clip.h266', rawWithSei);
       await offline.waitForFunction(() => window.fileLaunchStartup.frameReady, null, { timeout: 45000 });
-      assert.equal(await offline.evaluate(() => !!window.voidPlayer), false, 'decoder can return the first frame while WebGPU is still blocked');
+      await offline.locator('#settings-open').waitFor({ state: 'visible' });
+      assert.deepEqual(await offline.evaluate(() => window.voidPlayer.getState().tracks), [],
+        'shell is interactive while the decoded first frame awaits WebGPU admission');
       assert.ok(await offline.locator('#start-panel').isHidden(), 'file launch cannot flash recent files during startup');
       await offline.evaluate(() => window.fileLaunchStartup.releaseGpu());
     } else {
@@ -498,7 +505,7 @@ export async function verifyOfflinePlayer(browser, engine, staticDir) {
     }
     console.log(`PASS ${engine}: installable manifest, offline cold launch and WebSR 2×/4×, isolated local decoding, online-only data and Range`);
   } finally {
-    await context.close();
+    await context?.close();
     await service?.close();
     await rm(root, { recursive: true, force: true });
   }
