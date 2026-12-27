@@ -1,7 +1,7 @@
 import { configureSplitter } from './splitter.ts';
 import { localOnly } from '../services/build-profile.ts';
 import { parseLibraryLocationLink } from './library-link.ts';
-import { installBitstreamControls } from './bitstream-controls.ts';
+import { installLazyOverlay } from './analysis/lazy-overlay.ts';
 import { t, msg } from '../i18n.ts';
 import { installSourceActivity } from './source-activity.ts';
 import { installTrackColumnResize } from './track-column-resize.ts';
@@ -61,10 +61,10 @@ export function installWorkbench(session: ReviewSession, act: Action, addMark: (
     onAudioToggle: enabled => audioAuto.manualToggle(enabled),
     resize: value => resize(value), dockHeight: () => dockHeight, annotationHeightDelta,
   };
-  const bitstream = installBitstreamControls(session,
+  const bitstream = installLazyOverlay(session,
     Object.fromEntries(SLOTS.map(slot => [slot, $<HTMLCanvasElement>(`canvas-${slot}`)])) as Record<Slot, HTMLCanvasElement>, {
       selected: () => view.selected,
-    });
+    }, $<HTMLButtonElement>('toggle-analysis-overlay'), act);
   const tracks = createTracksPane(shared);
   const sources = createSourcesPane(shared);
   sources.wireSourceControls();

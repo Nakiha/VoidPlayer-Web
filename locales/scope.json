@@ -30,6 +30,7 @@
     "src/ui/analysis/gestures.ts",
     "src/ui/analysis/hover-cards.ts",
     "src/ui/analysis/inspection-state.ts",
+    "src/ui/analysis/lazy-overlay.ts",
     "src/ui/analysis/lazy-panel.ts",
     "src/ui/analysis/model.ts",
     "src/ui/analysis/nalu-filter.ts",

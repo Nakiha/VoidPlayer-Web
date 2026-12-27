@@ -193,3 +193,37 @@ test('navigation settles only the latest demand and cancellation cannot revive i
   t.mock.timers.tick(1000);
   assert.equal(runs, 2, 'disposal cancels queued work and ignores later notifications');
 });
+
+import { installLazyOverlay } from '../../src/ui/analysis/lazy-overlay.ts';
+
+test('optional overlay defers imports and ignores closed, obsolete and disposed requests', async () => {
+  for (const end of ['open', 'close', 'replace', 'dispose']) {
+    let loads = 0, installs = 0, opens = 0, generation = 1;
+    const trigger = { onclick: null, setAttribute() {}, removeAttribute() {} } as unknown as HTMLButtonElement;
+    const session = { getState: () => ({ tracks: [{ slot: 'A', sourceGen: generation }] }) } as unknown as ReviewSession;
+    const ready = deferred<void>();
+    const controller = {
+      render() {}, localize() {}, dispose() {}, setOpen() { opens++; }, inspectQuality() { opens++; },
+    };
+    const lazy = installLazyOverlay(session, {} as Parameters<typeof installLazyOverlay>[1], { selected: () => 'A' },
+      trigger, async action => { await action(); }, async () => {
+        loads++;
+        await ready.promise;
+        return { installBitstreamControls: () => { installs++; return controller; } };
+      });
+    lazy.render(session.getState());
+    assert.equal(loads, 0);
+    const click = () => trigger.onclick!.call(trigger, {} as PointerEvent);
+    if (end === 'replace') { lazy.inspectQuality('A'); generation++; }
+    else click();
+    if (end === 'close') click();
+    if (end === 'dispose') lazy.dispose();
+    ready.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(loads, 1);
+    if (end === 'close' || end === 'dispose') assert.equal(installs, 0);
+    assert.equal(opens, end === 'open' ? 1 : 0);
+    if (end !== 'dispose') lazy.dispose();
+    assert.equal(trigger.onclick, null);
+  }
+});

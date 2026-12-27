@@ -4,7 +4,7 @@ import type { Slot } from '../../shared/review/model.ts';
 import type { ReadonlyAnalysisResult, PresentedFrameToken } from '../../shared/analysis/bitstream/contract.ts';
 import { pictureId } from '../../shared/analysis/bitstream/contract.ts';
 import type { ReviewSession } from '../session.ts';
-import { t, msg } from '../i18n.ts';
+import { t, msg, getLocaleRevision } from '../i18n.ts';
 import { AnalysisFailure, failureInfo, canRetryAnalysis } from '../../shared/analysis/bitstream/failure.ts';
 import { bitstreamReasonText } from './bitstream-reasons.ts';
 import { installNumericChoice } from './numeric-choice.ts';
@@ -425,6 +425,7 @@ export function installBitstreamControls(session: ReviewSession, canvases: Recor
     }
     scheduleHover();
   }
+  let legendSignature = '';
   function updatePredictionControls() {
     const activeFrames = [...entries.entries()].filter(([, e]) => e.enabled).map(([slot]) => cached(slot)).filter((f): f is ReadonlyAnalysisResult => !!f && f.confidence === 'exact');
     const codecs = new Set(activeFrames.map(f => f.codec));
@@ -453,37 +454,41 @@ export function installBitstreamControls(session: ReviewSession, canvases: Recor
     l1Btn.disabled = !hasHevc;
     l1Btn.title = hasHevc ? '' : t(msg('bitstream.predMvOnlyHevc', '仅 HEVC 导出逐 PU 运动矢量'));
 
-    const legend = $('bitstream-pred-legend');
-    const items: [string, string][] = [];
-    if (wantsIntraLayer()) {
-      items.push([intraCategoryColor('angular'), t(msg('bitstream.predDir', '方向'))]);
-      items.push([intraCategoryColor('planar'), 'Planar']);
-      items.push([intraCategoryColor('dc'), 'DC']);
-      if (codecs.has('vvc')) {
-        if (predPlane === 'Y') items.push([intraCategoryColor('mip'), 'MIP']);
-        if (predPlane === 'CbCr') items.push([intraCategoryColor('cclm'), 'CCLM']);
-        items.push([intraCategoryColor('bdpcm'), 'BDPCM']);
+    const signature = [getLocaleRevision(), hasHevc, codecs.has('vvc'), wantsIntraLayer(), predInterTools, predPlane].join('/');
+    if (legendSignature !== signature) {
+      legendSignature = signature;
+      const legend = $('bitstream-pred-legend');
+      const items: [string, string][] = [];
+      if (wantsIntraLayer()) {
+        items.push([intraCategoryColor('angular'), t(msg('bitstream.predDir', '方向'))]);
+        items.push([intraCategoryColor('planar'), 'Planar']);
+        items.push([intraCategoryColor('dc'), 'DC']);
+        if (codecs.has('vvc')) {
+          if (predPlane === 'Y') items.push([intraCategoryColor('mip'), 'MIP']);
+          if (predPlane === 'CbCr') items.push([intraCategoryColor('cclm'), 'CCLM']);
+          items.push([intraCategoryColor('bdpcm'), 'BDPCM']);
+        }
       }
-    }
-    if (predInterTools && hasNonAvc) {
-      if (codecs.has('vvc')) {
-        items.push([interCategoryColor('gpm'), 'GPM']);
-        items.push([interCategoryColor('affine4'), t(msg('bitstream.predAffine', '仿射'))]);
-        items.push([interCategoryColor('ciip'), 'CIIP']);
-        items.push([interCategoryColor('mmvd'), 'MMVD']);
-        items.push([interCategoryColor('sbtmvp'), 'SbTMVP']);
-      } else if (hasHevc) {
-        items.push([interCategoryColor('l0'), 'L0']);
-        items.push([interCategoryColor('l1'), 'L1']);
-        items.push([interCategoryColor('bi'), t(msg('bitstream.predBi', '双向'))]);
+      if (predInterTools && hasNonAvc) {
+        if (codecs.has('vvc')) {
+          items.push([interCategoryColor('gpm'), 'GPM']);
+          items.push([interCategoryColor('affine4'), t(msg('bitstream.predAffine', '仿射'))]);
+          items.push([interCategoryColor('ciip'), 'CIIP']);
+          items.push([interCategoryColor('mmvd'), 'MMVD']);
+          items.push([interCategoryColor('sbtmvp'), 'SbTMVP']);
+        } else if (hasHevc) {
+          items.push([interCategoryColor('l0'), 'L0']);
+          items.push([interCategoryColor('l1'), 'L1']);
+          items.push([interCategoryColor('bi'), t(msg('bitstream.predBi', '双向'))]);
+        }
       }
-    }
-    legend.hidden = items.length === 0;
-    if (items.length) {
-      legend.replaceChildren(...items.map(([color, text]) => {
-        const span = document.createElement('span'), dot = document.createElement('i');
-        dot.style.backgroundColor = color; span.append(dot, text); return span;
-      }));
+      legend.hidden = items.length === 0;
+      if (items.length) {
+        legend.replaceChildren(...items.map(([color, text]) => {
+          const span = document.createElement('span'), dot = document.createElement('i');
+          dot.style.backgroundColor = color; span.append(dot, text); return span;
+        }));
+      }
     }
 
     const status = $('bitstream-pred-status');
@@ -731,7 +736,7 @@ export function installBitstreamControls(session: ReviewSession, canvases: Recor
     if (!hoverPointer || life.signal.aborted) return;
     const {slot, x: clientX, y: clientY} = hoverPointer;
     const entry = entries.get(slot);
-    const stage = stages.get(slot)!.getBoundingClientRect();
+    const stage = stages.get(slot)!.getBoundingClientRect(), bounds = viewport.getBoundingClientRect();
     const hit = entry?.enabled && stage.width > 0 && stage.height > 0 && drawingLayers.get(slot)!.hasAttribute('hidden') ?
       entry.overlay?.hitWithDisplacement(clientX - stage.left, clientY - stage.top) : null;
     const tracks: BlockHoverTrack[] = [];
@@ -764,7 +769,7 @@ export function installBitstreamControls(session: ReviewSession, canvases: Recor
         intraDetail, interDetail,
         quality: blockQuality ? { degradation: blockQuality.degradation, severity: blockQuality.severity, cause: blockQuality.cause } : null });
     }
-    hoverCard.show(tracks, clientX, clientY);
+    hoverCard.show(tracks, clientX, clientY, bounds);
   }
 
   for (const [slot, stage] of stages) {
@@ -785,7 +790,9 @@ export function installBitstreamControls(session: ReviewSession, canvases: Recor
   const offFrames=session.subscribePresentedFrames(slot=>{
     const entry=entries.get(slot);if(!entry)return;
     entry.message=undefined;
-    if (hoverPointer?.slot === slot) hoverCard.hide();
+    // The overlay renderer observes each presentation itself. The toolbar
+    // follows ordinary state updates while playing; hovering still tracks AUs.
+    if (lastState.playing) { scheduleHover(); return; }
     render();
   });
   function inspectQuality(slot: Slot, options?: { filterDegraded?: boolean }) {
