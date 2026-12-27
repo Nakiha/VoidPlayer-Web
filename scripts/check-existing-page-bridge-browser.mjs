@@ -125,7 +125,8 @@ try{
   const retireCount=retireResponses.length;
   await b.close();await eventually(async()=>!(await client.call('get_bridge_status')).connected);check('closing selected existing page revokes');
   await eventually(()=>retireResponses.length>retireCount);
-  check('closing a paired page still retires its document',retireResponses.at(-1)===200);
+  assert.deepEqual(retireResponses.slice(retireCount), [200], 'pagehide and disposal share one successful document retirement');
+  check('closing a paired page retires its document once');
   check('closing page preserves original service',(await fetch(origin+'/api/agent')).ok);
   check('no page exceptions',errors.length===0);check('File never uploaded',requests.filter(r=>r.method==='POST').every(r=>r.path.startsWith('/api/page-bridge/')||r.path==='/api/identity'));
   await writeFile(path.join(output,'evidence.json'),JSON.stringify({passed:true,browser:browser.version(),checks,errors,requests},null,2));console.log(JSON.stringify({passed:true,browser:browser.version(),checks:checks.length}));

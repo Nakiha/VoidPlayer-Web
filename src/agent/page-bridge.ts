@@ -21,7 +21,7 @@ export function installPageBridge(session:ReviewSession,tools:ReturnType<typeof 
   document.getElementById('settings-tab-experimental')!.hidden = false;
   $('command').textContent = `node scripts/mcp-page-bridge.ts --existing-origin ${location.origin}`;
   const codeInput = $<HTMLInputElement>('code');
-  let pairingOpen = false;
+  let pairingOpen = false, closed = false;
   const read=$<HTMLInputElement>('read');
   read.checked=read.disabled=!existing;
   let grant:{token:string;epoch:string;scopes:PageScope[];binding:string;clientClaim:unknown}|undefined;
@@ -29,8 +29,8 @@ export function installPageBridge(session:ReviewSession,tools:ReturnType<typeof 
   let controller=new AbortController();
   // URI view parameters change during authorized seek/pan operations. The
   // grant follows this document's actual identity and opened source generations.
-  const binding=()=>JSON.stringify([location.pathname,currentActor()?.id??null,session.getState().tracks.map(x=>[x.slot,x.id,x.sourceGen])]);
-  const workspaceLabel=()=>session.getState().tracks.map(x=>`${x.slot}: ${x.name}`).join(' / ')||t(msg('pageBridge.empty','空工作区'));
+  const binding=()=>JSON.stringify([location.pathname,currentActor()?.id??null,session.getViewState().tracks.map(x=>[x.slot,x.id,x.sourceGen])]);
+  const workspaceLabel=()=>session.getViewState().tracks.map(x=>`${x.slot}: ${x.name}`).join(' / ')||t(msg('pageBridge.empty','空工作区'));
   const workspace=()=>`${pageId} · ${workspaceLabel()}`.slice(0,300);
   const note=(s:string)=>{$('status').textContent=s;};
   const render=()=>{
@@ -46,7 +46,7 @@ export function installPageBridge(session:ReviewSession,tools:ReturnType<typeof 
     }
     for (const id of ['target','permissions','actions']) $(id).hidden = !review;
     $('pair').toggleAttribute('disabled', review || connecting || stopped || !codeInput.value.trim());
-    $('reset').hidden = !existing || !requestId;
+    $('reset').hidden = !existing || !requestId || closed;
     $('connect').hidden = !!grant;
     $('revoke').hidden = !grant;
     if (review) {
@@ -67,10 +67,17 @@ export function installPageBridge(session:ReviewSession,tools:ReturnType<typeof 
     const bytes=new Uint8Array(size);let offset=0;for(const part of chunks){bytes.set(part,offset);offset+=part.byteLength;}
     const value=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));if(!response.ok)throw Error(value.code??'channel-disconnected');return value;
   }
+  function retireDocument() {
+    if (!documentToken) return;
+    const token = documentToken;
+    documentToken = '';
+    void post('retire', {}, token, undefined, true).catch(() => {});
+  }
   function revoke(message:string,retire=false){
     const old=grant;++generation;grant=undefined;controller.abort();controller=new AbortController();
-    if(old)void post('revoke',{epoch:old.epoch},old.token,undefined,true).catch(()=>{});
-    if(retire && documentToken)void post('retire',{},documentToken,undefined,true).catch(()=>{});
+    // Retiring the owning document revokes its grant in the same action.
+    if (retire && documentToken) retireDocument();
+    else if (old) void post('revoke', { epoch: old.epoch }, old.token, undefined, true).catch(() => {});
     note(message);render();
   }
   async function execute(command:PageCommand,g:NonNullable<typeof grant>,epoch:number){
@@ -124,16 +131,17 @@ export function installPageBridge(session:ReviewSession,tools:ReturnType<typeof 
     connecting=true;render();const code=$<HTMLInputElement>('code').value;$<HTMLInputElement>('code').value='';
     try{
       const document=await post('existing/document',{},'');
-      const paired=await post('existing/pair',{code},document.documentToken);
       if(signal.aborted||stopped)return;
+      const paired=await post('existing/pair',{code},document.documentToken);
       documentToken=document.documentToken;requestId=paired.id;expiresAt=paired.expiresAt;
+      if(signal.aborted||stopped){retireDocument();return;}
       $('pair').toggleAttribute('disabled',true);$('code').toggleAttribute('disabled',true);
       await refresh();note(t(msg('pageBridge.pairReviewTarget','请核对此页面：{page}；配对信息已单次消费，临时授权最晚于 {expiry} 到期'),{page:`${location.origin}${location.pathname} · ${pageId}`,expiry:new Date(expiresAt).toLocaleTimeString()}));
     }catch{note(t(msg('pageBridge.pairUnavailable','配对不可用：信息不符、已到期、已消费或客户端尚未就绪，请发起新请求，页面数据尚未分享')));}
     finally{connecting=false;render();}
   };
   if(existing)$('reset').onclick=event=>{
-    if(!event.isTrusted||!navigator.userActivation.isActive||inFlight||connecting||signal.aborted)return;
+    if(!event.isTrusted||!navigator.userActivation.isActive||inFlight||connecting||signal.aborted||closed)return;
     revoke(t(msg('pageBridge.pairCleared','已清除配对，请输入新的一次性信息，并重新选择权限')),true);
     ++refreshSequence;requestId='';documentToken='';expiresAt=0;reviewedReady=false;descriptor=undefined;stopped=false;
     $('pair').toggleAttribute('disabled',false);$('code').toggleAttribute('disabled',false);
@@ -165,6 +173,13 @@ export function installPageBridge(session:ReviewSession,tools:ReturnType<typeof 
   const unsubscribe=session.subscribe(()=>{if(grant&&grant.binding!==binding())revoke(t(msg('pageBridge.changed','身份或工作区来源已改变，请重新明确授权')));});
   window.addEventListener('voidplayer-identity-change',()=>{if(grant)revoke(t(msg('pageBridge.changed','身份或工作区来源已改变，请重新明确授权')));},{signal});
   for(const name of ['popstate','hashchange'])window.addEventListener(name,()=>{if(grant&&grant.binding!==binding())revoke(t(msg('pageBridge.changed','身份或工作区来源已改变，请重新明确授权')));},{signal});
-  window.addEventListener('pagehide',()=>{stopped=true;clearInterval(expiry);revoke('',true);},{signal});
-  signal.addEventListener('abort',()=>{stopped=true;clearInterval(expiry);revoke('',true);unsubscribe();},{once:true});
+  function closeDocument() {
+    if (closed) return;
+    closed = stopped = true;
+    clearInterval(expiry);
+    unsubscribe();
+    revoke('', true);
+  }
+  window.addEventListener('pagehide', closeDocument, { signal, once: true });
+  signal.addEventListener('abort', closeDocument, { once: true });
 }
