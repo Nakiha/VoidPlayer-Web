@@ -1,17 +1,10 @@
+import { freezeSnapshot } from './snapshots.ts';
 import type { MediaInfo } from '../../shared/media/types.ts';
 import type { AnnotationDocument } from '../../shared/review/annotation-record.ts';
 import { applyMarkEdit, buildMark, mergeStoredMarks, type MarkEdit, type MarkTrackSnapshot } from '../../shared/review/marks.ts';
 import type { Mark } from '../../shared/review/model.ts';
 
 type Listener = (id: string, document: AnnotationDocument | null) => void;
-
-// Marks consist of validated plain data. Only newly admitted/edited marks
-// need a traversal. The previous array remains valid for in-flight renders.
-function freezeMarkData(value: unknown) {
-  if (!value || typeof value !== 'object' || Object.isFrozen(value)) return;
-  Object.freeze(value);
-  for (const child of Object.values(value)) freezeMarkData(child);
-}
 
 /** Own mark snapshots and persistence notifications. Transport and frame
  * eligibility are checked by ReviewSession before a command reaches here. */
@@ -38,7 +31,7 @@ export class SessionAnnotations {
 
   replace(next: Mark[]) {
     if (next === this.current) return;
-    freezeMarkData(next);
+    freezeSnapshot(next);
     this.current = next;
     this.version++;
   }

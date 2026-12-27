@@ -151,7 +151,7 @@ export class PlaybackMeasurements {
   constructor(sourceGenerations: Partial<Record<Slot, number>> = {}) {
     this.sourceGenerations = { ...sourceGenerations };
   }
-  buffer(slot: string, queue: FrameQueue) { this.buffers[slot] = queue.snapshot(); }
+  buffer(slot: string, queue: FrameQueue) { this.buffers[slot] = Object.freeze(queue.snapshot()); }
   holdBeforeStart(slot:string, now:number) { this.heldUntil.set(slot,now); }
   draw(slot: string, now: number, dropped: number) {
     this.firstPresentationMs ??= now - this.startedMs;

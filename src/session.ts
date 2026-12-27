@@ -1,3 +1,5 @@
+import { copyPresentedToken, loadSnapshot, MediaSnapshots } from './session/snapshots.ts';
+import { sameData } from '../shared/utils/values.ts';
 import { captureConfiguration, SessionConfiguration } from './session/configuration.ts';
 import type { PresentedFrameToken } from '../shared/analysis/bitstream/contract.ts';
 import type { BitstreamAnalysisService, DeepAnalysisState } from './analysis/bitstream/service.ts';
@@ -275,10 +277,10 @@ export class ReviewSession {
       draw(slot,frame);
       if(frame.presentedCommit===undefined)return;
       const d=frame.description;
-      const token:PresentedFrameToken={slot,generation:this.tracks.get(slot)?.sourceGen??this.nextSourceGen+1,commit:frame.presentedCommit,picture:frame.sourcePicture??null,...(!frame.sourcePicture?{identityReason:'unverified-playback-picture'}:{}),sourcePtsUs:frame.sourcePtsUs,normalizedMediaUs:frame.ptsUs,timeMapping:'source-microseconds-minus-first-pts',geometry:{codedWidth:d.codedWidth,codedHeight:d.codedHeight,visibleRect:{...d.visibleRect},displayWidth:d.displayWidth,displayHeight:d.displayHeight,rotation:frame.rotation??frame.sample?.rotation??0}};
+      const token:PresentedFrameToken={slot,generation:this.tracks.get(slot)?.sourceGen??this.nextSourceGen+1,commit:frame.presentedCommit,picture:frame.sourcePicture ? { ...frame.sourcePicture } : null,...(!frame.sourcePicture?{identityReason:'unverified-playback-picture'}:{}),sourcePtsUs:frame.sourcePtsUs,normalizedMediaUs:frame.ptsUs,timeMapping:'source-microseconds-minus-first-pts',geometry:{codedWidth:d.codedWidth,codedHeight:d.codedHeight,visibleRect:{...d.visibleRect},displayWidth:d.displayWidth,displayHeight:d.displayHeight,rotation:frame.rotation??frame.sample?.rotation??0}};
       this.presentedFrames.set(slot,token);
       // Listener exceptions are analysis failures, never playback failures.
-      for(const listener of this.frameListeners){try{listener(slot,structuredClone(token));}catch{}}
+      for(const listener of this.frameListeners){try{listener(slot, copyPresentedToken(token));}catch{}}
     };
   }
   async requestBitstreamRange(slot: Slot, startUs: number, endUs: number, signal?: AbortSignal) {
@@ -302,7 +304,7 @@ export class ReviewSession {
   }
   getPresentedFrame(slot: Slot): PresentedFrameToken | null {
     const token = this.presentedToken(slot);
-    return token ? structuredClone({ ...token, generation: this.tracks.get(slot)!.sourceGen }) : null;
+    return token ? copyPresentedToken(token, this.tracks.get(slot)!.sourceGen) : null;
   }
   getBitstreamAnalysisState(slot?: Slot): DeepAnalysisState {
     if (slot !== undefined) slotValue(slot);
@@ -376,16 +378,25 @@ export class ReviewSession {
     const durationUs = this.durationUs;
     for (const listener of this.progressListeners) listener(this.positionUs, durationUs);
   }
-  private lastTransition = '';
+  private readonly mediaSnapshots = new MediaSnapshots();
+  private transition() {
+    return {
+      busy: this.busy, playing: this.playing, error: this.error, mediaLoad: loadSnapshot(this.mediaLoad),
+      tracks: [...this.tracks].map(([slot, track]) => ({
+        slot, ...this.mediaSnapshots.read(track.source.info), offsetUs: track.offsetUs,
+        failure: track.failure && { ...track.failure }, syncState: track.syncState,
+      })),
+    };
+  }
+  private lastTransition: ReturnType<ReviewSession['transition']> | null = null;
   private emit() {
     if (this.audioSlot && (this.tracks.get(this.audioSlot)?.source !== this.audioSource || this.tracks.get(this.audioSlot)?.failure)) {
       this.audioSlot = null; this.audioSource = undefined; this.audioOutput.select();
     }
-    const state = { busy: this.busy, playing: this.playing, error: this.error, mediaLoad: this.mediaLoad, tracks: [...this.tracks].map(([slot,t])=>({slot,...t.source.info,offsetUs:t.offsetUs,failure:t.failure,syncState:t.syncState})) };
-    const signature = JSON.stringify(state);
-    if (signature !== this.lastTransition) {
-      log.info('session', '状态变化', { before: this.lastTransition ? JSON.parse(this.lastTransition) : null, after: state, positionUs: this.positionUs });
-      this.lastTransition = signature;
+    const state = this.transition();
+    if (!sameData(state, this.lastTransition)) {
+      log.info('session', '状态变化', { before: this.lastTransition, after: state, positionUs: this.positionUs });
+      this.lastTransition = state;
     }
     for (const listener of this.listeners) listener();
     this.emitProgress();
@@ -415,22 +426,32 @@ export class ReviewSession {
       return [{ slot, width, height, visible: track.visible !== false }];
     });
   }
-  private stateWithoutMarks() {
-    return structuredClone({
+  /** UI readers own their frame, operation and failure data. Immutable source
+   * facts, display configuration and annotations are shared across reads. */
+  getViewState() {
+    const configuration = this.configuration.snapshot();
+    return {
+      marks: this.marks,
       version: 1, busy: this.busy, playing: this.playing, positionUs: this.positionUs,
       durationUs: this.durationUs, error: this.error, lastDecodeMs: this.decodeMs,
-      mediaLoad: this.mediaLoad,
+      mediaLoad: loadSnapshot(this.mediaLoad),
       playback: this.playback.snapshot(),
       resources: this.resources.snapshot(),
       frameEvidence: 'decoded-and-drawn-to-canvas', audio: this.audioSlot ? 'opportunistic' : 'muted', audioSlot: this.audioSlot, audioStatus: this.audioOutput.status, audioPacketsPlayed: this.audioOutput.playedPackets,
-      color: currentColorEvidence(this.configuration.snapshot()), ...this.configuration.snapshot(),
-      tracks: this.order.flatMap(slot => { const t = this.tracks.get(slot); return t ? [{ slot, ...t.source.info, frame: t.frame, visible: t.visible !== false, offsetUs:t.offsetUs, failure:t.failure,syncState:t.syncState, sourceGen:t.sourceGen }] : []; }),
-    });
+      color: currentColorEvidence(configuration), ...configuration,
+      tracks: this.order.flatMap(slot => {
+        const track = this.tracks.get(slot);
+        if (!track) return [];
+        return [{
+          slot, ...this.mediaSnapshots.read(track.source.info), frame: track.frame && { ...track.frame },
+          visible: track.visible !== false, offsetUs: track.offsetUs, failure: track.failure && { ...track.failure },
+          syncState: track.syncState, sourceGen: track.sourceGen,
+        }];
+      }),
+    };
   }
-  /** Public state is detached, including annotations editable by API consumers. */
-  getState() { return { ...this.stateWithoutMarks(), marks: structuredClone(this.marks) }; }
-  /** UI readers share the immutable annotation snapshot across position updates. */
-  getViewState() { return { ...this.stateWithoutMarks(), marks: this.marks }; }
+  /** API consumers own a fully detached and editable snapshot. */
+  getState() { return structuredClone(this.getViewState()); }
   setTrackVisibility(slot: Slot, visible: boolean) {
     const track = this.tracks.get(slot);
     if (!track) throw new Error('轨道尚未载入。');

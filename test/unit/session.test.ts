@@ -1647,6 +1647,37 @@ test('opening waits for presentation readiness and superseded requests never sta
   } finally { gate.resolve(); await session.dispose(); }
 });
 
+test('read-only session views reuse stable media details without cloning per reader or exposing mutable internals', async t => {
+  const session = new ReviewSession((_slot, frame) => { frame.presentedCommit = 1; });
+  const { source } = media('stable');
+  try {
+    await session.load('A', async () => source);
+    const first = session.getViewState().tracks[0], original = first.output!;
+    const clone = t.mock.method(globalThis, 'structuredClone');
+    const parse = t.mock.method(JSON, 'parse');
+    for (let i = 0; i < 20; i++) {
+      session.getViewState();
+      session.getPresentedFrame('A')!.geometry.visibleRect.width = 2;
+    }
+    source.onInfoChange?.();
+    const calls = [clone.mock.callCount(), parse.mock.callCount()];
+    t.mock.restoreAll();
+    assert.deepEqual(calls, [0, 0]);
+    assert.equal(session.getPresentedFrame('A')?.geometry.visibleRect.width, 10);
+    assert.equal(session.getViewState().tracks[0].output, original);
+    assert.throws(() => { original.visibleRect.width++; }, TypeError);
+    const publicState = session.getState();
+    publicState.tracks[0].output!.color.fullRange = false;
+    publicState.tracks[0].frame!.ptsUs++;
+    assert.equal(session.getViewState().tracks[0].output!.color.fullRange, null);
+    assert.equal(session.getViewState().tracks[0].frame!.ptsUs, 0);
+    source.info.output!.visibleRect.width = 8;
+    source.onInfoChange?.();
+    assert.equal(original.visibleRect.width, 10);
+    assert.equal(session.getViewState().tracks[0].output!.visibleRect.width, 8);
+  } finally { await session.dispose(); }
+});
+
 test('UI snapshots share immutable marks without changing public state or leaking across updates', async () => {
   const session = new ReviewSession(() => {});
   try {
