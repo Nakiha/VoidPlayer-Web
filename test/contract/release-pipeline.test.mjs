@@ -419,7 +419,7 @@ async function makeSet(root        , mutate = (_     , __        ) => {}) {
 
 async function makeSites(root, mutate = () => {}) {
   const folder = path.join(root, 'sites'), directory = path.join(root, 'set');
-  await mkdir(path.join(folder, 'dist'), {recursive: true});
+  await mkdir(path.join(folder, 'dist/licenses'), {recursive: true});
   await mkdir(path.join(folder, '.openai'), {recursive: true});
   const frontend = {...identity, buildId: 'sites-fixture', sourceDigest: 'd'.repeat(64)};
   const receipt = {profile: 'sites', buildId: frontend.buildId, revision, sourceDigest: frontend.sourceDigest};
@@ -429,8 +429,10 @@ async function makeSites(root, mutate = () => {}) {
   const manifest = {schema: 'voidplayer-sites-release', version: 1, appVersion: identity.version, revision, dirty: false,
     tag: identity.tag, decoder: {source: locked.coreSource}, analysis: {source: locked.analysisSource},
     files: Object.fromEntries(Object.entries(native.files).filter(([name]) => !/\.(br|gz)$/.test(name)))};
-  mutate({manifest, frontend, receipt, hosting});
-  for (const [name, content] of Object.entries({'dist/index.html': '<html>VoidPlayer</html>',
+  const notices = { 'BUILD-SOURCES.md': 'VoidPlayer-Web ' + revision,
+    'dist/licenses/javascript.txt': '@messageformat/runtime\nmake-plural\n@phosphor-icons/core\nmediabunny\n' };
+  mutate({manifest, frontend, receipt, hosting, notices});
+  for (const [name, content] of Object.entries({...notices, 'dist/index.html': '<html>VoidPlayer</html>',
     'dist/build-info.json': JSON.stringify(frontend), 'sites-build.json': JSON.stringify(receipt),
     '.openai/hosting.json': JSON.stringify(hosting)})) {
     await writeFile(path.join(folder, name), content);
@@ -480,6 +482,8 @@ test('release aggregation requires a portable Sites build with matching frontend
       ({receipt}) => {receipt.buildId = 'stale';},
       ({receipt}) => {receipt.sourceDigest = 'stale';},
       ({hosting}) => {hosting.project_id = 'existing-site';},
+      ({notices}) => {notices['dist/licenses/javascript.txt'] = 'mediabunny';},
+      ({notices}) => {notices['BUILD-SOURCES.md'] = 'unversioned source';},
       ({manifest}) => {manifest.analysis.source = {};},
       ({manifest}) => {manifest.files['dist/vendor/voidplayer-analysis/voidplayer-analysis.wasm'] = 'f'.repeat(64);},
     ]) {
@@ -643,7 +647,7 @@ test('raw upstream MT sync renames its unsuffixed build manifest',async()=>{
 
 test('release rebuild sources include host type configurations and the editable offline app assets', async () => {
   const {selectReleaseSources}=await import('../../scripts/tools/release/source-files.mjs');
-  const required=['shared/analysis/bitstream/runner.ts','shared/media/containers/flv-demux.ts','src/media/source.ts','server/app.ts','tsconfig.shared.json','tsconfig.json','package-lock.json',
+  const required=['deploy/sites.md','scripts/tools/release/notices.mjs','shared/analysis/bitstream/runner.ts','shared/media/containers/flv-demux.ts','src/media/source.ts','server/app.ts','tsconfig.shared.json','tsconfig.json','package-lock.json',
     'tsconfig.browser.json','tsconfig.server.json','scripts/pwa/worker.js','public/manifest.webmanifest','public/icon-maskable-512.png','public/icon-foreground.svg',
     'design/VoidPlayer.icon/icon.json','design/VoidPlayer.icon/Assets/Ocean.svg','design/VoidPlayer.icon/Assets/Play.svg'];
   const privateFiles=['.env','.run/data/library.sqlite','fixtures/video/private.mp4','artifacts/release.tar.gz','logs/report.json',

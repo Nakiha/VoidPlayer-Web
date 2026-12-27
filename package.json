@@ -14,7 +14,7 @@
     "serve": "node server/main.ts",
     "clean": "node scripts/clean.mjs",
     "dev:sites": "vite --mode sites --host 127.0.0.1",
-    "build:sites": "npm run i18n:check && npm run check:boundaries && npm run check:shared && npm run check:environments && node scripts/build-sites.mjs",
+    "build:sites": "npm run i18n:check && npm run check:boundaries && npm run check:shared && npm run check:environments && tsc --noEmit && node scripts/build-sites.mjs",
     "test:sites:browser": "node scripts/run-tests.mjs --alias test:sites:browser",
     "package:sites": "npm run build:sites && node scripts/package-sites.mjs",
     "dev:web": "vite --host 127.0.0.1",
@@ -95,9 +95,7 @@
     "test:uri:browser": "node scripts/run-tests.mjs --alias test:uri:browser"
   },
   "dependencies": {
-    "@messageformat/runtime": "3.0.3",
     "@peculiar/x509": "3.1.0",
-    "@phosphor-icons/core": "2.1.1",
     "jpeg-js": "0.4.4",
     "mediabunny": "1.65.1",
     "reflect-metadata": "0.2.2"
@@ -105,9 +103,11 @@
   "devDependencies": {
     "@messageformat/core": "3.4.1",
     "@messageformat/parser": "5.2.0",
-    "@types/node": "26.6.6",
+    "@messageformat/runtime": "3.0.3",
+    "@phosphor-icons/core": "2.1.1",
+    "@types/node": "24.19.5",
     "fake-indexeddb": "6.2.7",
-    "playwright": "^1.64.1",
+    "playwright": "1.64.1",
     "typescript": "7.0.2",
     "typescript-ast": "npm:typescript@5.9.3",
     "vite": "8.3.5"

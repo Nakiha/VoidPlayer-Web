@@ -64,5 +64,6 @@ GitHub Release 从 v2.3.0 起同时提供这套静态分发包。解压后以静
 使用 HTTPS 或 localhost 打开；也可以将项目绑定到自己的 Sites。分发包不携带现有公开站点的身份。
 
 打包校验前端版本、修订、Sites 构建回执、静态资源以及播放/分析 core 的 release lock、来源与逐文件哈希，并生成归档 SHA-256。
+`BUILD-SOURCES.md` 列出应用、两套 core 和上游源码的固定修订，`dist/licenses/javascript.txt` 收录前端依赖的许可证。
 `sites-release.json` 记录版本与文件哈希。发布汇总要求静态包与三平台程序包来自同一修订且携带相同的两套 core，缺少静态包时拒绝发布。
 发布前仍需在最终托管 URL 做实际验收；本地通过不代表 Sites 响应头或内嵌权限已经验证。

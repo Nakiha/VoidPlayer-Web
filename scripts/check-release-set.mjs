@@ -1,4 +1,5 @@
 // Aggregate only artifacts from one successful workflow run, never rebuild here.
+import { frontendPackages } from './tools/release/notices.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -48,6 +49,9 @@ export async function verifyReleaseSet(directory, identity, { bunVersion, coreSo
       for (const key of ['buildId', 'revision', 'sourceDigest']) assert.equal(receipt[key], frontend[key], `Sites receipt ${key}`);
       assert.deepEqual(JSON.parse(readChecked('.openai/hosting.json')), {static: {directory: 'dist'}}, 'portable Sites identity');
       assert.ok(readChecked('dist/index.html').length, 'Sites entrypoint');
+      assert.ok(readChecked('BUILD-SOURCES.md').toString().includes(identity.revision), 'Sites application source revision');
+      const notices = readChecked('dist/licenses/javascript.txt').toString();
+      for (const name of frontendPackages) assert.ok(notices.includes(name), 'Sites notice for ' + name);
     } else {
       const platform = manifest.target?.replace(/^bun-/, '');
       assert.ok(releasePlatforms.includes(platform) && !platforms.has(platform), 'supported platform, no duplicates');

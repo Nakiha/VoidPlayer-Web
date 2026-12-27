@@ -1,3 +1,4 @@
+import { javascriptNotices } from './scripts/tools/release/notices.mjs';
 import { FRONTEND_ENTRIES, FRONTEND_HTML_INPUTS } from './scripts/frontend-entries.mjs';
 import { isPlayerAsset, writePlayerWorker } from './scripts/pwa/build.mjs';
 import { prepareStaticAssets, verifyStaticAssets } from './scripts/static-assets.mjs';
@@ -142,7 +143,8 @@ export default defineConfig(({ mode }) => {
         { tag: 'script', attrs: { 'data-startup-preload': '' }, injectTo: 'head',
         children: `if(globalThis.isSecureContext&&location.pathname!=='/connection'){for(const href of ${JSON.stringify(urls)}){const link=document.createElement('link');link.rel='modulepreload';link.crossOrigin='anonymous';link.href=href;document.head.append(link);}}` }];
     } },
-    generateBundle(_options, bundle) {
+    async generateBundle(_options, bundle) {
+      this.emitFile({ type: 'asset', fileName: 'licenses/javascript.txt', source: await javascriptNotices(import.meta.dirname) });
       playerAssets = Object.keys(bundle).filter(isPlayerAsset);
     },
     async writeBundle() {

@@ -1,3 +1,4 @@
+import { javascriptNotices, sitesSources } from './tools/release/notices.mjs';
 import { access, readFile, writeFile, readdir, rm } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -22,14 +23,20 @@ for (const [name, schema, files, lockFile] of [
   ['voidplayer-analysis', 'voidplayer-analysis-build', analysisFiles, 'release-analysis.json'],
 ]) cores[name] = await verifyCoreArtifact(path.join(directory, 'dist/vendor', name),
   JSON.parse(await readFile(path.join(root, 'scripts', lockFile), 'utf8')), schema, files);
+const notices = await readFile(path.join(directory, 'dist/licenses/javascript.txt'), 'utf8');
+if (notices !== await javascriptNotices(root)) throw new Error('Sites license notices differ from the locked frontend');
+await writeFile(path.join(directory, 'BUILD-SOURCES.md'),
+  sitesSources(identity, cores['voidplayer-core'].source, cores['voidplayer-analysis'].source));
 const manifest = { schema: 'voidplayer-sites-release', version: 1, appVersion: identity.version, revision: identity.revision,
   dirty: identity.dirty, tag: identity.tag, decoder: {source: cores['voidplayer-core'].source},
   analysis: {source: cores['voidplayer-analysis'].source}, files: {} };
 await rm(path.join(directory, 'sites-release.json'), {force: true});
 async function hashFolder(folder, prefix = '') {
-  for (const entry of await readdir(folder, {withFileTypes: true})) {
+  const entries = await readdir(folder, { withFileTypes: true });
+  for (const entry of entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
     const name = prefix + entry.name, file = path.join(folder, entry.name);
     if (entry.isDirectory()) await hashFolder(file, name + '/');
+    else if (!entry.isFile()) throw new Error('Unexpected Sites archive entry: ' + name);
     else manifest.files[name] = createHash('sha256').update(await readFile(file)).digest('hex');
   }
 }

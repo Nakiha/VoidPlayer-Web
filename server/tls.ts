@@ -1,7 +1,4 @@
-import 'reflect-metadata';
-import { X509CertificateGenerator, BasicConstraintsExtension, KeyUsagesExtension, KeyUsageFlags,
-  ExtendedKeyUsageExtension, SubjectAlternativeNameExtension, SubjectKeyIdentifierExtension, AuthorityKeyIdentifierExtension } from '@peculiar/x509';
-import { X509Certificate, createPrivateKey, randomBytes, randomUUID, webcrypto } from 'node:crypto';
+import { X509Certificate, createPrivateKey, randomBytes, randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import { readFile, writeFile, mkdir, rename, link, rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -29,7 +26,6 @@ export function parseTls(value: unknown, base: string): TlsConfig | null {
   throw new Error('tls 请设置 hosts 地址列表，或同时设置 certFile 与 keyFile。');
 }
 
-const crypto = webcrypto as unknown as Crypto;
 const algorithm = { name: 'ECDSA', namedCurve: 'P-256' };
 const signingAlgorithm = { name: 'ECDSA', hash: 'SHA-256' };
 const day = 86400000;
@@ -59,6 +55,11 @@ export async function prepareTls(config: TlsConfig, dataDir: string) {
     checkPair(cert, key);
     return { cert, key, ca: undefined as string | undefined, caFile: undefined as string | undefined, fingerprint: new X509Certificate(cert).fingerprint256, hosts: [] as string[] };
   }
+  // Plain HTTP and deployments with an existing certificate don't issue certificates.
+  const { crypto } = globalThis;
+  await import('reflect-metadata');
+  const { X509CertificateGenerator, BasicConstraintsExtension, KeyUsagesExtension, KeyUsageFlags, ExtendedKeyUsageExtension,
+    SubjectAlternativeNameExtension, SubjectKeyIdentifierExtension, AuthorityKeyIdentifierExtension } = await import('@peculiar/x509');
   const hosts = [...new Set([...config.hosts.map(tlsHost), 'localhost', '127.0.0.1', '::1'])].sort();
   const directory = path.join(dataDir, 'tls');
   await mkdir(directory, { recursive: true, mode: 0o700 });

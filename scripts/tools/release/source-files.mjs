@@ -5,5 +5,5 @@ export function selectReleaseSources(files) {
     || file.startsWith('design/VoidPlayer.icon/')
     || /^public\/(?:manifest\.webmanifest|favicon\.(?:ico|svg)|icon-foreground\.svg|(?:apple-touch-icon|icon-(?:192|512|maskable-512))\.png)$/.test(file)
     || /^(src|shared|server|admin|scripts|test|docs|examples|locales|public\/licenses|\.github)\//.test(file)
-    || /^deploy\/(README\.md|standalone\.md|operations\.md|admin\.md|licenses\/[^/]+)$/.test(file));
+    || /^deploy\/(README\.md|standalone\.md|sites\.md|operations\.md|admin\.md|licenses\/[^/]+)$/.test(file));
 }

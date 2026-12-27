@@ -1,3 +1,4 @@
+import { getEventListeners } from 'node:events';
 import { summaryOf, packLegacy, validateSummaryPacket } from '../../shared/analysis/bitstream/products.ts';
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
@@ -764,7 +765,6 @@ const localTransportCases = [
 for (const { mode, failure } of localTransportCases) {
   test(`local analysis ${mode} ${failure} owns pending/timer/listeners without poisoning recovery`, async t => {
     const { BitstreamAnalysisService } = await import('../../src/analysis/bitstream/service.ts');
-    const { getEventListeners } = await import('node:events');
     const workerDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
     const locationDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'location');
   const originalFetch=globalThis.fetch;globalThis.fetch=async()=>new Response(JSON.stringify({buildId:'test'}));
