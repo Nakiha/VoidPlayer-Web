@@ -62,6 +62,35 @@ test('JS TS indexes stable decode ordinals, original PES clocks and opaque locat
   } finally { first.close(); }
 });
 
+test('validated TS playback reuses one framing pass and checks PES clocks from resident bytes', async () => {
+  const { bytes } = await fixture();
+  const reader = new RangeReader({ file: new Blob([bytes]) });
+  const read = reader.read.bind(reader), peek = reader.peek.bind(reader);
+  let headerReads = 0, cachedHeaders = 0, miss = false;
+  const source = new TsPacketSource({
+    size: reader.size, close: () => reader.close(),
+    read(offset, length) { if (length === 188) headerReads++; return read(offset, length); },
+    peek(offset, length) {
+      if (miss) return;
+      const block = peek(offset, length);
+      if (block) cachedHeaders++;
+      return block;
+    },
+  }, version, signal());
+  try {
+    const index = await source.open();
+    const inspected = await source.readPacket(20);
+    assert.equal(inspected.picture.singlePicture, true);
+    assert.equal(inspected.picture.vclNalUnits, 1);
+    assert.equal(inspected.bytes.length, index.packets[20].size);
+    assert.ok(cachedHeaders > 0);
+    assert.equal(headerReads, 0, 'a cache hit avoids a separate asynchronous header read');
+    miss = true;
+    assert.deepEqual(await source.readUnit(20), inspected.bytes);
+    assert.equal(headerReads, 1, 'uncached PES headers must still be verified');
+  } finally { source.close(); }
+});
+
 test('missing, renumbered and fake-complete cache records cannot mint exact AU identities', async () => {
   const {bytes,source}=await fixture(), original=source();
   try {

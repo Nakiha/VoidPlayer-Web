@@ -36,6 +36,7 @@ export class MatroskaPacketSource {
   private input:Input;private sink?:EncodedPacketSink;private closed=false;
   private cursor?:{au:number;packet:EncodedPacket};
   index?:MatroskaPacketIndex;nativeConfig?:VideoDecoderConfig;bytesRead=0;packetsRead=0;indexReused=false;
+  private configuration!: Uint8Array;
   private sets=new Map<number,Uint8Array>();private indexingBytes:number|undefined;
   private progress?: (p:{packets:number;scannedBytes:number;totalBytes:number;bytesRead:number})=>void;private scannedBytes=0;private lastProgress=-Infinity;
   private abort=()=>this.close();
@@ -55,23 +56,29 @@ export class MatroskaPacketSource {
     return bytes;}
   private picture(bytes:Uint8Array,codec:MatroskaPacketIndex['codec'],configuration:Uint8Array){
     if(codec==='av1')return {singlePicture:false,closedRandomAccess:av1ClosedAnchor(bytes),reason:'unsupported-av1-picture-identity'};
+    let framing: ReturnType<typeof nalRanges> | undefined, vclNalUnits: number | undefined;
+    if (codec === 'h264' || codec === 'hevc') {
+      try { framing = nalRanges(codec, configuration, bytes); }
+      catch { throw new MediaOpenError('container', 'Invalid Matroska picture: truncated-nal'); }
+    }
     const evidence:ReturnType<typeof inspectPacketPicture>=codec==='ffv1'?(()=>{
       // FFV1 initializes its range decoder at range=0xff00 and state=128;
       // the first symbol is key_frame (FFmpeg ffv1dec.c/read_header).
       if(bytes.length<2)throw new MediaOpenError('container','Truncated FFV1 frame');
       const low=bytes[0]*256+bytes[1];if(low>=0xff00)throw new MediaOpenError('container','Invalid FFV1 range decoder start');
       return {singlePicture:true,closedRandomAccess:low>=0x7f80};
-    })():inspectPacketPicture(codec,configuration,bytes);
+    })():inspectPacketPicture(codec,configuration,bytes, count => { vclNalUnits = count; }, framing);
     if(!evidence.singlePicture){if(evidence.reason?.startsWith('unsupported-'))throw new TsCombinationNotMigrated(`Matroska picture layout: ${evidence.reason}`);throw new MediaOpenError('container',`Invalid Matroska picture: ${evidence.reason}`);}
-    if(codec==='h264'||codec==='hevc')for(const nal of nalRanges(codec,configuration,bytes)){
+    if (framing) for (const nal of framing) {
       const data=bytes.subarray(nal.offset,nal.offset+nal.size),type=codec==='h264'?data[0]&31:data[0]>>1&63;
       if(!(codec==='h264'?[7,8]:[32,33,34]).includes(type))continue;
       if(!this.sets.has(type)||!equal(this.sets.get(type)!,data))throw new TsCombinationNotMigrated('Matroska in-band configuration changes require separate admission');
     }
-    return evidence;
+    return { ...evidence, vclNalUnits };
   }
   private directPlayback = false;
   private configurationSets(codec:string,description:Uint8Array){
+    this.configuration = description;
     if(codec!=='h264'&&codec!=='hevc')return;let at=codec==='h264'?6:23;
     const read=(length:number)=>{if(at+length>description.length)throw new MediaOpenError('container','Truncated Matroska configuration');const result=description.subarray(at,at+length);at+=length;return result;};
     const add=(type:number,count:number)=>{for(let i=0;i<count;i++){const n=read(2),data=read(n[0]*256+n[1]);if(codec==='h264'&&(!data.length||data[0]&128||(data[0]&31)!==type))throw new MediaOpenError('container','Invalid Matroska AVC parameter set');if(this.sets.has(type))throw new TsCombinationNotMigrated('Multiple Matroska parameter sets require separate admission');this.sets.set(type,data.slice());}};
@@ -132,18 +139,19 @@ export class MatroskaPacketSource {
       this.cursor={au:0,packet:first};progress?.({packets:packets.length,scannedBytes:this.reader.size,totalBytes:this.reader.size,bytesRead:this.bytesRead});return this.index;
     }catch(error){this.close();this.signal.throwIfAborted();throw error;}finally{this.indexingBytes=undefined;this.progress=undefined;}
   }
-  async readUnit(au:number){this.check();const target=this.index?.packets[au];if(!target||!Number.isSafeInteger(au)||au<0)throw new MediaOpenError('input','Matroska AU ordinal out of bounds');
+  async readUnit(au: number) { return (await this.readPacket(au)).bytes; }
+  async readPacket(au:number){this.check();const target=this.index?.packets[au];if(!target||!Number.isSafeInteger(au)||au<0)throw new MediaOpenError('input','Matroska AU ordinal out of bounds');
     if (this.directPlayback) {
       const bytes = await this.read(target.payloadOffset, target.size);
-      const picture = this.picture(bytes, this.index!.codec, Uint8Array.from(this.index!.configuration));
+      const picture = this.picture(bytes, this.index!.codec, this.configuration);
       if (target.key && !picture.closedRandomAccess) throw new MediaOpenError('container', 'Matroska key does not prove safe anchor');
       this.packetsRead++;
-      return bytes;
+      return { bytes, picture };
     }
     const packet=this.cursor?.au===au?this.cursor.packet:this.cursor?.au===au-1?await this.sink!.getNextPacket(this.cursor.packet):await this.sink!.getPacket(target.timestamp);this.check();this.packetsRead++;
     if(!packet||packet.sequenceNumber!==target.locator||packet.byteLength!==target.size||Math.round(packet.timestamp*1e6)!==target.ptsUs)throw new MediaOpenError('container','Matroska packet/index identity mismatch');
-    const picture=this.picture(packet.data,this.index!.codec,Uint8Array.from(this.index!.configuration));if(target.key&&!picture.closedRandomAccess)throw new MediaOpenError('container','Matroska key does not prove safe anchor');
-    this.cursor={au,packet};return packet.data;
+    const picture=this.picture(packet.data,this.index!.codec,this.configuration);if(target.key&&!picture.closedRandomAccess)throw new MediaOpenError('container','Matroska key does not prove safe anchor');
+    this.cursor={au,packet};return { bytes: packet.data, picture };
   }
   close(){if(this.closed)return;this.closed=true;this.signal.removeEventListener('abort',this.abort);this.cursor=undefined;this.sink=undefined;this.index=undefined;try{this.input.dispose();}finally{this.reader.close();}}
 }

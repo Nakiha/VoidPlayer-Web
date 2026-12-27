@@ -1,4 +1,5 @@
 import { annexBTime } from '../../../shared/media/indexing/annex-b-index.ts';
+import type { ReadPacket } from '../policy/packet-threads.ts';
 import { hasLightPlaybackCadence, preparePacketThreads } from '../policy/packet-threads.ts';
 import type { DecodeThreads } from '../policy/wasm-threads.ts';
 import { RangeReader, type RandomAccessInput } from '../../../shared/media/io/range-reader.ts';
@@ -339,7 +340,14 @@ export class JsContainerEngine {
   /** Untrusted when serialized across runtimes; recipients must verify/rebuild. */
   get packetIndex() { return this.document; }
   private check() { if (this.closed) throw new MediaOpenError('input', 'JS TS engine is closed'); }
-  private makeTimeline(decoder: PacketDecoder, read = (packet: PacketDecodeIndex['packets'][number]) => this.source!.readUnit(packet.sequenceNumber!)) {
+  private readPacket: ReadPacket = packet => {
+    const source = this.source!, au = packet.sequenceNumber!;
+    // Preserve existing codec admission. In particular, FFV1 key evidence
+    // does not confer picture identity for bitstream products.
+    if (source instanceof AnnexBPacketSource || this.index!.codec === 'ffv1') return source.readUnit(au);
+    return source.readPacket(au);
+  };
+  private makeTimeline(decoder: PacketDecoder, read = this.readPacket) {
     if (this.closed) { decoder.close(); this.check(); }
     return new PacketTimeline(this.index!, decoder, read,
       true, () => !this.closed && (this.indexComplete || this.format === 'annexb'),
@@ -364,12 +372,8 @@ export class JsContainerEngine {
       cached=await loadServerJsIndex(this.input.url,this.sourceVersion,this.reader.size,this.format,this.controller.signal,onIndexProgress,this.input.library);
       if(cached)this.indexOrigin='server';
     }
-    const sourceReader={size:this.reader.size,read:async(at:number,length:number)=>{
-      const bytes=await this.reader.read(at,length);
-      return bytes;
-    },close:()=>this.reader.close()};
     const Source = this.format === 'ts' ? TsContainerPacketSource : this.format === 'matroska' ? MatroskaPacketSource : AnnexBPacketSource;
-    this.source = new Source(sourceReader, this.sourceVersion, this.controller.signal);
+    this.source = new Source(this.reader, this.sourceVersion, this.controller.signal);
     this.document = await this.source!.open(cached,onIndexProgress,libraryPlayback);
     this.indexPacketsScanned=this.source!.packetsRead;
     this.check();
@@ -383,7 +387,7 @@ export class JsContainerEngine {
       onProgress?.('index');
       if (!this.track) await this.preparePlayback(onIndexProgress);
       const index = this.index!;
-      const plan = await preparePacketThreads(index, this.indexComplete, threads, p => this.source!.readUnit(p.sequenceNumber!));
+      const plan = await preparePacketThreads(index, this.indexComplete, threads, this.readPacket);
       this.singleSliceLayout = plan.singleSliceLayout;
       onProgress?.('decoder');
       let native:PacketDecoder|null=null;

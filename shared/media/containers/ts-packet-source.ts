@@ -21,6 +21,8 @@ export type { TsPacketIndex, TsPacketRecord, TsPlaybackPrefix } from '../indexin
 export interface TsPacketReader {
   readonly size: number;
   read(offset: number, length: number): Promise<Uint8Array>;
+  /** If present, observe the exact same versioned block cache as read(). */
+  peek?(offset: number, length: number): Uint8Array | undefined;
   close(): void;
 }
 // A document's own flags/checksum cannot prove AU completeness. Only this
@@ -89,6 +91,7 @@ export class TsPacketSource {
   private closed = false;
   private cursor?: { au: number; packet: EncodedPacket };
   private sets = new Map<number, Uint8Array>();
+  private configuration!: Uint8Array;
   private codec: 'h264' | 'hevc' = 'h264';
   private exactPictureMapping=true;
   index?: TsPacketIndex;
@@ -140,11 +143,14 @@ export class TsPacketSource {
     }
     this.publishProgress(); return bytes;
   }
-  private validatePicture(bytes: Uint8Array, configuration: Uint8Array) {
+  private validatePicture(bytes: Uint8Array, configuration: Uint8Array, framing?: ReturnType<typeof nalRanges>) {
     if (!isAnnexB(bytes)) fail('expected Annex-B access unit');
-    let evidence = inspectPacketPicture(this.codec, configuration, bytes);
+    let vclNalUnits: number | undefined;
+    try { framing ??= nalRanges(this.codec, configuration, bytes); }
+    catch { return fail('unverified picture layout: truncated-nal'); }
+    let evidence = inspectPacketPicture(this.codec, configuration, bytes, count => { vclNalUnits = count; }, framing);
     if (!evidence.singlePicture) {
-      const slices=this.codec==='h264'?nalRanges(this.codec,configuration,bytes).filter(n=>[1,5].includes(bytes[n.offset]&31)):[];
+      const slices=this.codec==='h264'?framing.filter(n=>[1,5].includes(bytes[n.offset]&31)):[];
       // Preserve the former TS playback capability. Multiple slices in one
       // demuxed packet are decoder input, not proof of one exact picture.
       // Require one first slice and homogeneous IDR/non-IDR coding before
@@ -157,14 +163,14 @@ export class TsPacketSource {
       }else fail(`unverified picture layout: ${evidence.reason}`);
     }
     let irap = false;
-    for (const nal of nalRanges(this.codec, configuration, bytes)) {
-      const data = bytes.subarray(nal.offset, nal.offset + nal.size), type = this.codec==='h264' ? data[0] & 31 : (data[0] >> 1) & 63;
+    for (const nal of framing) {
+      const header = bytes[nal.offset], type = this.codec === 'h264' ? header & 31 : (header >> 1) & 63;
       if (this.codec === 'hevc' && type >= 16 && type <= 23) irap = true;
       if (!(this.codec==='h264'?[7,8]:[32,33,34]).includes(type)) continue;
-      const stored = this.sets.get(type);
+      const data = bytes.subarray(nal.offset, nal.offset + nal.size), stored = this.sets.get(type);
       if (!stored || !equal(stored, data)) throw new TsCombinationNotMigrated('parameter-set changes are outside static admission');
     }
-    return { ...evidence, irap };
+    return { ...evidence, vclNalUnits, irap };
   }
   /** Seeking has its own cursor. It can never pull the forward-only scanner
    * ahead, or count playback IO against the index budget. */
@@ -192,10 +198,13 @@ export class TsPacketSource {
     const first = await sink.getFirstPacket(); this.check();
     if (!first || !isAnnexB(first.data)) fail('missing Annex-B first packet');
     if (first.byteLength > 32*1024*1024) throw new MediaOpenError('resource', 'JS TS: access-unit size budget exceeded');
-    for (const nal of nalRanges(this.codec, new Uint8Array([0, 0, 1]), first.data)) {
-      const data = first.data.subarray(nal.offset, nal.offset + nal.size), type = this.codec==='h264' ? data[0] & 31 : (data[0] >> 1) & 63;
+    const framing = nalRanges(this.codec, new Uint8Array([0, 0, 1]), first.data);
+    for (const nal of framing) {
+      const header = first.data[nal.offset], type = this.codec === 'h264' ? header & 31 : (header >> 1) & 63;
       if (!(this.codec==='h264'?[7,8]:[32,33,34]).includes(type)) continue;
       if (this.sets.has(type)) throw new TsCombinationNotMigrated('multiple parameter sets are outside initial admission');
+      if (nal.size > 4096) fail('configuration budget exceeded');
+      const data = first.data.subarray(nal.offset, nal.offset + nal.size);
       if (this.codec==='h264' && type === 7 && parseAvcSps(data).interlaced) this.exactPictureMapping=false;
       this.sets.set(type, data.slice());
     }
@@ -204,7 +213,8 @@ export class TsPacketSource {
     const configuration = Uint8Array.from(setTypes.flatMap(type=>[0,0,0,1,...this.sets.get(type)!]));
     if (configuration.length > 4096) fail('configuration budget exceeded');
     if(this.codec==='hevc')try{new HevcPictureOrder(configuration);if(hevcFieldPictures(configuration))throw new UnsupportedHevcPictureStructure('HEVC field pictures require separate admission');}catch(error){if(error instanceof UnsupportedHevcPictureStructure)throw new TsCombinationNotMigrated(error.message);fail('invalid progressive HEVC configuration');}
-    const firstPicture = this.validatePicture(first.data, configuration);
+    this.configuration = configuration;
+    const firstPicture = this.validatePicture(first.data, configuration, framing);
     if (!firstPicture.closedRandomAccess) fail('first picture must prove IDR');
     return { track, sink, first, configuration, firstPicture };
   }
@@ -330,7 +340,8 @@ export class TsPacketSource {
       this.scanning = undefined;
     }
   }
-  async readUnit(au: number): Promise<Uint8Array> {
+  async readUnit(au: number) { return (await this.readPacket(au)).bytes; }
+  async readPacket(au: number) {
     try {
     this.check();
     const index = this.index ?? this.playbackPrefix;
@@ -359,16 +370,18 @@ export class TsPacketSource {
     // length and timestamp equality, not nearest-PTS association.
     if (!packet || packet.sequenceNumber !== target.locator || packet.byteLength !== target.size || Math.round(packet.timestamp * 1e6) !== target.ptsUs) fail('packet/index identity mismatch');
     if (target.pesOffset !== null) {
-      const header = await this.read(target.pesOffset, 188), video = new TsVideoTransport();
+      const header = this.reader.peek?.(target.pesOffset, 188) ?? await this.read(target.pesOffset, 188);
+      if (header.length !== 188) fail('short transport read');
+      const video = new TsVideoTransport();
       const offset = video.payload(header, 0, index!.pid);
       if (offset === undefined || !(header[1] & 64)) fail('missing indexed PES start');
       const actual = video.clock(header.subarray(offset));
       if (actual.pts !== target.timing.pts || actual.dts !== target.timing.dts) fail('cached PES clock identity mismatch');
     }
-    const evidence = this.validatePicture(packet.data, Uint8Array.from(index!.configuration));
+    const evidence = this.validatePicture(packet.data, this.configuration);
     if (target.key && !evidence.closedRandomAccess) fail('container key does not prove a closed IDR anchor');
     this.cursor = { au, packet };
-    return packet.data;
+    return { bytes: packet.data, picture: evidence };
     } catch(error) {this.signal.throwIfAborted();throw error;}
   }
   close() { if (this.closed) return; this.closed = true; this.signal.removeEventListener('abort', this.abort); this.cursor = undefined; this.index = undefined; this.playbackPrefix = undefined; this.nativeConfig = undefined; this.sink = undefined; this.sets.clear(); this.first = undefined; try { this.scanning?.dispose(); this.input?.dispose(); } finally { this.reader.close(); } }

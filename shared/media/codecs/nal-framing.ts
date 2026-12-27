@@ -13,15 +13,31 @@ export function nalRanges(codec: string, description: Uint8Array, bytes: Uint8Ar
     output.push({offset, size});
   };
   if (['h264', 'hevc', 'vvc'].includes(codec) && isAnnexB(description)) {
-    const prefix = (i: number) => bytes[i] === 0 && bytes[i+1] === 0 ? bytes[i+2] === 1 ? 3 : bytes[i+2] === 0 && bytes[i+3] === 1 ? 4 : 0 : 0;
-    let at = 0;
-    while (at < bytes.length && !prefix(at)) { if (bytes[at++]) throw new Error('Invalid Annex-B prefix'); }
-    if (at === bytes.length) throw new Error('Missing Annex-B NAL');
-    while (at < bytes.length) {
-      const start = at + prefix(at); let end = start;
-      while (end < bytes.length && !prefix(end)) end++;
-      let last = end; while (last > start && bytes[last-1] === 0) last--;
-      add(start, last-start); at = end;
+    let one = 0;
+    while (one < bytes.length && bytes[one] === 0) one++;
+    if (one === bytes.length) throw new Error('Missing Annex-B NAL');
+    if (one < 2 || bytes[one] !== 1) throw new Error('Invalid Annex-B prefix');
+    for (;;) {
+      const start = one + 1;
+      // A prefix ends with 01 after two or more zero bytes. Search in native
+      // code, then trim any leading_zero_8bits or trailing_zero_8bits.
+      one = bytes.indexOf(1, start + 2);
+      let hits = 0;
+      while (one >= 0 && (bytes[one - 1] !== 0 || bytes[one - 2] !== 0)) {
+        if (++hits === 16 && one - start < 256) {
+          // Avoid a native call per byte for dense 0x01 payloads.
+          for (one++; one < bytes.length; one++) {
+            if (bytes[one] === 1 && bytes[one - 1] === 0 && bytes[one - 2] === 0) break;
+          }
+          if (one === bytes.length) one = -1;
+          break;
+        }
+        one = bytes.indexOf(1, one + 1);
+      }
+      let end = one < 0 ? bytes.length : one - 2;
+      while (end > start && bytes[end - 1] === 0) end--;
+      add(start, end - start);
+      if (one < 0) break;
     }
   } else {
     const lengthSize = ((description[codec === 'h264' ? 4 : codec === 'hevc' ? 21 : 0] ?? 0) & 3) + 1;

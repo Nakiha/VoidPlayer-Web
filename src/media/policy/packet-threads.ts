@@ -1,9 +1,10 @@
 import { configuredPicturePixels, readCodingFeatures } from '../../../shared/media/codecs/coding-features.ts';
+import type { InspectedPacket } from '../../../shared/media/codecs/packet-picture.ts';
 import { inspectPacketPicture } from '../../../shared/media/codecs/packet-picture.ts';
 import type { PacketDecodeIndex, PacketDecodePacket } from '../../../shared/media/indexing/packet-decode-index.ts';
 import { lightPlaybackThreads, type DecodeThreads } from './wasm-threads.ts';
 
-type ReadPacket = (packet: PacketDecodePacket) => Promise<Uint8Array>;
+export type ReadPacket = (packet: PacketDecodePacket) => Promise<Uint8Array | InspectedPacket>;
 
 export function hasLightPlaybackCadence(index: PacketDecodeIndex) {
   // Millisecond containers quantize 30 fps to 33 or 34 ms. Check presentation
@@ -25,13 +26,16 @@ export async function preparePacketThreads(index: PacketDecodeIndex, complete: b
   if (complete && !hasLightPlaybackCadence(index)) return normal;
   const first = index.packets[0];
   if (!first.key || (first.configuration ?? 0) !== 0 || first.size > 1024 * 1024) return normal;
-  let bytes: Uint8Array | undefined = await read(first);
+  let primed: Uint8Array | InspectedPacket | undefined = await read(first);
   let slices = 0;
-  const picture = inspectPacketPicture(index.codec, description, bytes, count => { slices = count; });
+  const picture = primed instanceof Uint8Array
+    ? inspectPacketPicture(index.codec, description, primed, count => { slices = count; })
+    : primed.picture;
+  slices = picture.vclNalUnits ?? slices;
   // Hand the already-read AU to the timeline, including when the probe rules out a cap.
   const readPrimed: ReadPacket = packet => {
-    const cached = bytes;
-    bytes = undefined;
+    const cached = primed;
+    primed = undefined;
     return packet === first && cached ? Promise.resolve(cached) : read(packet);
   };
   const singleSliceLayout = picture.singlePicture && slices === 1;

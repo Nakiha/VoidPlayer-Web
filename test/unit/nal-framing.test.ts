@@ -25,6 +25,15 @@ test('HEVC Annex-B rejects short NALs, mixed picture evidence and nonzero layers
 });
 
 
+test('mixed Annex-B prefixes skip escaped bytes and retain exact offsets across padding', () => {
+  const payload = Uint8Array.of(0, 0, 1, 0x65, 0x80, 0, 0, 3, 1, 0x41, 0, 0, 0, 0, 1, 0x06, 1, 2, 0, 0);
+  assert.deepEqual(nalRanges('h264', annex, payload), [{ offset: 3, size: 7 }, { offset: 15, size: 3 }]);
+  assert.throws(() => nalRanges('h264', annex, Uint8Array.of(0, 0, 1, 0, 0, 1)), /NAL size/);
+  assert.throws(() => nalRanges('h264', annex, Uint8Array.of(0, 0, 1, 5, 0, 0, 1)), /NAL size/);
+  assert.throws(() => nalRanges('h264', annex, Uint8Array.of(0, 0, 2, 0, 0, 1, 5)), /prefix/);
+  assert.throws(() => nalRanges('h264', annex, new Uint8Array(40)), /Missing/);
+});
+
 test('legal leading_zero_8bits keep Annex-B framing and exact picture evidence',()=>{
   for(const codec of ['h264','hevc']){
     const nal=codec==='hevc'?[38,1,128]:[0x65,128];

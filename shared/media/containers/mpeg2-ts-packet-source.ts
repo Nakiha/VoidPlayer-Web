@@ -156,7 +156,22 @@ export class TsContainerPacketSource {
     this.progress(this.scanProgress);
   }
   private reader:TsPacketReader;private version:string;private signal:AbortSignal;
-  constructor(reader:TsPacketReader,version:string,signal:AbortSignal){let released=false;this.reader={size:reader.size,read:async(at,n)=>{const bytes=await abortableWait(reader.read(at,n),signal);this.readBytes+=bytes.length;this.scanned=Math.max(this.scanned,at+bytes.length);this.publish();return bytes;},close(){if(!released){released=true;reader.close();}}};this.version=version;this.signal=signal;}
+  constructor(reader: TsPacketReader, version: string, signal: AbortSignal) {
+    let released = false;
+    this.reader = {
+      size: reader.size, peek: reader.peek?.bind(reader),
+      read: async (at, n) => {
+        const bytes = await abortableWait(reader.read(at, n), signal);
+        this.readBytes += bytes.length;
+        this.scanned = Math.max(this.scanned, at + bytes.length);
+        this.publish();
+        return bytes;
+      },
+      close() { if (!released) { released = true; reader.close(); } },
+    };
+    this.version = version;
+    this.signal = signal;
+  }
   get nativeConfig(){return this.source?.nativeConfig;}
   get packetsRead(){return this.source?.packetsRead??0;}
   get bytesRead(){return this.readBytes;}
@@ -201,7 +216,7 @@ export class TsContainerPacketSource {
       }
       const limit = !recovery && trusted?.transportLimit || this.reader.size;
       const reader: TsPacketReader = {
-        size: limit,
+        size: limit, peek: this.reader.peek,
         read: head ? withTsHead(this.reader.read, head) : this.reader.read,
         close: () => this.reader.close(),
       };
@@ -232,6 +247,15 @@ export class TsContainerPacketSource {
       throw e;
     } finally { this.progress = undefined; }
   }
-  readUnit(au:number){if(!this.source||au>=(this.index?.packets.length??this.serverPrefix?.packets.length??this.publishedPackets))throw new MediaOpenError('container','TS AU outside playable prefix');return this.source.readUnit(au);}
+  private active(au: number) {
+    if (!this.source || au >= (this.index?.packets.length ?? this.serverPrefix?.packets.length ?? this.publishedPackets))
+      throw new MediaOpenError('container', 'TS AU outside playable prefix');
+    return this.source;
+  }
+  readUnit(au: number) { return this.active(au).readUnit(au); }
+  readPacket(au: number) {
+    const source = this.active(au);
+    return source instanceof TsPacketSource ? source.readPacket(au) : source.readUnit(au);
+  }
   close(){if(this.closed)return;this.closed=true;this.index=undefined;this.serverPrefix=undefined;if(this.source)this.source.close();else this.reader.close();}
 }

@@ -1,3 +1,4 @@
+import type { ReadPacket } from '../policy/packet-threads.ts';
 import type { CodingFeatures } from '../../../shared/media/codecs/coding-features.ts';
 import type { PacketDecoder, PacketFrame } from './flv-decoder.ts';
 import type { PacketDecodeIndex, PacketDecodePacket } from '../../../shared/media/indexing/packet-decode-index.ts';
@@ -40,11 +41,11 @@ export class PacketTimeline {
   }
   index:PacketDecodeIndex;
   readonly decoder:PacketDecoder;
-  readonly read:(packet:PacketDecodePacket)=>Promise<Uint8Array>;
+  readonly read: ReadPacket;
   private identifyPictures:boolean;
   private identityStable:()=>boolean;
   private pictureStream:string;
-  constructor(index:PacketDecodeIndex,decoder:PacketDecoder,read:(packet:PacketDecodePacket)=>Promise<Uint8Array>,identifyPictures=false,identityStable:()=>boolean=()=>true,pictureStream='video'){this.pictureStream=pictureStream;this.identityStable=identityStable;this.identifyPictures=identifyPictures;this.index=index;this.decoder=decoder;this.read=read;}
+  constructor(index:PacketDecodeIndex,decoder:PacketDecoder,read: ReadPacket,identifyPictures=false,identityStable:()=>boolean=()=>true,pictureStream='video'){this.pictureStream=pictureStream;this.identityStable=identityStable;this.identifyPictures=identifyPictures;this.index=index;this.decoder=decoder;this.read=read;}
   replaceIndex(index:PacketDecodeIndex){this.index=index;this.pending?.frame?.close();this.pending=null;this.started=false;this.deliveredPts=null;}
   private async configure(id:number){
     if(id!==this.configuration){
@@ -126,7 +127,8 @@ export class PacketTimeline {
       if((this.index.codec==='hevc'||this.index.codec==='vvc'||this.index.codec==='mpeg2video'||this.index.packets[this.anchorIndex()].discontinuity)&&packet.pts<this.index.packets[this.anchorIndex()].pts){this.cursor++;continue;}
       const measureInput = this.decoder.recordInputWait || this.index.codec === 'vvc' || this.decoder.hardwareAcceleration === 'prefer-hardware';
       const readStarted = measureInput ? performance.now() : 0;
-      const bytes=await this.read(packet);
+      const input = await this.read(packet);
+      const bytes = input instanceof Uint8Array ? input : input.bytes;
       if (measureInput) {
         const waited = performance.now() - readStarted;
         this.inputWaitMs += waited;
@@ -137,7 +139,10 @@ export class PacketTimeline {
         const observeVcl = this.cursor === 0 && !this.firstPacket ? (vclNalUnits: number) => {
           this.firstPacket = { sourcePtsUs: packet.pts, configuration: this.configuration, vclNalUnits };
         } : undefined;
-        const evidence=inspectPacketPicture(this.index.codec,this.index.configurations?.[this.configuration]??this.index.description,bytes,observeVcl);
+        const evidence = input instanceof Uint8Array
+          ? inspectPacketPicture(this.index.codec, this.index.configurations?.[this.configuration] ?? this.index.description, bytes, observeVcl)
+          : input.picture;
+        if (evidence.vclNalUnits) observeVcl?.(evidence.vclNalUnits);
         let lo=0,hi=this.index.order.length;
         while(lo<hi){const m=(lo+hi)>>>1;if(this.index.packets[this.index.order[m]].pts<packet.pts)lo=m+1;else hi=m;}const position=lo;
         const unique=position>=0 && (position===0||this.index.packets[this.index.order[position-1]].pts!==packet.pts) && (position+1===this.index.order.length||this.index.packets[this.index.order[position+1]].pts!==packet.pts);
