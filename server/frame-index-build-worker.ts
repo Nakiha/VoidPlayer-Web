@@ -4,7 +4,7 @@ import {TsCombinationNotMigrated} from '../shared/media/containers/ts-packet-sou
 import { parentPort, workerData } from 'node:worker_threads';
 import { openIndexDatabase } from './sqlite.ts';
 import { prepareFrameIndex, FrameIndexStore } from './frame-index-store.ts';
-import { encodeBase64 } from '../shared/media/indexing/ffmpeg-index-cache.ts';
+import { encodeBase64 } from '../shared/utils/base64.ts';
 import { AdminError } from './admin-error.ts';
 import { buildFlvIndexDocument } from './flv-index-builder.ts';
 import { buildFfmpegIndexDocument, hasServerIndexCore } from './frame-index-builder.ts';

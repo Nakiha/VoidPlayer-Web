@@ -1,3 +1,4 @@
+import { encodeBase64 } from '../shared/utils/base64.ts';
 import { MP4_PLAYBACK_INDEX_BYTES, parseMp4Playback } from '../shared/media/indexing/mp4-playback-index.ts';
 import { preparePacketStorage, packetStorage, restorePacketDocument, invalidPackets } from './committed-packet-storage.ts';
 import { flvCommittedHeader, tsCommittedHeader, COMMITTED_HEADER_BYTES } from '../shared/media/indexing/committed-index-header.ts';
@@ -10,7 +11,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { AdminError } from './admin-error.ts';
 import { FLV_INDEX_BYTES, FLV_INDEX_SCHEMA, parseFlvIndex, serializeFlvIndex } from '../shared/media/indexing/flv-index-cache.ts';
 import type { FlvIndexDocument } from '../shared/media/indexing/flv-index-cache.ts';
-import { FFMPEG_INDEX_BYTES, FFMPEG_INDEX_RECORD_BYTES, FFMPEG_INDEX_RECORD_LIMIT, encodeBase64, parseFfmpegIndex, lastFfmpegPts, FFMPEG_NO_TIMESTAMP } from '../shared/media/indexing/ffmpeg-index-cache.ts';
+import { FFMPEG_INDEX_BYTES, FFMPEG_INDEX_RECORD_BYTES, FFMPEG_INDEX_RECORD_LIMIT, parseFfmpegIndex, lastFfmpegPts, FFMPEG_NO_TIMESTAMP } from '../shared/media/indexing/ffmpeg-index-cache.ts';
 import { MP4_PLAYBACK_MEDIA_INDEX_IDENTITY, FLV_MEDIA_INDEX_IDENTITY, isJsPacketIndexKind, jsPacketIndexIdentity } from '../shared/media/indexing/media-index-identity.ts';
 import type { MediaIndexIdentity, MediaIndexKind } from '../shared/media/indexing/media-index-identity.ts';
 import { validFfmpegRecovery } from '../shared/media/indexing/index-integrity.ts';
@@ -174,9 +175,9 @@ export class FrameIndexStore {
             const totalRecords = parsed.records.byteLength / FFMPEG_INDEX_RECORD_BYTES;
             for (let start = 0, seq = 0; start < totalRecords; start += chunkRecords, seq++) {
               const end = Math.min(totalRecords, start + chunkRecords);
-              const part = parsed.records.subarray(start * FFMPEG_INDEX_RECORD_BYTES, end * FFMPEG_INDEX_RECORD_BYTES);
+              const payload = encodeBase64(parsed.records.subarray(start * FFMPEG_INDEX_RECORD_BYTES, end * FFMPEG_INDEX_RECORD_BYTES));
               this.db.prepare('INSERT INTO media_index_batches(media_id,media_version,kind,stream_key,schema_version,indexer_build,seq,payload,bytes,frames,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
-                .run(id, version, ...identityArgs(identity), seq, encodeBase64(part), Buffer.byteLength(encodeBase64(part)), end - start, now);
+                .run(id, version, ...identityArgs(identity), seq, payload, payload.length, end - start, now);
             }
             const storedBytes = Number(this.db.prepare('SELECT coalesce(sum(bytes),0) AS bytes FROM media_index_batches WHERE media_id=? AND media_version=? AND ' + identityWhere).get(id, version, ...identityArgs(identity))!.bytes);
             this.db.prepare('UPDATE media_index_manifests SET last_seq=?,bytes=? WHERE media_id=? AND media_version=? AND ' + identityWhere)

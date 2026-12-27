@@ -1,5 +1,5 @@
 import type { PlaybackWasmCore } from '../../wasm/playback-core.ts';
-import {encodeBase64} from './ffmpeg-index-cache.ts';
+import { encodeBase64 } from '../../utils/base64.ts';
 import type {FfmpegIndexMetadata} from './ffmpeg-index-cache.ts';
 /** In-band NAL bytes captured during the existing metadata scan. Prefixes are
  * normalized to Annex-B; this is explicitly not a container avcC record. */

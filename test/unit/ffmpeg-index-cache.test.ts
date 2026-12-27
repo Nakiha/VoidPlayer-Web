@@ -1,7 +1,20 @@
+import { encodeBase64, decodeBase64 } from '../../shared/utils/base64.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ffmpegRecordTiming, fillFrameTimes } from '../../src/media/indexing/ffmpeg-timing.ts';
 import { FFMPEG_NO_TIMESTAMP, parseFfmpegIndex, serializeFfmpegIndex } from '../../shared/media/indexing/ffmpeg-index-cache.ts';
+
+test('portable Base64 matches the host across unaligned buffers, chunk boundaries and all padding widths', () => {
+  const bytes = Uint8Array.from({ length: 74000 }, (_, i) => (i * 53) & 255);
+  for (const size of [0, 1, 2, 3, 24575, 24576, 24577, 73730]) {
+    const part = bytes.subarray(5, 5 + size);
+    const encoded = Buffer.from(part).toString('base64');
+    assert.equal(encodeBase64(part), encoded);
+    assert.deepEqual(decodeBase64(encoded, part.length), part);
+    assert.equal(decodeBase64(encoded, part.length + 1), null);
+  }
+  for (const bad of [undefined, 1, 'A', 'AA=A', 'A===', 'A1==AD==', 'a\nAA', 'aézz', '__--']) assert.equal(decodeBase64(bad), null);
+});
 
 const metadata = {
   size: 1024, codec: 'mpeg2video', timeBaseNum: 1, timeBaseDen: 90000,

@@ -1,5 +1,5 @@
 import {isPredictionProduct, predictionStride} from '../shared/analysis/bitstream/predictions.ts';
-import {encodeBase64} from '../shared/media/indexing/ffmpeg-index-cache.ts';
+import { encodeBase64 } from '../shared/utils/base64.ts';
 import { localOnly } from './services/build-profile.ts';
 import { frameIndexTools } from './services/frame-index.ts';
 import { ANNOTATION_COORD_LIMIT } from '../shared/review/annotation.ts';

@@ -1,3 +1,4 @@
+import { encodeBase64 } from '../utils/base64.ts';
 import { emptyUriState, packUriState, unpackUriState, parseUriState, URI_MAX_BYTES } from './uri-state.ts';
 import type { UriState } from './uri-state.ts';
 import type { WorkspaceLayout } from './workspace-file.ts';
@@ -269,9 +270,7 @@ export function unpackBinaryUriState(bytes: Uint8Array): UriState {
 /** Small in-app links use the same binary envelope; the share service additionally compresses it. */
 export function createShareUrl(value: UriState, base: string): URL {
   const bytes = packBinaryUriState(value);
-  let binary = '';
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  const token = '2.n.' + btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+  const token = '2.n.' + encodeBase64(bytes).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
   if (token.length > 16384) throw new Error('分享链接过大。');
   const url = new URL('/', base); url.searchParams.set('s', token); return url;
 }

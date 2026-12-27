@@ -1,3 +1,4 @@
+import { decodeBase64, encodeBase64, isBase64 } from '../../utils/base64.ts';
 import { validFfmpegRecovery } from './index-integrity.ts';
 import type { FfmpegIndexRecovery } from './index-integrity.ts';
 export const FFMPEG_INDEX_SCHEMA = 3;
@@ -45,18 +46,6 @@ export interface ParsedFfmpegIndex {
   records: Uint8Array;
 }
 
-export function encodeBase64(bytes: Uint8Array): string {
-  let encoded = '';
-  const chunkSize = 0x6000;
-  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-    const chunk = bytes.subarray(offset, Math.min(bytes.length, offset + chunkSize));
-    let binary = '';
-    for (let i = 0; i < chunk.length; i++) binary += String.fromCharCode(chunk[i]);
-    encoded += btoa(binary);
-  }
-  return encoded;
-}
-
 export function serializeFfmpegIndex(metadata: FfmpegIndexMetadata, records: Uint8Array): FfmpegIndexDocument {
   if (records.byteLength === 0 || records.byteLength % FFMPEG_INDEX_RECORD_BYTES !== 0) throw new Error('FFmpeg 索引记录长度无效。');
   const count = records.byteLength / FFMPEG_INDEX_RECORD_BYTES;
@@ -83,19 +72,15 @@ export function parseFfmpegIndex(value: unknown, size: number, expected?: Partia
     || doc.recordBytes !== FFMPEG_INDEX_RECORD_BYTES
     || !Number.isSafeInteger(doc.count) || doc.count <= 0 || doc.count > FFMPEG_INDEX_RECORD_LIMIT
     || typeof doc.records !== 'string' || doc.records.length > FFMPEG_INDEX_BYTES
-    || doc.records.length % 4 !== 0
-    || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(doc.records)) return null;
+    || doc.records.length !== doc.count * FFMPEG_INDEX_RECORD_BYTES / 3 * 4) return null;
   const config=doc.analysisConfiguration;
   if(config && (config.framing!=='annexb' || config.source!=='in-band-nal' || typeof config.data!=='string' || config.data.length<4 || config.data.length>10936 ||
-    config.data.length%4 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(config.data)))return null;
+    !isBase64(config.data))) return null;
   for (const key of ['codec', 'timeBaseNum', 'timeBaseDen', 'width', 'height', 'streamIndex', 'indexerBuild'] as const) {
     if (expected?.[key] !== undefined && expected[key] !== doc[key]) return null;
   }
-  let binary: string;
-  try { binary = atob(doc.records); } catch { return null; }
-  const records = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) records[i] = binary.charCodeAt(i);
-  if (records.byteLength !== doc.count * FFMPEG_INDEX_RECORD_BYTES || records.byteLength > FFMPEG_INDEX_BYTES) return null;
+  const records = decodeBase64(doc.records, doc.count * FFMPEG_INDEX_RECORD_BYTES);
+  if (!records) return null;
   const view = new DataView(records.buffer, records.byteOffset, records.byteLength);
   let previous: bigint | undefined;
   let unknownPts = false;

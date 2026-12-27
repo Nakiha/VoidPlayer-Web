@@ -1256,6 +1256,8 @@ test('streaming NR subjective quality captures QP, blocking cliffs, bit starvati
     const qHeavy = analyzePictureQuality(heavy, heavy.blocks.length, i => heavy.blocks[i]);
     validatePictureQuality(qClean, 64, 64);
     validatePictureQuality(qHeavy, 64, 64);
+    // A padding byte within a quartet must not decode to an invented quality tile.
+    assert.throws(() => validatePictureQuality({ ...qHeavy, tiles: { cols: 1, rows: 1, data: 'AA=A' } }, 64, 64), /tile payload/);
     assert.equal(qClean.algorithm, QUALITY_ALGORITHM);
     assert.equal(qClean.state, 'ready');
     assert.ok(qClean.score! > qMedium.score! && qMedium.score! > qHeavy.score!,

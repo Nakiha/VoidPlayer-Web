@@ -1,3 +1,4 @@
+import { decodeBase64, encodeBase64 } from '../../utils/base64.ts';
 import { blockCursor } from './block-records.ts';
 import type { AnalysisBlock, AnalysisResult, ReadonlyAnalysisResult } from './contract.ts';
 
@@ -193,48 +194,6 @@ const clamp = (value: number, min: number, max: number) => value < min ? min : v
 const round1 = (value: number) => Math.round(value * 10) / 10;
 const round2 = (value: number) => Math.round(value * 100) / 100;
 const round4 = (value: number) => Math.round(value * 10000) / 10000;
-
-const BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-const BASE64_REV = (() => {
-  const table = new Int16Array(128).fill(-1);
-  for (let i = 0; i < BASE64.length; i++) table[BASE64.charCodeAt(i)] = i;
-  return table;
-})();
-
-function encodeBase64(bytes: Uint8Array): string {
-  let out = '';
-  for (let i = 0; i < bytes.length; i += 3) {
-    const a = bytes[i];
-    const hasB = i + 1 < bytes.length;
-    const hasC = i + 2 < bytes.length;
-    const b = hasB ? bytes[i + 1] : 0;
-    const c = hasC ? bytes[i + 2] : 0;
-    const n = (a << 16) | (b << 8) | c;
-    out += BASE64[(n >> 18) & 63] + BASE64[(n >> 12) & 63] + (hasB ? BASE64[(n >> 6) & 63] : '=') + (hasC ? BASE64[n & 63] : '=');
-  }
-  return out;
-}
-
-function decodeBase64(text: string): Uint8Array | null {
-  if (typeof text !== 'string' || text.length % 4 !== 0) return null;
-  let pad = 0;
-  if (text.endsWith('==')) pad = 2;
-  else if (text.endsWith('=')) pad = 1;
-  const out = new Uint8Array((text.length / 4) * 3 - pad);
-  let p = 0;
-  for (let i = 0; i < text.length; i += 4) {
-    const c0 = text.charCodeAt(i), c1 = text.charCodeAt(i + 1), c2 = text.charCodeAt(i + 2), c3 = text.charCodeAt(i + 3);
-    if (c0 >= 128 || c1 >= 128 || c2 >= 128 || c3 >= 128) return null;
-    const v0 = BASE64_REV[c0], v1 = BASE64_REV[c1];
-    const v2 = c2 === 61 ? 0 : BASE64_REV[c2], v3 = c3 === 61 ? 0 : BASE64_REV[c3];
-    if (v0 < 0 || v1 < 0 || v2 < 0 || v3 < 0) return null;
-    const n = (v0 << 18) | (v1 << 12) | (v2 << 6) | v3;
-    if (p < out.length) out[p++] = (n >> 16) & 255;
-    if (p < out.length) out[p++] = (n >> 8) & 255;
-    if (p < out.length) out[p++] = n & 255;
-  }
-  return out;
-}
 
 export function scoreToMos(score: number): number {
   return round2(1 + 4 * clamp(score, 0, 100) / 100);
@@ -968,9 +927,9 @@ export class StreamingQualityAccumulator {
 
     if (quality.tiles) {
       const { cols, rows, data } = quality.tiles;
-      const raw = decodeBase64(data);
       const n = cols * rows;
-      if (raw && raw.length === n * 3 && n > 0) {
+      const raw = decodeBase64(data, n * 3);
+      if (raw && n > 0) {
         hasTiles = true;
         const qpArr = new Float32Array(n);
         const degArr = new Float32Array(n);
@@ -1466,7 +1425,6 @@ export function validatePictureQuality(value: unknown, width: number, height: nu
         t.cols < 1 || t.rows < 1 || t.cols > 32 || t.rows > 32 || t.cols * t.rows > 256) {
       throw new Error('Invalid picture quality tile grid');
     }
-    const raw = decodeBase64(t.data);
-    if (!raw || raw.length !== t.cols * t.rows * 3) throw new Error('Invalid picture quality tile payload');
+    if (!decodeBase64(t.data, t.cols * t.rows * 3)) throw new Error('Invalid picture quality tile payload');
   }
 }
