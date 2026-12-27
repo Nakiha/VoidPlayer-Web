@@ -25,7 +25,7 @@ test('software admission hands its validated frame to presentation without anoth
     },
   });
   try {
-    await source.admitReference!(1);
+    assert.equal(await source.admitReference!(1), source, 'admission returns the reader that follows the selected decoder');
     assert.equal(requests.filter(type => type === 'at').length, 1, 'admission consumes the primed frame');
     source.info.source = { kind: 'library', id: 'a'.repeat(24), url: `/api/media/${'a'.repeat(24)}/content?v=${'b'.repeat(24)}` };
     const first = await source.frameAt(0);

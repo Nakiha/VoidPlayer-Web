@@ -75,27 +75,14 @@ export class ReviewSession {
     return this.getState();
   }
   readonly resources = new SessionResources();
-  private resourceSources = new WeakSet<MediaSource>();
-  private trackSourceResources(source: MediaSource) {
-    if (this.resourceSources.has(source)) return;
-    this.resourceSources.add(source);
-    const resources = this.resources;
-    const frameAt = source.frameAt.bind(source), framesAfter = source.framesAfter.bind(source);
-    source.frameAt = async (...args) => resources.own(await frameAt(...args));
-    source.framesAfter = async (...args) => (await framesAfter(...args)).map(frame => frame && resources.own(frame));
-    for (const key of ['framesFrom', 'framesFollowing'] as const) {
-      const original = source[key]?.bind(source);
-      if (original) source[key] = async function* (...args) { for await (const frame of original(...args)) yield resources.own(frame); };
-    }
-  }
   private async openCandidate(open: SourceOpener, signal: AbortSignal, progress: MediaOpenProgress = () => {}, configuration:DecodeConfiguration=this.configuration.snapshot()) {
     if (this.presentationReady) await abortableLoad(this.presentationReady, signal);
     const source = await abortableLoad(Promise.resolve().then(() => {
       signal.throwIfAborted(); return open(signal, progress, configuration);
     }), signal, late => late.dispose());
-    this.trackSourceResources(source);
-    this.openers.set(source, open);
-    return source;
+    const reader = this.resources.reader(source);
+    this.openers.set(reader, open);
+    return reader;
   }
   private openers=new WeakMap<MediaSource,SourceOpener>();
   private readonly configuration: SessionConfiguration;

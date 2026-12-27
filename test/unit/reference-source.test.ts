@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { admitReferenceSource } from '../../src/media/policy/reference-source.ts';
+import { admitReferenceSource, referenceSource, offerVerifiedFrame } from '../../src/media/policy/reference-source.ts';
 import { createVerifiedFrameHandoff } from '../../src/media/decoding/verified-frame-handoff.ts';
 import { rgbaDescription } from '../../shared/media/frame-description.ts';
 import type { DecodedFrame, MediaSource } from '../../src/media/contract.ts';
@@ -49,6 +49,39 @@ function mediaSource(decoder: string, width: number) {
   } as unknown as MediaSource;
   return { source, disposeCount: () => disposed, frameAtCalls: () => frameAtCalls, frameCloseCalls: () => frameCloseCalls, lastFrame: () => lastFrame };
 }
+
+test('reference rejection closes each member of an owned batch exactly once', async () => {
+  const { source } = mediaSource('ffmpeg-wasm', 2);
+  const closed = [0, 0, 0];
+  source.framesAfter = async () => closed.map((_, i) => ({
+    ...yuvFrame(2), kind: i === 1 ? 'rgba8' : 'yuv', close() { closed[i]++; },
+  }));
+  const checked = referenceSource(source);
+  await assert.rejects(checked.framesAfter(0, 3), /自有色彩/);
+  assert.deepEqual(closed, [1, 1, 1]);
+  checked.dispose();
+});
+
+test('reference views compose over a read-only decoder and forward metadata and observers to the owner', async () => {
+  const { source, disposeCount } = mediaSource('ffmpeg-wasm', 2);
+  let queries = 0, closed = 0, notified = 0;
+  source.requestCachedMetadata = async function() { assert.equal(this, source); queries++; };
+  for (const key of ['frameAt', 'framesAfter', 'framesFrom', 'dispose']) Object.defineProperty(source, key, { writable: false });
+  const checked = referenceSource(source), first = { ...yuvFrame(2), close() { closed++; } };
+  const offered = offerVerifiedFrame(checked, first);
+  assert.notEqual(checked, source);
+  offered.onInfoChange = () => { notified++; };
+  source.onInfoChange?.();
+  assert.equal(notified, 1);
+  await offered.requestCachedMetadata?.();
+  assert.equal(queries, 1);
+  const frame = await offered.frameAt(1);
+  assert.notEqual(frame, first);
+  assert.equal(closed, 1);
+  frame.close();
+  offered.dispose();
+  assert.equal(disposeCount(), 1);
+});
 
 class IdleWorker {
   terminate() {}

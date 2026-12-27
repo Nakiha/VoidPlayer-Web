@@ -1,4 +1,5 @@
 import type {DecodedFrame,MediaSource} from '../contract.ts';
+import { frameIterator, withFrameAccess } from '../source-view.ts';
 import { sharePixelFrame } from './pixel-frame.ts';
 import {MediaOpenError} from '../../../shared/media/io/media-errors.ts';
 import {chromaOffset,resolveYuvColor,validateYuv,yuvSample,visibleChromaBounds} from '../../../shared/color/yuv-color.ts';
@@ -137,27 +138,47 @@ export function nativeYuvSource(source:MediaSource,depth:number,chromaLocation:n
   }
   // Async-generator return normally queues behind next(). Signal cancellation
   // before enqueueing it; an unfinished first next may still own a late frame.
-  function openPipeline(open:()=>AsyncGenerator<DecodedFrame>, after = -Infinity, limit = Infinity){
-    const producerControl=new AbortController(),consumerControl=new AbortController();
-    const generator=pipeline(open,producerControl,after,limit),next=generator.next.bind(generator),finish=generator.return.bind(generator),raise=generator.throw.bind(generator);
-    let outstanding=0,cancelRequested=false;
-    generator.next=async(...args)=>{
-      if(cancelRequested)return {done:true,value:undefined};assertActive();outstanding++;
-      try{return await readInput(next(...args),result=>{if(!result.done)result.value.close();},consumerControl.signal);}
-      catch(error){if(cancelRequested)return {done:true,value:undefined};throw error;}
-      finally{outstanding--;}
+  function openPipeline(open: () => AsyncGenerator<DecodedFrame>, after = -Infinity, limit = Infinity) {
+    const producerControl = new AbortController(), consumerControl = new AbortController();
+    const generator = pipeline(open, producerControl, after, limit);
+    let outstanding = 0, cancelRequested = false;
+    const cancel = (reason: unknown) => {
+      cancelRequested = true;
+      consumerControl.abort(reason);
+      producerControl.abort(reason);
     };
-    const cancel=(reason:unknown)=>{cancelRequested=true;consumerControl.abort(reason);producerControl.abort(reason);};
-    generator.return=async value=>{
-      if(cancelRequested)return {done:true,value:await value};
-      const busy=outstanding>0;cancel(aborted());const returning=finish(value);
-      if(busy){void returning.catch(()=>{});return {done:true,value:await value};}return returning;
-    };
-    generator.throw=async error=>{
-      const busy=outstanding>0;cancel(error);const throwing=raise(error);
-      if(busy){void throwing.catch(()=>{});throw error;}return throwing;
-    };
-    return generator;
+    return frameIterator({
+      next: async (...args) => {
+        if (cancelRequested) return { done: true, value: undefined };
+        assertActive();
+        outstanding++;
+        try {
+          return await readInput(generator.next(...args), result => {
+            if (!result.done) result.value.close();
+          }, consumerControl.signal);
+        } catch (error) {
+          if (cancelRequested) return { done: true, value: undefined };
+          throw error;
+        } finally { outstanding--; }
+      },
+      return: async value => {
+        if (cancelRequested) return { done: true, value: await value };
+        const busy = outstanding > 0;
+        cancel(aborted());
+        const returning = generator.return(value);
+        if (!busy) return returning;
+        void returning.catch(() => {});
+        return { done: true, value: await value };
+      },
+      throw: async error => {
+        const busy = outstanding > 0;
+        cancel(error);
+        const throwing = generator.throw(error);
+        if (!busy) return throwing;
+        void throwing.catch(() => {});
+        throw error;
+      },
+    });
   }
   async function* pipeline(open:()=>AsyncGenerator<DecodedFrame>,controller:AbortController,after:number,limit:number){
     assertActive();if(controller.signal.aborted)return;const iterator=open();
@@ -189,21 +210,7 @@ export function nativeYuvSource(source:MediaSource,depth:number,chromaLocation:n
       await Promise.all(pending.map(p=>p.then(f=>f.close(),()=>{})));
     }
   }
-  return {
-    get info(){return source.info;},set info(info){source.info=info;},
-    get onInfoChange(){return source.onInfoChange;},set onInfoChange(fn){source.onInfoChange=fn;},
-    ensureIndexed:source.ensureIndexed?.bind(source),
-    requestCachedAudio:source.requestCachedAudio?.bind(source),
-    setCachedAudioEnabled:source.setCachedAudioEnabled?.bind(source),
-    get onCachedAudio(){return source.onCachedAudio;},set onCachedAudio(fn){source.onCachedAudio=fn;},
-    getAnalysisCapability:source.getAnalysisCapability?.bind(source),
-    getBitstreamFlvIndex:source.getBitstreamFlvIndex?.bind(source),
-    getBitstreamIndex:source.getBitstreamIndex?.bind(source),
-    bitstreamIndexIdentity:source.bitstreamIndexIdentity,
-    queryAnalysis:source.queryAnalysis?.bind(source),
-    rankAnalysisTime:source.rankAnalysisTime?.bind(source),
-    analysisSampleAtNumber:source.analysisSampleAtNumber?.bind(source),
-    locateAnalysisSample:source.locateAnalysisSample?.bind(source),
+  return withFrameAccess(source, {
     frameAt:async pts=>{assertActive();return convert(await readInput(sourceFrameAt(pts),frame=>frame.close()));},
     async framesAfter(pts, count) {
       assertActive();
@@ -221,5 +228,5 @@ export function nativeYuvSource(source:MediaSource,depth:number,chromaLocation:n
     framesFrom:pts=>openPipeline(()=>sourceFramesFrom(pts)),
     ...(sourceFramesFollowing?{framesFollowing:(pts:number)=>openPipeline(()=>sourceFramesFollowing(pts))}:{}),
     dispose(){if(disposed)return;disposed=true;stop(aborted());if(ownsSource)source.dispose();},
-  };
+  });
 }

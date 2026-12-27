@@ -39,6 +39,26 @@ test('presentation recovery updates actual output without decoding or advancing 
     assert.equal(session.getState().tracks[0].presentation?.executor, 'webgpu-yuv');
   } finally { await session.dispose(); }
 });
+test('session accounting does not mutate source methods and follows decoder changes in place', async () => {
+  const source = media('protected').source;
+  const original = source.frameAt.bind(source);
+  let decoder = original, draws = 0;
+  source.reconfigureColorMode = async () => {
+    decoder = async pts => ({ ...await original(pts), byteSize: 4242 });
+  };
+  Object.defineProperty(source, 'frameAt', { value: (pts: number) => decoder(pts), writable: false });
+  const counts: number[] = [];
+  const session = new ReviewSession(() => { draws++; counts.push(session.resources.snapshot().frames); });
+  try {
+    await session.load('A', async () => source);
+    await session.setColorMode('reference');
+    await session.seek(40000);
+    assert.equal(draws, 3);
+    assert.deepEqual(counts.slice(-2), [4242, 4242]);
+    assert.equal(session.resources.totalBytes, 0);
+  } finally { await session.dispose(); }
+});
+
 test('reference decoder changes reload tracks and roll back failed depth changes',async()=>{
  const session = colorSession('reference', 'software');let fail=false,opens=0;
  try{
