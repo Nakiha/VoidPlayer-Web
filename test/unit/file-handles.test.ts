@@ -76,7 +76,8 @@ test('mtime drift commits canonical access before returning, and preserves old w
 
 test('IndexedDB request success is provisional until commit; aborted writes never report success',async()=>{
  const {IDBFactory,IDBObjectStore}=await import('fake-indexeddb');
- const {indexedDBHandleStore}=await import('../../src/services/file-handles.ts');
+ const handles=await import('../../src/services/file-handles.ts');
+ const {indexedDBHandleStore}=handles;
  const previous=globalThis.indexedDB,put=IDBObjectStore.prototype.put;
  globalThis.indexedDB=new IDBFactory();
  try{
@@ -86,7 +87,7 @@ test('IndexedDB request success is provisional until commit; aborted writes neve
   await assert.rejects(store.put({...record,key:'aborted'}));assert.equal(await store.get('aborted'),undefined);
   await assert.rejects(store.putMany([{...record,key:'alias'},{...record,key:'canonical'}]));
   assert.equal(await store.get('alias'),undefined);assert.equal(await store.get('canonical'),undefined);assert.ok(await store.get(record.key));
- }finally{IDBObjectStore.prototype.put=put;globalThis.indexedDB=previous;}
+ }finally{IDBObjectStore.prototype.put=put;handles.closeFileHandleDatabase();globalThis.indexedDB=previous;}
 });
 
 test('restored history adopts only the verified handle key, without duplicating or merging other local files',async()=>{
@@ -97,4 +98,24 @@ test('restored history adopts only the verified handle key, without duplicating 
  const reopened=await restoreHandleFile(handleKey(original),store);catalog.restoreFile(handleKey(original),reopened);
  assert.deepEqual(new Set(catalog.recent().map(r=>r.key)),new Set([handleKey(changed),handleKey(other)]));
  const reload=new SourceCatalog(catalog.recent());assert.deepEqual(await restoreHandleFile(reload.recent().find(r=>r.lastModified===8)!.key,store),changed);
+});
+
+test('restoring many handle records shares one connection and reopens it after version change', async t => {
+  const { IDBFactory } = await import('fake-indexeddb');
+  const handles = await import('../../src/services/file-handles.ts');
+  const previous = globalThis.indexedDB;
+  assert.equal(await handles.hasFileHandle('unset'), false);
+  globalThis.indexedDB = new IDBFactory();
+  t.after(() => { handles.closeFileHandleDatabase(); globalThis.indexedDB = previous; });
+  const opened = t.mock.method(indexedDB, 'open');
+  await Promise.all(Array.from({ length: 10 }, (_, i) => handles.indexedDBHandleStore().get(String(i))));
+  assert.equal(opened.mock.callCount(), 1);
+  await new Promise<void>((resolve, reject) => {
+    const request = indexedDB.deleteDatabase(handles.HANDLE_DB);
+    request.onblocked = () => reject(new Error('orphaned file handle connection'));
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => resolve();
+  });
+  assert.equal(await handles.indexedDBHandleStore().get('none'), undefined);
+  assert.equal(opened.mock.callCount(), 2);
 });

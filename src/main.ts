@@ -72,7 +72,8 @@ import { startupFileLaunch } from './startup/file-launch.ts';
 import type { FileLaunchOpener } from './startup/prepare-file.ts';
 import { savedStartupColorMode, startupDecode } from './startup/decode-preferences.ts';
 import { installFileDropFeedback } from './ui/file-drop-feedback.ts';
-import { handleKey, saveFileHandle } from './services/file-handles.ts';
+import { closeThumbnailDatabase } from './thumbnails/local-store.ts';
+import { closeFileHandleDatabase, handleKey, saveFileHandle } from './services/file-handles.ts';
 import type { FsFileHandle } from './services/file-handles.ts';
 import { exportLog, getLogSessions, log, operationContext, readLogs, traceOperation, withLogContext } from './logging/log.ts';
 import { startBrowserLogging } from './logging/storage.ts';
@@ -784,7 +785,11 @@ function disposeApp() {
   removeTrackDrag();
   for (const grid of Object.values(grids)) grid.dispose();
   disposePresentation();
-  void session.dispose().finally(stopLogging);
+  void session.dispose().finally(() => {
+    closeFileHandleDatabase();
+    closeThumbnailDatabase();
+    stopLogging();
+  });
 }
 // Recovery must capture the scene before disposal clears tracks. Retain BFCache pages.
 window.addEventListener('pagehide', event => { if (!event.persisted) disposeApp(); }, { signal: uiEvents.signal });

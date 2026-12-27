@@ -408,3 +408,29 @@ test('pixel thumbnail task persists transferred JPEG bytes after worker terminat
     assert.deepEqual(new Uint8Array(await stored.blob.arrayBuffer()),expected);assert.equal(stored.width,2);assert.equal(stored.height,2);
   }finally{accepted.onExpire?.();accepted.release();settleOffer(accepted.context.cacheKey,false);}
 });
+
+test('a blocked thumbnail upgrade can be retried and late successes release the connection', async t => {
+  const { IDBFactory } = await import('fake-indexeddb');
+  const { closeThumbnailDatabase, localThumbnailCacheEntries } = await import('../../src/thumbnails/local-store.ts');
+  const previous = globalThis.indexedDB;
+  closeThumbnailDatabase();
+  globalThis.indexedDB = new IDBFactory();
+  t.after(() => { closeThumbnailDatabase(); globalThis.indexedDB = previous; });
+  const name = 'voidplayer-thumbnails';
+  const blocking = await new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open(name, 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('thumbs', { keyPath: 'key' });
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  try { await assert.rejects(localThumbnailCacheEntries(), /阻塞/); }
+  finally { blocking.close(); }
+  assert.deepEqual(await localThumbnailCacheEntries(), []);
+  closeThumbnailDatabase();
+  await new Promise<void>((resolve, reject) => {
+    const request = indexedDB.deleteDatabase(name);
+    request.onblocked = () => reject(new Error('orphaned thumbnail connection'));
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => resolve();
+  });
+});

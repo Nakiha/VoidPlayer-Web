@@ -1,3 +1,4 @@
+import { LocalDatabase } from '../storage/local-database.ts';
 import { VIDEO_EXTENSIONS } from '../../shared/media/containers/video-files.ts';
 import { sourceKey } from '../../shared/media/io/source-identity.ts';
 import { matchMediaIdentity } from '../../shared/media/io/media-identity.ts';
@@ -47,22 +48,15 @@ export const supportsFileHandles = () =>
   && typeof (window as unknown as FsPickerWindow).showOpenFilePicker === 'function'
   && globalThis.isSecureContext !== false;
 
+const database = new LocalDatabase(HANDLE_DB, 1, db => {
+  if (!db.objectStoreNames.contains('handles')) db.createObjectStore('handles', { keyPath: 'key' });
+}, '文件句柄存储被其他页面阻塞。');
+
+export function closeFileHandleDatabase() { database.close(); }
 export function indexedDBHandleStore(): HandleStore {
   if (typeof indexedDB === 'undefined') return noStore();
-  const database = new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open(HANDLE_DB, 1);
-    request.onupgradeneeded = () => {
-      if (!request.result.objectStoreNames.contains('handles')) request.result.createObjectStore('handles', { keyPath: 'key' });
-    };
-    request.onerror = () => reject(request.error);
-    request.onblocked = () => reject(new Error('文件句柄存储被其他页面阻塞。'));
-    request.onsuccess = () => {
-      request.result.onversionchange = () => request.result.close();
-      resolve(request.result);
-    };
-  });
   const run = <T>(mode: IDBTransactionMode, task: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> =>
-    database.then(db => new Promise<T>((resolve, reject) => {
+    database.open().then(db => new Promise<T>((resolve, reject) => {
       const tx = db.transaction('handles', mode);
       tx.onabort = () => reject(tx.error ?? new Error('文件句柄事务中断。'));
       tx.onerror = () => reject(tx.error ?? new Error('文件句柄事务失败。'));
@@ -75,21 +69,25 @@ export function indexedDBHandleStore(): HandleStore {
     get: key => run('readonly', store => store.get(key)),
     put: record => run('readwrite', store => store.put(record)).then(() => {}),
     remove: key => run('readwrite', store => store.delete(key)).then(() => {}),
-    putMany: records => database.then(db => new Promise<void>((resolve,reject)=>{
+    putMany: records => database.open().then(db => new Promise<void>((resolve,reject)=>{
       const tx=db.transaction('handles','readwrite');tx.oncomplete=()=>resolve();
       tx.onabort=tx.onerror=()=>reject(tx.error??new Error('文件句柄事务中断。'));
       try{for(const record of records)tx.objectStore('handles').put(record);}catch(error){tx.abort();reject(error);}
     })),
     trim: async (limit = 300) => {
-      const db = await database;
-      const all=await run('readonly',store=>store.getAll()) as HandleRecord[];
-      if(all.length<=limit)return;
-      const drop = all.sort((a, b) => a.savedAt - b.savedAt).slice(0, all.length - limit).map(r => r.key);
+      const db = await database.open();
       await new Promise<void>((resolve, reject) => {
         const tx = db.transaction('handles', 'readwrite');
-        tx.oncomplete = () => resolve(); tx.onabort = () => reject(tx.error ?? new Error('文件句柄事务中断。'));
-        for (const key of drop) tx.objectStore('handles').delete(key);
-      }).catch(() => {});
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error ?? new Error('文件句柄事务中断。'));
+        const store = tx.objectStore('handles'), read = store.getAll();
+        read.onsuccess = () => {
+          const all = read.result as HandleRecord[];
+          if (all.length <= limit) return;
+          all.sort((a, b) => a.savedAt - b.savedAt);
+          for (const record of all.slice(0, all.length - limit)) store.delete(record.key);
+        };
+      });
     },
   };
 }
@@ -149,9 +147,9 @@ export async function saveFileHandle(key: string, handle: FsFileHandle, meta: Ha
 
 /** Whether a restorable handle is stored. Render-safe: never throws, false
  * when the API is unavailable, storage fails, or no record exists. */
-export async function hasFileHandle(key: string, store: HandleStore = indexedDBHandleStore()): Promise<boolean> {
+export async function hasFileHandle(key: string, store?: HandleStore): Promise<boolean> {
   if (!supportsFileHandles()) return false;
-  try { return (await store.get(key))?.handle != null; } catch { return false; }
+  try { return (await (store ?? indexedDBHandleStore()).get(key))?.handle != null; } catch { return false; }
 }
 
 export const handleKey = (file: HandleMeta) => sourceKey(file);
