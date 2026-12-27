@@ -5,6 +5,21 @@ import type { PacketDecodeIndex, PacketDecodePacket } from '../../../shared/medi
 import { inspectPacketPicture } from '../../../shared/media/codecs/packet-picture.ts';
 import { MediaOpenError } from '../../../shared/media/io/media-errors.ts';
 import { packetDecodeError } from './flv-decoder.ts';
+/** Decoder changes can be no-ops after the primed frame was handed off.
+ * Keep the last actual output shape without retaining a frame or pixel buffer. */
+export class PacketOutput {
+  width = 0;
+  height = 0;
+  decodedPixelFormat: string | null = null;
+
+  observe<T extends PacketFrame>(frame: T): T {
+    this.width = frame.width;
+    this.height = frame.height;
+    this.decodedPixelFormat = frame.frame?.format ?? frame.description.format;
+    return frame;
+  }
+}
+
 /** Packet metadata chooses a decode anchor, never the identity of an output
  * frame. Only receive() establishes display PTS; playback drains real outputs. */
 export class PacketTimeline {

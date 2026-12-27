@@ -10,7 +10,7 @@ import type { RandomAccessInput } from '../../../shared/media/io/range-reader.ts
 import { wasmPacketDecoder, nativePacketDecoder } from './flv-decoder.ts';
 import type { PacketDecoder, PacketFrame } from './flv-decoder.ts';
 import type { PacketDecodeIndex } from '../../../shared/media/indexing/packet-decode-index.ts';
-import { PacketTimeline } from './packet-timeline.ts';
+import { PacketOutput, PacketTimeline } from './packet-timeline.ts';
 
 /** Packet tables are decode anchors; actual output frames own display time. */
 export class Mp4Engine {
@@ -19,6 +19,7 @@ export class Mp4Engine {
   private audioMetadata = new Mp4CachedMetadata();
   private index!:PacketDecodeIndex;
   private timeline?:PacketTimeline;
+  private readonly output = new PacketOutput();
   private primed:PacketFrame|null=null;
   private nativeConfig?:VideoDecoderConfig;
   private displayBounds:{width:number;height:number}[]=[];
@@ -73,10 +74,11 @@ export class Mp4Engine {
           displayDurations.push(durations[i]);
         }
       }
+      this.output.observe(this.displayed(this.primed));
       const activeDecoder=this.timeline.decoder;
       const color=activeDecoder.kind==='webcodecs'?playback.color:null;
       return { lightweight: plan.lightweight, codecFeatures: plan.features && { ...plan.features, firstPacket: this.timeline.firstPacket },
-       codec,decoder:activeDecoder.kind,hardwareAcceleration:activeDecoder.hardwareAcceleration,width:this.displayed(this.primed).width,height:this.displayed(this.primed).height,...activeDecoder.metadata?.(),
+       codec,decoder:activeDecoder.kind,hardwareAcceleration:activeDecoder.hardwareAcceleration,width:this.output.width,height:this.output.height,...activeDecoder.metadata?.(),
         ...(color?{colorSource:'container' as const,color:{primaries:color.primaries??null,transfer:color.transfer??null,matrix:color.matrix??null,fullRange:color.fullRange??null}}:{}),
         ...(recovered?{timelineSource:'hevc-poc' as const}:{}),
         indexIntegrity: playback.indexIntegrity, indexTruncatedAt: playback.indexTruncatedAt, indexWarning: playback.indexWarning,
@@ -90,12 +92,12 @@ export class Mp4Engine {
   get analysisIndex(): PacketDecodeIndex | undefined { return this.index; }
   async at(pts:number,recycle?:ArrayBuffer){
     this.reader.setPlaybackReadAhead(false);
-    if(this.primed&&this.primed.pts===pts){const f=this.primed;this.primed=null;return this.displayed(f);}
-    this.primed?.frame?.close();this.primed=null;return this.displayed(await this.timeline!.at(pts,recycle));
+    if(this.primed&&this.primed.pts===pts){const f=this.primed;this.primed=null;return this.output.observe(this.displayed(f));}
+    this.primed?.frame?.close();this.primed=null;return this.output.observe(this.displayed(await this.timeline!.at(pts,recycle)));
   }
   async next(pts:number,recycle?:ArrayBuffer){
     this.reader.setPlaybackReadAhead(true);
-    const frame=await this.timeline!.next(pts,recycle);return frame?this.displayed(frame):null;
+    const frame=await this.timeline!.next(pts,recycle);return frame ? this.output.observe(this.displayed(frame)) : null;
   }
   /** Produce a first-frame software witness from this MP4 index and reader. */
   async referenceWitness(glueURL:string,wasmBinary?:Uint8Array,threads:DecodeThreads=1):Promise<PacketFrame>{
@@ -134,11 +136,11 @@ export class Mp4Engine {
     }
     return this.decoderInfo();
   }
-  private decoderInfo(){
-    const decoder=this.timeline!.decoder;
-    return {codec:this.index.codec,decoder:decoder.kind,width:this.displayed(this.primed!).width,height:this.displayed(this.primed!).height,
-      hardwareAcceleration:decoder.hardwareAcceleration,...decoder.metadata?.(),
-      decodedPixelFormat:this.primed!.frame?.format??this.primed!.description.format??null};
+  private decoderInfo() {
+    const decoder = this.timeline!.decoder;
+    if (this.primed) this.output.observe(this.displayed(this.primed));
+    return { codec: this.index.codec, decoder: decoder.kind, hardwareAcceleration: decoder.hardwareAcceleration,
+      ...decoder.metadata?.(), ...this.output };
   }
   extract(position:number,recycle?:ArrayBuffer){
     const order=this.index.displayOrder??this.index.order;

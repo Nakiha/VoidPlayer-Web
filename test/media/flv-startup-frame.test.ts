@@ -54,6 +54,8 @@ for (const finish of ['complete', 'dispose'] as const) test(`repeated native sta
     assert.equal(info?.decoder, 'webcodecs'); assert.equal(engine.indexComplete, false);
     const origin = info!.firstPtsUs;
     (await engine.at(origin)).frame!.close();
+    const state = await engine.switchToNative();
+    assert.deepEqual([state.decoder, state.width, state.height], ['webcodecs', info!.width, info!.height]);
     indexing = engine.completeIndex();
     const decodeCount = submitted, flushCount = flushed;
     for (let i = 0; i < 3; i++) {

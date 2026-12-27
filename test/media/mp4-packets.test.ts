@@ -162,6 +162,11 @@ for(const codec of ['h264','hevc'] as const)test(`multi-stsd ${codec} preserves 
     assert.deepEqual(engine.analysisIndex!.packets.map(packet=>packet.configuration),[0,0,1,1]);
     assert.equal(info.firstPtsUs,0);assert.deepEqual(info.times,[0,40000,80000,120000]);
     for(const position of [0,1,2,3,0]){const frame=await engine.extract(position);try{
+      if (position === 2) {
+        const state = await engine.switchToNative();
+        assert.deepEqual([state.decoder, state.width, state.height, state.decodedPixelFormat],
+          ['ffmpeg-wasm', frame.width, frame.height, frame.description.format], 'unchanged decoder reports the current configuration without a primed frame');
+      }
       const native=nativeSeekFrame(file,position*40000,frame.description.sourcePixelFormat!,nativeVisibleFrameBytes(frame.description));
       assert.equal(visiblePixelHash(frame.description,frame.pixels!),nativeVisibleHash(frame.description,native),'every actual visible plane matches native decode across the configuration boundary');
       assert.equal(frame.pts,position*40000);assert.equal(frame.width,codec==='h264'&&position<2?256:128);assert.equal(frame.height,codec==='hevc'&&position>=2?256:128);

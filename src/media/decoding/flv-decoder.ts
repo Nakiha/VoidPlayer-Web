@@ -128,7 +128,21 @@ export async function nativeFlvDecoder(index: PacketDecodeIndex, initialConfig?:
     },
     error(e) { error = e; notify?.(); },
   });
-  try { decoder.configure(config); } catch (error) { decoder.close(); throw error; }
+  const codecFailure = (failure: unknown) => {
+    if (failure instanceof DOMException && ['OperationError', 'NotSupportedError', 'EncodingError', 'DataError'].includes(failure.name)) {
+      return packetDecodeError(failure, 'WebCodecs ' + index.codec);
+    }
+    return failure;
+  };
+  const flush = async () => {
+    try { await decoder.flush(); }
+    catch (failure) { throw codecFailure(failure); }
+  };
+  try { decoder.configure(config); }
+  catch (failure) {
+    if (decoder.state !== 'closed') decoder.close();
+    throw codecFailure(failure);
+  }
   const snapshot = () => ({ queuedFrames: frames.length, queuedBytes, outstanding, decodeQueueSize: decoder.decodeQueueSize, reorderFrames, inputWindow: inputWindow(), maxFrames: maxFrames(), budgetBytes: budgetBytes(), largestFrameBytes, peakFrames, peakBytes });
   const check = () => { if (error) throw packetDecodeError(error, `浏览器 ${index.codec} 解码器，队列 ${JSON.stringify(snapshot())}`); };
   const waitForOutput = () => new Promise<void>((resolve, reject) => {
@@ -169,7 +183,7 @@ export async function nativeFlvDecoder(index: PacketDecodeIndex, initialConfig?:
           if(!nextConfig)throw new MediaOpenError('decode','浏览器不支持 AVC 带内配置切换。');
           // Drain with OLD geometry, retain those outputs, then accept the new
           // configuration. A prefetched SPS must not relabel older pictures.
-          await decoder.flush();check();decoder.reset();decoder.configure(nextConfig);needsKey=true;
+          await flush();check();decoder.reset();decoder.configure(nextConfig);needsKey=true;
           config=nextConfig;currentIndex=next;geometry=nextGeometry;outstanding=0;
         }
       }
@@ -196,7 +210,7 @@ export async function nativeFlvDecoder(index: PacketDecodeIndex, initialConfig?:
       const { frame, pts, description } = takeFrame();
       return {pts,width:frame.displayWidth,height:frame.displayHeight,frame,description};
     },
-    async drain() { await decoder.flush(); check(); drained = true; },
+    async drain() { await flush(); check(); drained = true; },
     close() { error = new MediaOpenError('decode', '解码器已关闭。'); notify?.(); clearFrames(); if (decoder.state !== 'closed') decoder.close(); },
   };
 }

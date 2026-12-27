@@ -43,6 +43,29 @@ test('FLV capability rejection records both preferences without claiming hardwar
   assert.deepEqual(events.map(e => [e.hardwareAcceleration, e.supported, e.codedWidth]), [['prefer-hardware', false, 3840], ['no-preference', false, 3840]]);
 });
 
+test('an unsupported WebCodecs flush is a decoder failure while an unclassified error stays unclassified', async t => {
+  const { nativeFlvDecoder } = await import('../../src/media/decoding/flv-decoder.ts');
+  const { MediaOpenError } = await import('../../shared/media/io/media-errors.ts');
+  let failure: Error = new DOMException('unsupported configuration', 'OperationError');
+  class Decoder {
+    static async isConfigSupported(config: VideoDecoderConfig) { return { supported: true, config }; }
+    configure() {}
+    async flush() { throw failure; }
+    close() {}
+  }
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'VideoDecoder');
+  Object.defineProperty(globalThis, 'VideoDecoder', { configurable: true, value: Decoder });
+  t.after(() => { if (saved) Object.defineProperty(globalThis, 'VideoDecoder', saved); else Reflect.deleteProperty(globalThis, 'VideoDecoder'); });
+  const decoder = await nativeFlvDecoder({ codec: 'hevc', description: hevcDescription(), packets: [], order: [], firstPts: 0,
+    duration: 0, durations: [] }, { codec: 'hvc1.2.4.L153.B0', codedWidth: 3840, codedHeight: 2160 });
+  assert.ok(decoder);
+  try {
+    await assert.rejects(decoder.drain(), e => e instanceof MediaOpenError && e.stage === 'decode' && e.cause === failure);
+    failure = new TypeError('decoder defect');
+    await assert.rejects(decoder.drain(), e => e === failure);
+  } finally { decoder.close(); }
+});
+
 test('opaque native output remains WebCodecs through receive without allocation or cloning', async t => {
   const { nativeFlvDecoder } = await import('../../src/media/decoding/flv-decoder.ts');
   let output!: (frame: VideoFrame) => void;

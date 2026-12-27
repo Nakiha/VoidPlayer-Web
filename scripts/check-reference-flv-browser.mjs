@@ -77,7 +77,12 @@ try {
       assert.deepEqual((await call('get_review_session')).referenceDecode, { decoder: software ? 'software' : 'hardware', depth: 2 });
       if (local) {
         await page.locator('#file-A').setInputFiles({ name: 'renamed.bin', mimeType: 'application/octet-stream', buffer: await readFile(path.join(root, `${codec}.flv`)) });
-        await page.waitForFunction(() => { const s = window.voidPlayer.getState(); return !s.busy && s.tracks[0]?.frame; });
+        await page.waitForFunction(() => {
+          const s = window.voidPlayer.getState();
+          return !s.busy && (s.tracks[0]?.frame || s.error || s.mediaLoad?.state === 'failed');
+        });
+        const localState = await call('get_review_session');
+        assert.ok(localState.tracks[0]?.frame, localState.error ?? JSON.stringify(localState.mediaLoad));
       } else {
         const listing = await call('list_library');
         await loadLibraryItem({ id: listing.entries.find(e => e.name === `${codec}.flv`).id, slot: 'A' });

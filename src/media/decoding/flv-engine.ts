@@ -1,7 +1,7 @@
 import { hasLightPlaybackCadence, preparePacketThreads } from '../policy/packet-threads.ts';
 import type { DecodeThreads } from '../policy/wasm-threads.ts';
 import { FlvCachedAudio } from '../audio/flv-cached-audio.ts';
-import { PacketTimeline } from './packet-timeline.ts';
+import { PacketOutput, PacketTimeline } from './packet-timeline.ts';
 import { FlvIndexClient } from '../indexing/flv-index-client.ts';
 import type { MediaOpenProgress } from '../progress.ts';
 import { MediaOpenError } from '../../../shared/media/io/media-errors.ts';
@@ -25,6 +25,7 @@ export class FlvEngine {
   decoder!: PacketDecoder;
   private timeline?: PacketTimeline;
   private decodeFailure?: MediaOpenError;
+  private readonly output = new PacketOutput();
   private primed: FlvFrame | null = null;
   // Startup is decoded against a finite one-packet prefix. A live decoder
   // cannot flush that prefix again while waiting for index growth: flushing
@@ -182,11 +183,15 @@ export class FlvEngine {
   }
   async at(pts:number,recycle?:ArrayBuffer):Promise<FlvFrame>{
     this.reader.setPlaybackReadAhead(false);
-    if(this.primed&&this.primed.pts===pts){const f=this.primed;this.primed=null;return f;}
-    if(this.startup?.pts===pts)return cloneFrame(this.startup,recycle);
-    this.primed?.frame?.close();this.primed=null;return this.timeline!.at(pts,recycle);
+    if(this.primed&&this.primed.pts===pts){const f=this.primed;this.primed=null;return this.output.observe(f);}
+    if (this.startup?.pts === pts) return this.output.observe(cloneFrame(this.startup, recycle));
+    this.primed?.frame?.close();this.primed=null;return this.output.observe(await this.timeline!.at(pts,recycle));
   }
-  next(pts:number,recycle?:ArrayBuffer){this.reader.setPlaybackReadAhead(true);return this.timeline!.next(pts,recycle);}
+  async next(pts: number, recycle?: ArrayBuffer) {
+    this.reader.setPlaybackReadAhead(true);
+    const frame = await this.timeline!.next(pts, recycle);
+    return frame ? this.output.observe(frame) : null;
+  }
   /** Decode the first output with a temporary software decoder over this
    * engine's already-open FLV index and reader. No scan, cache client, or
    * timeline is created for the witness. */
@@ -206,7 +211,7 @@ export class FlvEngine {
     timeline.replaceIndex(this.index);
     timeline.setGrowth(this.growing ? this.waitForGrowth : undefined);
     this.primed?.frame?.close(); this.timeline?.close();
-    this.decoder = decoder; this.timeline = timeline; this.primed = primed;
+    this.decoder = decoder; this.timeline = timeline; this.primed = this.output.observe(primed);
     this.retainStartup();
   }
   /** Switch only the decoder after reference admission rejects native output.
@@ -221,11 +226,7 @@ export class FlvEngine {
       try{primed=await timeline.at(target);}catch(error){timeline.close();throw error;}
       this.adoptDecoder(decoder,timeline,primed);
     }
-    return {
-      codec: this.index.codec, decoder: this.decoder.kind, width: this.primed!.width, height: this.primed!.height,
-      hardwareAcceleration: this.decoder.hardwareAcceleration, ...this.decoder.metadata?.(),
-      decodedPixelFormat: this.primed!.frame?.format ?? this.primed!.description.format ?? null,
-    };
+    return this.decoderInfo();
   }
   /** Restore browser decoding over the same packet index after a color-mode switch. */
   async switchToNative(){
@@ -242,9 +243,10 @@ export class FlvEngine {
     }
     return this.decoderInfo();
   }
-  private decoderInfo(){return {codec:this.index.codec,decoder:this.decoder.kind,width:this.primed!.width,height:this.primed!.height,
-    hardwareAcceleration:this.decoder.hardwareAcceleration,...this.decoder.metadata?.(),
-    decodedPixelFormat:this.primed!.frame?.format??this.primed!.description.format??null};}
+  private decoderInfo() {
+    return { codec: this.index.codec, decoder: this.decoder.kind, hardwareAcceleration: this.decoder.hardwareAcceleration,
+      ...this.decoder.metadata?.(), ...this.output };
+  }
   private async extractFrame(position:number,recycle?:ArrayBuffer):Promise<FlvFrame>{
     if(!Number.isInteger(position)||position<0||position>=(this.index.displayOrder ?? this.index.order).length)throw new MediaOpenError('input','FLV 帧位置越界。');
     return this.at(this.index.packets[(this.index.displayOrder ?? this.index.order)[position]].pts,recycle);
