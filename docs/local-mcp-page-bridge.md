@@ -80,6 +80,10 @@ annotation permissions start unchecked and are independent opt-ins. Only the
 explicit Connect click grants selected scopes. No file is reselected or uploaded.
 A different tab cannot reuse the consumed pairing information.
 
+The browser records the pairing field's change event without its value. Preview,
+download and manual upload strip the field's value from older UI events as well.
+This filter does not rewrite old local databases or previously exported reports.
+
 Pairing lasts 90 seconds and is consumed once. Up to four pending/live requests
 exist per server. The CLI holds a separate random 256-bit capability in memory;
 the page has its own document and grant capabilities. No capability goes in a

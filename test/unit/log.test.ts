@@ -126,6 +126,19 @@ test('Agent mutation validation failures are logged without storing note text', 
   assert.ok(!json.includes('note body must not leak')); assert.match(json, /failed/);
 });
 
+test('pairing fields stay private in new events and reports from older archives', () => {
+  const data = { control: 'page-bridge-code', event: 'change', value: 'synthetic-private-input' };
+  const doc = new SessionLog().snapshot();
+  doc.events.push({ seq: 1, tMs: 1, level: 'info', cat: 'ui', msg: '界面操作', data });
+  const report = withLogDescription(doc, '');
+  assert.ok(!JSON.stringify(report).includes(data.value));
+  assert.equal((report.events[0].data as typeof data).control, data.control);
+  assert.equal(data.value, 'synthetic-private-input', 'the archive was not edited in place');
+  const event = logData({ data, pairingCode: data.value, documentToken: data.value, reason: { code: 'normal' } });
+  assert.ok(!JSON.stringify(event).includes(data.value));
+  assert.match(JSON.stringify(event), /normal/);
+});
+
 test('explicit report description is lossless and never changes diagnostic events or archives', async () => {
   const journal = new SessionLog(), doc = journal.snapshot();
   const description = '拖动进度后画面停止。\n复现：打开视频 → 定位到 00:05。';

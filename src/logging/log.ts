@@ -22,12 +22,21 @@ export interface LogStorage {
 export type LogQuery = { sinceSeq?: number; level?: LogLevel; limit?: number; sessionId?: string };
 const rank = { debug: 0, info: 1, warn: 2, error: 3 };
 
+// Older UI events used a generic "value" field for the one-use pairing input.
+// Scrub those events on export as well, without modifying the stored archive.
+function withoutPairingValue(data: object) {
+  if (!('control' in data) || data.control !== 'page-bridge-code' || !('value' in data)) return data;
+  const { value: _value, ...safe } = data;
+  return safe;
+}
+
 // Payloads are bounded, detached JSON. Never store note bodies or file contents.
 export function logData(value: unknown): unknown {
   const seen = new WeakSet<object>();
   let budget = 4096;
   const visit = (v: unknown, depth = 0, key = ''): unknown => {
-    if (/^(text|note|password|token|secret|authorization)$/i.test(key)) return { omitted: true, length: typeof v === 'string' ? v.length : undefined };
+    if (/^(password|token|secret|authorization|pairingCode|documentToken|accessToken|refreshToken|grantToken)$/i.test(key)) return { omitted: true };
+    if (/^(text|note)$/i.test(key)) return { omitted: true, length: typeof v === 'string' ? v.length : undefined };
     if (budget <= 0 || depth > 4) return '[truncated]';
     budget -= 8;
     if (typeof v === 'string') { const result = v.slice(0, Math.min(budget, 800)); budget -= result.length; return result; }
@@ -41,7 +50,8 @@ export function logData(value: unknown): unknown {
     if (typeof File !== 'undefined' && v instanceof File) return visit({ name: v.name, size: v.size, type: v.type, lastModified: v.lastModified }, depth + 1);
     if (ArrayBuffer.isView(v) || v instanceof ArrayBuffer) return { byteLength: v.byteLength, omitted: true };
     if (Array.isArray(v)) return v.slice(0, 20).map(item => visit(item, depth + 1));
-    return Object.fromEntries(Object.entries(v).slice(0, 20).map(([k, x]) => [k.slice(0, 80), visit(x, depth + 1, k)]));
+    const safe = withoutPairingValue(v);
+    return Object.fromEntries(Object.entries(safe).slice(0, 20).map(([k, x]) => [k.slice(0, 80), visit(x, depth + 1, k)]));
   };
   try { const result = visit(value); const json = JSON.stringify(result); return json.length > 8192 ? { truncated: true, preview: json.slice(0, 4096) } : result; } catch { return '[unreadable payload]'; }
 }
@@ -198,7 +208,12 @@ export function withLogDescription<T extends LogDocument>(document: T, descripti
   if (typeof description !== 'string' || description.length > LOG_DESCRIPTION_LIMIT) throw new Error(`问题描述最多 ${LOG_DESCRIPTION_LIMIT} 字。`);
   const { report: _report, ...base } = document as T & { report?: { description: string } };
   const text = description.trim();
-  return { ...base, ...(text ? { report: { description: text } } : {}) };
+  const events = base.events.map(event => {
+    if (!event.data || typeof event.data !== 'object') return event;
+    const data = withoutPairingValue(event.data);
+    return data === event.data ? event : { ...event, data };
+  });
+  return { ...base, events, ...(text ? { report: { description: text } } : {}) };
 }
 export async function exportLog(sessionId = sessionLog.summary().sessionId, description = '') {
   const document = sessionId === sessionLog.summary().sessionId ? sessionLog.snapshot() : await sessionLog.archive(sessionId);

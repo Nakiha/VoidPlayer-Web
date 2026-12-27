@@ -57,7 +57,14 @@ try{
     await a.locator('#page-bridge-permissions').isHidden() && await a.locator('#page-bridge-actions').isHidden());
   await a.locator('#page-bridge-start').click();
   check('pairing focuses the input and keeps technical help out of the way', await a.locator('#page-bridge-code').evaluate(el=>el===document.activeElement) && await a.locator('#page-bridge-command').isHidden());
+  await a.locator('#page-bridge-code').fill('synthetic-private-input');
   await a.locator('#page-bridge-help').click();
+  const safeChange = await a.evaluate(async () => {
+    const events = (await window.voidPlayer.exportLog()).events;
+    const change = events.find(e => e.data?.control === 'page-bridge-code' && e.data.event === 'change');
+    return !!change && !JSON.stringify(events).includes('synthetic-private-input');
+  });
+  check('diagnostics record the change without the pairing code', safeChange);
   check('setup command is visible on request',await a.locator('#page-bridge-command').isVisible());
   await a.locator('#page-bridge-cancel').click();
   check('cancelling returns to the idle card',await a.locator('#page-bridge-start').isVisible() && await a.locator('#page-bridge-code').isHidden());

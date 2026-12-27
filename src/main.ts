@@ -621,9 +621,13 @@ for (const eventName of ['click', 'change', 'invalid'] as const) document.addEve
   if (!control) return;
   let value: unknown;
   if (eventName === 'change') {
-    if (control instanceof HTMLTextAreaElement) value = { length: control.value.length };
-    else if (control instanceof HTMLInputElement && control.type === 'file') value = { count: control.files?.length ?? 0 };
-    else if (control instanceof HTMLInputElement || control instanceof HTMLSelectElement) value = control.value;
+    if (control instanceof HTMLSelectElement) value = control.value;
+    else if (control instanceof HTMLTextAreaElement) value = { length: control.value.length };
+    else if (control instanceof HTMLInputElement) {
+      if (control.type === 'file') value = { count: control.files?.length ?? 0 };
+      else if (control.type === 'checkbox' || control.type === 'radio') value = control.checked;
+      else if (['number', 'range', 'color'].includes(control.type)) value = control.value;
+    }
   }
   log.info('ui', '界面操作', { event: eventName, control: control.id || control.dataset.action || control.tagName.toLowerCase(), trigger: inputTrigger, value });
 }, { capture: true, signal: uiEvents.signal });
