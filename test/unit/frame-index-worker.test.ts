@@ -185,6 +185,25 @@ test('build Worker messageerror rejects joined demand and releases the queued in
   } finally { await library.close(); await rm(root, { recursive: true, force: true }); }
 });
 
+test('build results must be complete, source-bound and drained on malformed Worker messages', async t => {
+  const library = new MediaLibraryIndex([], { watch: false });
+  t.after(() => library.close());
+  const jobs = library.indexJobs;
+  const request = {
+    id: 'a'.repeat(24), version: 'v1', filePath: 'never-opened.flv', size: 100, epoch: 0, identity: FLV_MEDIA_INDEX_IDENTITY,
+  };
+  let seen = 0;
+  for (const message of [{ value: { built: true, epoch: 1 } }, { value: {} }, { type: 'progress', data: null }]) {
+    const active = jobs.startBuild(request, { onProgress: () => seen++ });
+    const worker = [...Reflect.get(jobs, 'buildWorkers')][0] as Worker;
+    const rejected = assert.rejects(active.promise, /索引构建.*无效/);
+    worker.emit('message', message);
+    await rejected;
+    assert.equal(worker.threadId, -1, 'invalid messages cannot release the build slot before Worker exit');
+  }
+  assert.equal(seen, 0);
+});
+
 for (const terminal of ['messageerror', 'error'] as const) {
   test(`settled build ${terminal} ignores queued progress/update messages without allocating a timer`, async t => {
     const root = await mkdtemp(path.join(tmpdir(), 'vp-build-late-progress-'));

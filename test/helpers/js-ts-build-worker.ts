@@ -14,7 +14,7 @@ parentPort!.on('message',async request=>{
     },close(){}},`${request.id}@${request.version}`,new AbortController().signal);
   try {
     const document=await source.open(undefined,data=>parentPort!.postMessage({type:'progress',data:{phase:'scan',...data}}));
-    parentPort!.postMessage({value:{built:true,packets:document.packets.length}});
+    parentPort!.postMessage({ value: { built: true, epoch: request.epoch, profile: { packets: document.packets.length } } });
   } catch(error){parentPort!.postMessage({error:String(error)});}
   finally {source.close();await handle.close();parentPort!.close();}
 });

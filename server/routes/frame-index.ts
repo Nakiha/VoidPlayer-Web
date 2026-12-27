@@ -13,7 +13,7 @@ import type { RouteContext } from './context.ts';
 import { INDEX_STREAM_BATCH_BYTES, INDEX_STREAM_LEASE_MS, requestsMediaIndexStream, beginMediaIndexStream,
   writeMediaIndexEvent, sendMediaIndexStream, sendFfmpegRecordStream } from './index-stream.ts';
 
-type BuildResult = { built: boolean; epoch: number };
+import type { FrameIndexBuildResult as BuildResult } from '../frame-index-protocol.ts';
 type Waiter = { resolve: (value: BuildResult | undefined) => void; reject: (error: unknown) => void };
 const subscribers = new WeakMap<Promise<BuildResult>, Set<Waiter>>();
 

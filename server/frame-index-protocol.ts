@@ -13,6 +13,7 @@ export type FrameIndexBatch = { seq: number; payload: string; bytes: number; fra
 
 type Target = { id: string; version: string; identity: MediaIndexIdentity };
 export type FrameIndexBuildInput = Target & { size:number; fingerprint?:string; epoch:number } & ({source:MediaInput} | {filePath:string});
+export type FrameIndexBuildResult = { built: boolean; epoch: number; profile?: Record<string, unknown> };
 export type FrameIndexBuildRequest = FrameIndexBuildInput & {buildId:string};
 type Command<Request, Response> = { request: Request; response: Response };
 export interface FrameIndexCommands {

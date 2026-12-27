@@ -367,7 +367,8 @@ export class FrameIndexStore {
     let total = Number(this.db.prepare('SELECT coalesce(sum(bytes),0) AS bytes FROM media_index_manifests').get()!.bytes);
     while (total > CACHE_LIMIT) {
       const oldest = this.db.prepare('SELECT media_id,media_version,kind,stream_key,schema_version,indexer_build,bytes FROM media_index_manifests WHERE NOT(media_id=? AND media_version=? AND kind=? AND stream_key=? AND schema_version=? AND indexer_build=?) ORDER BY accessed_at,media_id LIMIT 1')
-        .get(currentId, currentVersion, ...identityArgs(identity)) as Record<string, any> | undefined;
+        .get(currentId, currentVersion, ...identityArgs(identity)) as { media_id: string; media_version: string; kind: string; stream_key: string;
+          schema_version: number; indexer_build: string; bytes: number } | undefined;
       if (!oldest) throw new AdminError(413, '帧索引缓存超过服务端容量上限。');
       this.db.prepare('DELETE FROM media_index_manifests WHERE media_id=? AND media_version=? AND ' + identityWhere)
         .run(oldest.media_id, oldest.media_version, oldest.kind, oldest.stream_key, oldest.schema_version, oldest.indexer_build);

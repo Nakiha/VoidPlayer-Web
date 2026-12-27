@@ -155,7 +155,7 @@ test('real slowly advancing JS reads keep the shared worker alive; an unresolved
   try {
     const started=performance.now();
     const result=await advancing.buildIndex(request,{policy,onProgress:data=>progress.push(data)});
-    assert.equal(result.packets,2);assert.ok(performance.now()-started>policy.idleTimeoutMs,'actual IO is deliberately slower than the idle period overall');
+    assert.equal(result.profile?.packets, 2);assert.ok(performance.now()-started>policy.idleTimeoutMs,'actual IO is deliberately slower than the idle period overall');
     assert.ok(progress.some(p=>(p.bytesRead??0)>0&&p.packets===0),'inspection/packet assembly report actual bytes, not timer heartbeats');
     assert.ok(progress.some(p=>p.scannedBytes===short.length));assert.equal(progress.at(-1)?.packets,2);
     await assert.rejects(stalled.buildIndex(request,{policy}),/进度停滞/);
