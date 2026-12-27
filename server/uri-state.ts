@@ -1,7 +1,33 @@
-import { brotliCompressSync, brotliDecompressSync, deflateRawSync, inflateRawSync, constants } from 'node:zlib';
+import { brotliCompress, brotliDecompress, deflateRaw, inflateRaw, constants } from 'node:zlib';
+import { promisify } from 'node:util';
+import { AdminError } from './admin-error.ts';
 import { packUriState, unpackUriState, parseUriState, URI_MAX_BYTES } from '../shared/review/uri-state.ts';
 import type { UriState } from '../shared/review/uri-state.ts';
 import { packBinaryUriState, unpackBinaryUriState } from '../shared/review/uri-binary.ts';
+
+const brotli = promisify(brotliCompress), unbrotli = promisify(brotliDecompress);
+const deflate = promisify(deflateRaw), inflate = promisify(inflateRaw);
+
+/** One task uses one zlib operation at a time. Leave worker pool capacity
+ * for media reads, and reject excess demand before queueing any compression. */
+export class UriCodecQueue {
+  private active = 0;
+  private waiting: (() => void)[] = [];
+
+  async run<T>(operation: () => Promise<T>): Promise<T> {
+    if (this.active < 2) this.active++;
+    else {
+      if (this.waiting.length >= 16) throw new AdminError(429, '分享链接处理繁忙，请稍后重试。', 'uri-busy');
+      await new Promise<void>(resolve => this.waiting.push(resolve));
+    }
+    try { return await operation(); }
+    finally {
+      const next = this.waiting.shift();
+      if (next) next();
+      else this.active--;
+    }
+  }
+}
 
 // Frozen ABI 1 dictionary: only object keys are coded; user text and external IDs remain literal values.
 const fields = ['version', 'presentation', 'outputColorSpace', 'colorMode', 'referenceDecode', 'decoder', 'depth', 'colorOutput',
@@ -33,7 +59,7 @@ function keys(value: unknown, decode = false): unknown {
     return [coded, keys(value, decode)];
   }));
 }
-export function encodeUriState(value: unknown) {
+export async function encodeUriState(value: unknown) {
   const state = parseUriState(value);
   if (state.tracks.some(track => track.local)) throw new Error('本地文件不能生成远端分享链接。');
   const payloads = [{ version: 2, raw: Buffer.from(packBinaryUriState(state)) }];
@@ -44,23 +70,25 @@ export function encodeUriState(value: unknown) {
     if (raw.length > URI_MAX_BYTES) throw new Error('URI 状态过大。');
     payloads.push({ version: 1, raw });
   }
-  const choices = payloads.flatMap(({ version, raw }) => [
-    { codec: 'n', data: raw },
-    { codec: 'd', data: deflateRawSync(raw, { level: 9 }) },
-    { codec: 'b', data: brotliCompressSync(raw, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }) },
-  ].map(({ codec, data }) => `${version}.${codec}.${data.toString('base64url')}`));
+  const choices: string[] = [];
+  for (const { version, raw } of payloads) {
+    const add = (codec: string, data: Buffer) => choices.push(version + '.' + codec + '.' + data.toString('base64url'));
+    add('n', raw);
+    add('d', await deflate(raw, { level: 6 }));
+    add('b', await brotli(raw, { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } }));
+  }
   const token = choices.sort((a, b) => a.length - b.length || a.localeCompare(b))[0];
   if (token.length > 16384) throw new Error('分享链接过大。');
   return token;
 }
-export function decodeUriState(token: string): UriState {
+export async function decodeUriState(token: string): Promise<UriState> {
   if (typeof token !== 'string' || token.length > 16384) throw new Error('分享链接过大。');
   const match = /^([12])\.([ndb])\.([A-Za-z0-9_-]+)$/.exec(token);
   if (!match) throw new Error('分享链接的 ABI 或编码不受支持。');
   const data = Buffer.from(match[3], 'base64url');
   if (data.toString('base64url') !== match[3]) throw new Error('分享链接编码无效。');
-  const raw = match[2] === 'b' ? brotliDecompressSync(data, { maxOutputLength: URI_MAX_BYTES })
-    : match[2] === 'd' ? inflateRawSync(data, { maxOutputLength: URI_MAX_BYTES }) : data;
+  const raw = match[2] === 'b' ? await unbrotli(data, { maxOutputLength: URI_MAX_BYTES })
+    : match[2] === 'd' ? await inflate(data, { maxOutputLength: URI_MAX_BYTES }) : data;
   if (raw.length > URI_MAX_BYTES) throw new Error('URI 状态过大。');
   if (match[1] === '2') return unpackBinaryUriState(raw);
   const packed = keys(JSON.parse(raw.toString('utf8')), true) as unknown[][];

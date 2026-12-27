@@ -67,10 +67,10 @@ await withBrowserFixture({ caseName: 'uri-state', engine, pageOptions: { viewpor
   const recipient = await context.newPage();
   await recipient.bringToFront();
   await recipient.setViewportSize({ width: 1024, height: 760 });
-  await recipient.goto(origin + '/?s=' + encodeUriState({ ...decoded.state, positionUs: 2000000, viewport: { ...decoded.state.viewport, channel: 'y' } }));
+  await recipient.goto(origin + '/?s=' + await encodeUriState({ ...decoded.state, positionUs: 2000000, viewport: { ...decoded.state.viewport, channel: 'y' } }));
   await recipient.waitForFunction(() => window.voidPlayer?.getState().tracks.length === 2 && !window.voidPlayer.getState().busy);
   await recipient.waitForFunction(() => window.voidPlayer.getViewport().mode === 'split' && window.voidPlayer.getState().positionUs === 2000000);
-  const recipientUrl = origin + '/?s=' + encodeUriState({ ...decoded.state, positionUs: 2000000, viewport: { ...decoded.state.viewport, channel: 'y' } });
+  const recipientUrl = origin + '/?s=' + await encodeUriState({ ...decoded.state, positionUs: 2000000, viewport: { ...decoded.state.viewport, channel: 'y' } });
   assert.equal(recipient.url(), recipientUrl, 'the shared binary payload stays compact after restoration');
   assert.equal(await recipient.evaluate(() => window.voidPlayer.getViewport().channel), 'y');
   const pan = { x: state.viewport.offsetX / state.panBasis.width, y: state.viewport.offsetY / state.panBasis.height };
@@ -107,7 +107,7 @@ await withBrowserFixture({ caseName: 'uri-state', engine, pageOptions: { viewpor
   assert.equal(recipient.url(), origin + '/', 'applying a snapshot never repopulates the clean address');
   const independent = await context.newPage();
   await independent.bringToFront();
-  await independent.goto(`${origin}/?s=${encodeUriState({ ...emptyUriState(), tracks: [{ slot: 'H', id: a.id, version: a.version, offsetUs: 0, visible: true }], positionUs: 1000000 })}`);
+  await independent.goto(`${origin}/?s=${await encodeUriState({ ...emptyUriState(), tracks: [{ slot: 'H', id: a.id, version: a.version, offsetUs: 0, visible: true }], positionUs: 1000000 })}`);
   await independent.waitForFunction(id => window.voidPlayer?.getState().tracks[0]?.slot === 'H' && window.voidPlayer.getState().marks.some(mark => mark.id === id), mark.id);
   await independent.locator('#toggle-sources').click();
   await independent.waitForFunction(() => !location.search);

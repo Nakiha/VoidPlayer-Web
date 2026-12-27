@@ -34,7 +34,7 @@ test('explicit library file links use the share ABI and preserve the pinned vers
   const entry = {id:'a'.repeat(24),version:'b'.repeat(24),name:'实验一/镜头 A/片段.mp4',root:'Archive',rootId:'archive',size:12,lastModified:1};
   const link = new URL(libraryFileLink(entry, 'https://review.example/admin#library'));
   assert.deepEqual([...link.searchParams.keys()], ['s']);
-  const state = decodeUriState(link.searchParams.get('s')!);
+  const state = await decodeUriState(link.searchParams.get('s')!);
   assert.deepEqual(state.tracks, [{ slot: 'A', id: entry.id, version: entry.version, offsetUs: 0, visible: true }]);
   assert.deepEqual(state.layout?.sources, { root: 'archive', directory: '实验一/镜头 A', all: false, tab: 'available', query: '', search: '' });
   assert.equal(state.layout?.panels.sources, true);

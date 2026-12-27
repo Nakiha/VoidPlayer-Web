@@ -1,4 +1,5 @@
 import { prepareBundledFrontend } from './frontend-releases.ts';
+import { UriCodecQueue } from './uri-state.ts';
 import { RuntimeLog } from './logging/runtime.ts';
 import { attachRuntimeLog, serverLog } from './logging/logger.ts';
 import { logPolicy } from '../shared/service/logging.ts';
@@ -75,7 +76,7 @@ async function startLoggedService(config: ServiceConfig, requireStatic: boolean,
   const connection = tls ? { ...tls, port: config.port } : undefined;
   const gateway = new ProtocolGateway(), listeners: ManagedServer[] = [];
   const shared = { library, admin, frontendStore, connection, traffic:createTrafficState(), roots: library.roots, staticDir: staticOk ? config.staticDir : undefined, logsDir: config.logsDir ?? undefined,
-    bindHost: config.host, allowedHosts: config.allowedHosts,
+    uriQueue: new UriCodecQueue(), bindHost: config.host, allowedHosts: config.allowedHosts,
     clientAddress: tls ? gateway.clientAddress : undefined,
     allowLocalReveal: config.allowLocalReveal && ['127.0.0.1', 'localhost', '::1'].includes(config.host) && ['darwin', 'win32'].includes(process.platform),
   };

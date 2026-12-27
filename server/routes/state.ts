@@ -33,10 +33,10 @@ export async function handleStateRoutes(ctx: RouteContext, req: IncomingMessage,
       if (url.pathname.endsWith('/encode') && req.method === 'POST') {
         if (!adminWriteAllowed(req, 'uri')) throw new AdminError(403, '生成分享链接需要同源请求。');
         const body = await readAdminJson(req, 65536) as { state?: unknown };
-        const token = encodeUriState(body?.state);
+        const token = await ctx.uriQueue.run(() => encodeUriState(body?.state));
         sendJson(res, 200, { abi: 1, token, url: '/?s=' + token });
       } else if (url.pathname.endsWith('/decode') && req.method === 'GET') {
-        sendJson(res, 200, { abi: 1, state: decodeUriState(url.searchParams.get('s') ?? '') });
+        sendJson(res, 200, { abi: 1, state: await ctx.uriQueue.run(() => decodeUriState(url.searchParams.get('s') ?? '')) });
       } else throw new AdminError(405, '不支持的 URI 操作。');
     } catch (error) {
       sendJson(res, error instanceof AdminError ? error.status : 400, agentErrorBody(error, ctx.requestId));

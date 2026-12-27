@@ -1,4 +1,5 @@
 import {requestContext} from './logging/request-context.ts';
+import { UriCodecQueue } from './uri-state.ts';
 import { ReportLogs } from './logging/reports.ts';
 import { serverLog } from './logging/logger.ts';
 import { DEFAULT_LOG_POLICY } from '../shared/service/logging.ts';
@@ -41,6 +42,7 @@ export interface ServerOptions {
   roots: import('./library-store.ts').MediaRoot[];
   tls?: HttpsOptions;
   connection?: ConnectionOptions;
+  uriQueue?: UriCodecQueue;
   bindHost?: string;
   allowedHosts?: readonly string[];
   clientAddress?: (req: IncomingMessage) => string;
@@ -72,6 +74,7 @@ export function createMediaServer(options: ServerOptions): ManagedServer {
   const flat = staticRoot.then(root => root ? { root, assets: new StaticAssets(root) } : undefined);
   const logLine = options.onLog ?? (entry => serverLog.info('http-request', entry));
   const reports = options.admin?.reports ?? new ReportLogs(options.logsDir ?? null, DEFAULT_LOG_POLICY.reports);
+  const uriQueue = options.uriQueue ?? new UriCodecQueue();
   const traffic=options.traffic ?? createTrafficState();
   const {sockets,recentRequests}=traffic;
 
@@ -103,7 +106,7 @@ export function createMediaServer(options: ServerOptions): ManagedServer {
     let logged = false, servingStaticFile = false;
     traffic.activeRequests++;
     const ctx: RouteContext = {
-      options, library, requestId, reports, currentFrontend: releases && (() => releases.currentBuildId()),
+      options, library, requestId, reports, uriQueue, currentFrontend: releases && (() => releases.currentBuildId()),
       actor: guestActor(browserUserId(req)) ?? options.admin?.users.user(browserUserId(req)) ?? null,
       adminExtra: { traffic, sockets, recentRequests },
     };
