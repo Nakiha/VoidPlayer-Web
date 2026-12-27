@@ -1,9 +1,10 @@
+import { isRecord } from '../../../shared/utils/values.ts';
 import { BUDGET } from '../../../shared/analysis/bitstream/contract.ts';
-import type { AnalysisTarget, AnalysisRangeTarget, AnalysisStreamTarget, SourcePictureKey } from '../../../shared/analysis/bitstream/contract.ts';
+import type { AnalysisGop, AnalysisTarget, AnalysisRangeTarget, AnalysisStreamTarget, SourcePictureKey } from '../../../shared/analysis/bitstream/contract.ts';
 import type { AnalysisCounters } from '../../../shared/analysis/bitstream/counters.ts';
 import type { DemandPlan } from '../../../shared/analysis/bitstream/demand.ts';
 import { AnalysisFailure, restoreFailure } from '../../../shared/analysis/bitstream/failure.ts';
-import { validateSummaryPacket, readSummaryStatus, readBoundedResponse, decodeProduct, PRODUCT_LIMIT } from '../../../shared/analysis/bitstream/products.ts';
+import { validateSummaryPacket, readSummaryStatus, readBoundedResponse, decodeProduct, validateOutput, PRODUCT_LIMIT } from '../../../shared/analysis/bitstream/products.ts';
 import type { AnalysisOutput } from '../../../shared/analysis/bitstream/products.ts';
 import type { StreamProgress } from '../../../shared/analysis/bitstream/stream.ts';
 import { AnalysisPollingBudget } from '../../../shared/analysis/bitstream/task-pool.ts';
@@ -19,22 +20,76 @@ type RemoteSink = {
   cached(picture: SourcePictureKey, buildId: string, target: Range): AnalysisOutput | null | undefined;
 };
 
-const headers = { 'content-type': 'application/json', 'x-voidplayer-action': 'bitstream-analysis' };
+const action = { 'x-voidplayer-action': 'bitstream-analysis' };
+type Chunk = {
+  id: string; url: string; cursor: number; picture?: SourcePictureKey; au?: number; product?: string; gop?: AnalysisGop;
+  cachedGop?: unknown; summaryBatch?: unknown; startCursor?: unknown; cached?: unknown;
+};
+type TaskStatus = {
+  state: string; seq: number; reason?: unknown; error?: string; result?: unknown; resultUrl?: string;
+  counters?: AnalysisCounters; progress?: StreamProgress; plan?: DemandPlan;
+  buildId?: string; published?: number; chunks?: Chunk[];
+};
+
+async function taskStatus(response: Response, signal: AbortSignal): Promise<TaskStatus> {
+  signal.throwIfAborted();
+  if (!response.ok) {
+    void response.body?.cancel().catch(() => {});
+    if (response.status === 404 || response.status === 410) throw new AnalysisFailure('cancelled', 'Analysis lease expired');
+    throw new AnalysisFailure('internal-error', `Analysis status failed (${response.status})`);
+  }
+  const value = await readSummaryStatus(response).catch(error => {
+    signal.throwIfAborted();
+    if (error instanceof SyntaxError) throw new AnalysisFailure('internal-error', 'Invalid analysis status JSON');
+    throw error;
+  });
+  if (!isRecord(value) || typeof value.state !== 'string' || !Number.isSafeInteger(value.seq)
+    || (value.error != null && typeof value.error !== 'string') || (value.plan != null && !isRecord(value.plan))
+    || (value.counters != null && !isRecord(value.counters)) || (value.progress != null && !isRecord(value.progress))) {
+    throw new AnalysisFailure('internal-error', 'Invalid analysis task status');
+  }
+  // The poll budget checks transitions. The consumer validates plan, source
+  // identity, transport cursor and product contents before publishing them.
+  return value as TaskStatus;
+}
+
+function unsupportedResult(value: unknown, blocks: boolean): AnalysisOutput {
+  if (!isRecord(value)) throw new Error('Invalid unsupported analysis result');
+  if (blocks) {
+    if (value.product !== 'blocks' || value.confidence !== 'partial' || value.validatedBlockCount !== 0
+      || value.payload !== null || value.emptyPayload !== true) throw new Error('Invalid unsupported product framing');
+    const { emptyPayload, ...product } = value;
+    value = { ...product, payload: new ArrayBuffer(0) };
+  }
+  const output = value as AnalysisOutput;
+  validateOutput(output);
+  return output;
+}
+
 async function lease(source: MediaSource, target: AnalysisTarget | Range, signal: AbortSignal) {
   const url = source.info.source!.url;
   const base = new URL(url, location.href);
   base.pathname = base.pathname.replace(/\/content$/, '') + '/bitstream-analysis/requests';
   const response = await fetch(base, {
-    method: 'POST', headers, signal,
+    method: 'POST', headers: { ...action, 'content-type': 'application/json' }, signal,
     body: JSON.stringify({
       version: referenceVersion(url),
       target: { ...target, ...(source.bitstreamIndexIdentity ? { indexIdentity: source.bitstreamIndexIdentity } : {}) },
     }),
   });
-  if (!response.ok) throw restoreFailure((await response.json()).reason, `Server analysis unavailable (${response.status})`);
-  const { requestId } = await response.json();
-  const status = new URL(`/api/bitstream-analysis/requests/${encodeURIComponent(requestId)}`, base);
-  return { base, status, release() { void fetch(status, { method: 'DELETE', headers, keepalive: true }).catch(() => {}); } };
+  const body = await readSummaryStatus(response).catch(error => {
+    signal.throwIfAborted();
+    if (response.ok && error instanceof AnalysisFailure) throw error;
+    return null;
+  });
+  if (!response.ok) throw restoreFailure(isRecord(body) ? body.reason : null, `Server analysis unavailable (${response.status})`);
+  if (!isRecord(body) || typeof body.requestId !== 'string' || !/^[\w-]{1,128}$/.test(body.requestId))
+    throw new AnalysisFailure('internal-error', 'Invalid analysis request identifier');
+  const endpoint = new URL(`/api/bitstream-analysis/requests/${body.requestId}`, base).href;
+  return {
+    base, status: new URL(endpoint),
+    release() { void fetch(new URL(endpoint), { method: 'DELETE', headers: action, keepalive: true }).catch(() => {}); },
+  };
 }
 
 function nextPoll(signal: AbortSignal) {
@@ -71,27 +126,27 @@ export class RemoteAnalysisClient {
         if (stream) status.searchParams.set('after', String(cursor));
         signal.throwIfAborted();
         const response = await fetch(status, { signal, cache: 'no-store' });
-        if (!response.ok)
-          throw new AnalysisFailure('cancelled', 'Analysis lease expired');
-        const state = stream && target.product === 'summary' ? await readSummaryStatus(response) : await response.json();
+        const state = await taskStatus(response, signal);
         signal.throwIfAborted();
         budget.observe(state);
-        if (stream && state.buildId !== this.sink.streamBuildId()) throw new Error('Stream status build identity mismatch');
+        if (stream && (typeof state.buildId !== 'string' || state.buildId !== this.sink.streamBuildId())) throw new Error('Stream status build identity mismatch');
+        if (stream && (!Number.isSafeInteger(state.published) || state.published! < cursor)) throw new Error('Invalid stream status cursor');
         if (state.plan) this.sink.acceptPlan(state.plan, target);
         if (state.progress) onProgress?.(state.progress);
         this.sink.queued(state.state === 'queued', state.counters);
-        if (!Array.isArray(state.chunks) || state.chunks.length > 32)
+        if (!Array.isArray(state.chunks) || state.chunks.length > 32 || !state.chunks.every(isRecord))
           throw new Error('Invalid analysis chunk manifest');
         let restoredGop = false;
         for (const chunk of state.chunks) {
           if (chunk.cachedGop !== undefined || chunk.summaryBatch !== undefined) {
             if (!stream || target.product !== 'summary') throw Error('Unexpected summary transport');
-            const packet = validateSummaryPacket(chunk, { cursor, published: state.published, sourceVersion: target.sourceVersion,
-              buildId: state.buildId, indexIdentity: target.indexIdentity });
+            const packet = validateSummaryPacket(chunk, { cursor, published: state.published!, sourceVersion: target.sourceVersion,
+              buildId: state.buildId!, indexIdentity: target.indexIdentity });
             this.sink.batch(() => { for (const output of packet.results) consume(output, packet.cached); });
             cursor = packet.cursor; budget.progress(); restoredGop = true;
             continue;
           }
+          if (typeof chunk.id !== 'string' || typeof chunk.url !== 'string') throw new Error('Invalid analysis chunk address');
           if (stream) {
             if (chunk.cursor !== cursor + 1) throw new Error('Invalid stream cursor');
           } else if (seen.has(chunk.id)) continue;
@@ -120,13 +175,13 @@ export class RemoteAnalysisClient {
         }
         if (state.state === 'complete' && (!stream || cursor === state.published)) return;
         if (state.state === 'unsupported' && state.result) {
-          consume(state.result);
+          consume(unsupportedResult(state.result, target.product === 'blocks'));
           return;
         }
         if (['error', 'cancelled', 'limited', 'unsupported'].includes(state.state)) {
           // Partial analysis can finish with several pages of valid results
           // still waiting to be consumed. Keep them before reporting failure.
-          if (stream && cursor < state.published && state.chunks.length) continue;
+          if (stream && cursor < state.published! && state.chunks.length) continue;
           throw restoreFailure(
             state.reason,
             state.error ?? 'Analysis cancelled',
@@ -149,22 +204,12 @@ export class RemoteAnalysisClient {
       for (;;) {
         signal.throwIfAborted();
         const response = await fetch(status, { signal, cache: 'no-store' });
-        if (!response.ok)
-          throw new AnalysisFailure(
-            'cancelled',
-            `Analysis status failed (${response.status})`,
-          );
-        const state = await response.json();
+        const state = await taskStatus(response, signal);
         signal.throwIfAborted();
         budget.observe(state);
         this.sink.queued(state.state === 'queued', state.counters);
         if (state.state === 'unsupported' && state.result) {
-          const value=state.result;
-          if(target.product==='blocks') {
-            if(value.product!=='blocks'||value.confidence!=='partial'||value.validatedBlockCount!==0||value.payload!==null||value.emptyPayload!==true)throw Error('Invalid unsupported product framing');
-            const {emptyPayload,...product}=value;return {...product,payload:new ArrayBuffer(0)};
-          }
-          return value;
+          return unsupportedResult(state.result, target.product === 'blocks');
         }
         if (
           ['error', 'cancelled', 'limited', 'unsupported'].includes(state.state)
@@ -174,6 +219,7 @@ export class RemoteAnalysisClient {
             state.error ?? 'Analysis cancelled',
           );
         if (state.state === 'complete') {
+          if (typeof state.resultUrl !== 'string') throw new Error('Missing analysis result URL');
           const resultURL = new URL(state.resultUrl, base);
           if (resultURL.origin !== base.origin)
             throw new Error('Invalid analysis result origin');

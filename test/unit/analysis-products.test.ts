@@ -421,13 +421,25 @@ test('remote cold and cached summary transport validates and publishes atomicall
     nalus: [{ offset: 0, size: 1, type: 5, temporalId: 0, layer: 0 }] }));
   const plan = makeDemandPlan([0, 1].map(au => ({ au, pts: 100 + au * 40000, dts: null, configuration: 0, offset: au, size: 1, key: au === 0 })), target, 'test');
   let mode = 'valid', downloads = 0;
+  const released: [string, string | null][] = [];
   globalThis.fetch = async (input, init) => {
     const url = String(input);
     assert.equal(new URL(url).pathname.includes('/content/'),false,'analysis subresources are siblings of content');
-    if (init?.method === 'DELETE') return Response.json({ ok: true });
+    if (init?.method === 'DELETE') {
+      released.push([url, new Headers(init.headers).get('content-type')]);
+      assert.equal(new Headers(init.headers).get('x-voidplayer-action'), 'bitstream-analysis');
+      return Response.json({ ok: true });
+    }
     if (url.includes('capabilities')) return Response.json({ buildId: 'test' });
-    if (init?.method === 'POST') return Response.json({ requestId: 'request' });
+    if (init?.method === 'POST') {
+      if (mode === 'proxy') return new Response('<h1>Unavailable</h1>', { status: 502 });
+      if (mode === 'invalid') return Response.json({ requestId: '..' });
+      return Response.json({ requestId: 'request' });
+    }
     if (url.includes('/chunks/')) { downloads++; throw Error('unexpected picture download'); }
+    if (mode === 'poll-proxy') return new Response('<h1>Bad gateway</h1>', { status: 502 });
+    if (mode === 'poll-expired') return new Response(null, { status: 404 });
+    if (mode === 'poll-invalid') return new Response('not json');
     assert.equal(new URL(url).searchParams.get('pack'), 'summary');
     const batch = structuredClone(summaries);
     if (mode === 'build') batch[1].buildId = 'other';
@@ -450,6 +462,21 @@ test('remote cold and cached summary transport validates and publishes atomicall
       }
       service.dispose();
     }
+    const failures = {
+      proxy: /Server analysis unavailable \(502\)/,
+      invalid: /Invalid analysis request identifier/,
+      'poll-proxy': { code: 'internal-error', message: /Analysis status failed \(502\)/ },
+      'poll-expired': { code: 'cancelled', message: /Analysis lease expired/ },
+      'poll-invalid': /Invalid analysis status JSON/,
+    };
+    for (const [key, failure] of Object.entries(failures)) {
+      mode = key;
+      const service = new BitstreamAnalysisService(() => {});
+      try {
+        await assert.rejects(service.requestStream(source, target, 'A'), failure);
+      } finally { service.dispose(); }
+    }
+    assert.deepEqual(released, Array.from({ length: 8 }, () => ['http://localhost/api/bitstream-analysis/requests/request', null]));
     assert.equal(downloads, 0);
   } finally { globalThis.fetch = saved.fetch; if (saved.location) Object.defineProperty(globalThis, 'location', saved.location); else Reflect.deleteProperty(globalThis, 'location'); }
 });

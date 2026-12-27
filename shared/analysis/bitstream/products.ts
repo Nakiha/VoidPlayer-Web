@@ -16,7 +16,7 @@ export const PRODUCT_SCHEMA = 5;
 export const PRODUCT_LIMIT = Object.freeze({ metadata: 1024 * 1024, page: 1024 * 1024, frame: 5 * 1024 * 1024, inFlight: 32 * 1024 * 1024, pageItems: 32 });
 /** Transport only: cached GOPs reuse the existing per-picture disk records. */
 export const SUMMARY_BATCH_LIMIT = Object.freeze({ bytes: 8 * 1024 * 1024, pictures: 8192 });
-export async function readSummaryStatus(response: Response): Promise<any> {
+export async function readSummaryStatus(response: Response): Promise<unknown> {
   const limit = SUMMARY_BATCH_LIMIT.bytes + 1024 * 1024;
   const length = response.headers.get('content-length');
   if (length !== null && (!Number.isSafeInteger(Number(length)) || Number(length) <= 0 || Number(length) > limit)) throw new AnalysisFailure('resource-limit', 'Summary status transport budget exceeded');
