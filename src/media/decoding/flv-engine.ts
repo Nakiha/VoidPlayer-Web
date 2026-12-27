@@ -142,7 +142,7 @@ export class FlvEngine {
           phase = 'first-frame';
           if (native) { this.decoder = native; this.timeline=new PacketTimeline(this.index,native,plan.read,true,()=>this.indexComplete); onProgress?.('first-frame'); this.primed = await this.extract(0); }
         } catch (error) {
-          if (error instanceof MediaOpenError && error.stage !== 'decode') throw error;
+          if (!(error instanceof MediaOpenError) || error.stage !== 'decode') throw error;
           this.nativeDiagnostics.push({ reason: 'native-failed', phase, error: error instanceof Error ? error.message : String(error) });
           this.decoder?.close(); this.decoder = undefined!;
         }
@@ -174,6 +174,7 @@ export class FlvEngine {
     try { return await this.extractFrame(position, recycle); }
     catch (error) {
       const packet = this.index?.packets[(this.index.displayOrder ?? this.index.order)[position]];
+      if (!(error instanceof MediaOpenError)) throw error;
       const failure = packetDecodeError(error, `FLV ${this.index?.codec ?? ''} ${this.decoder?.kind ?? ''} 第 ${position + 1} 帧（包位置 ${packet?.offset ?? '未知'}）`);
       if (failure.stage === 'decode' || failure.stage === 'resource') this.decodeFailure = failure;
       throw failure;

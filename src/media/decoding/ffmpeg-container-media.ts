@@ -162,7 +162,7 @@ async function openFFmpegMediaInner(file: FallbackInput, deps: FallbackDeps, ope
     } catch (error) {
       lastError = error;
       loadAborted(deps.signal);
-      if (error instanceof MediaOpenError && ['input', 'resource'].includes(error.stage)) { rpc.terminate(); throw error; }
+      if (!(error instanceof MediaOpenError) || error.stage !== 'decode') { rpc.terminate(); throw error; }
       scoped.warn('media', 'WASM core 初始化失败，尝试下一个候选', { glueURL, error: error instanceof Error ? error.message : String(error) });
       init = null;
     } finally { detachAbort(); }

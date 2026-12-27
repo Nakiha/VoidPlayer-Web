@@ -93,6 +93,11 @@ async function openInput(input: RandomAccessInput, meta: MediaMeta, customSoftwa
     };
     const native = async () => {
       nativeOpens++;
+      // An explicitly supplied MP4 decoder owns software fallback. Do not start
+      // the packet adapter's internal software core when native decode is absent.
+      if (packetMp4 && customSoftware && typeof VideoDecoder === 'undefined') {
+        throw new MediaOpenError('decode', '当前浏览器不支持 WebCodecs。');
+      }
       return container === 'flv'
         ? (async () => { const { openFlvMedia } = await import('./decoding/flv-media.ts'); return openFlvMedia(input, meta, { signal, onProgress, rawNative: reference }); })()
         : packetJs ? jsAdmission.open(false) : packetMp4 ? openMp4Packet(false)

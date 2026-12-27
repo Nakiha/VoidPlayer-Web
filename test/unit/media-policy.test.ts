@@ -51,6 +51,29 @@ function plan(overrides:Partial<MediaOpenPlan>):MediaOpenPlan {
   return {meta:{name:'clip',size:1,lastModified:0},input:{file:new Blob(['x'])},reference:false,softwareOnly:false,depth:2,
     native:async()=>source().value,software:async()=>source('ffmpeg-wasm').value,...overrides};
 }
+test('unclassified failures keep their identity and cannot start software fallback', async () => {
+  for (const error of [new TypeError('fetch interrupted'), new Error('internal defect'), { stage: 'decode' }]) {
+    let opens = 0;
+    await assert.rejects(openMediaPlan(plan({
+      native: async () => { throw error; },
+      software: async () => { opens++; return source('ffmpeg-wasm').value; },
+    })), cause => cause === error);
+    assert.equal(opens, 0);
+  }
+});
+
+test('a failed reference witness is not opened twice by the outer media plan', async () => {
+  const native = source(), failure = new MediaOpenError('decode', 'no witness');
+  let opens = 0;
+  await assert.rejects(openMediaPlan(plan({
+    reference: true,
+    native: async () => native.value,
+    software: async () => { opens++; throw failure; },
+  })), cause => cause === failure);
+  assert.equal(opens, 1);
+  assert.equal(native.disposed(), 1);
+});
+
 test('all adapter plans share preference and stage-based fallback, without an input/resource retry',async()=>{
   for(const stage of ['input','resource','container','codec','decode'] as const){
     let software=0;const error=new MediaOpenError(stage,'probe failure');

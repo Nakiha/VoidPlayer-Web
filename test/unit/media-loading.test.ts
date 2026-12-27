@@ -26,6 +26,27 @@ test('MP4 software admission preserves JS container/codec failures without a WAS
   }
 });
 
+test('unstaged packet worker errors do not launch a second core on isolated pages', async t => {
+  for (const [key, value] of [['crossOriginIsolated', true], ['document', { baseURI: 'https://example.invalid/' }]] as const) {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+    t.after(() => { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); });
+  }
+  let workers = 0, stopped = 0;
+  class FailedPacketWorker extends EventTarget {
+    postMessage({ id }: { id: number }) {
+      queueMicrotask(() => this.dispatchEvent(new MessageEvent('message', { data: { id, ok: false, error: 'unknown IO failure' } })));
+    }
+    terminate() { stopped++; }
+  }
+  const file = new File([new Uint8Array(32)], 'failed.mp4');
+  await assert.rejects(openSoftwareMedia({ file }, file, {
+    workerFactory: () => { workers++; return new FailedPacketWorker() as unknown as Worker; },
+  }, 'isobmff'), error => error instanceof Error && !(error instanceof MediaOpenError) && error.message === 'unknown IO failure');
+  assert.equal(workers, 1);
+  assert.equal(stopped, 1);
+});
+
 test('HTTP fallback probes bounded bytes then passes URL and metadata without a whole-file memory cap', async () => {
   const meta = { name: 'test.mpg', size: 10 * 1024 ** 3, lastModified: 1 };
   const progress: string[] = [];

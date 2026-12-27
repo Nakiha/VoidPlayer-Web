@@ -78,7 +78,7 @@ export async function admitReferenceSource(source: MediaSource, software: () => 
       // A successful software first frame is already the fallback source. If
       // native readback or its witness check fails, keep it instead of opening
       // and indexing the same media a second time.
-      if (error instanceof DOMException && error.name === 'AbortError') throw error;
+      if (!(error instanceof MediaOpenError) || error.stage !== 'decode') throw error;
       disposeCandidate();
       returnWitness = true;
       contextLog().warn('media', '硬件首帧核验失败，复用已就绪的软件解码源', {

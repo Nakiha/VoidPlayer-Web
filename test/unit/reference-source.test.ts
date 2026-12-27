@@ -91,6 +91,20 @@ test('verified frame delivery uses the finalized namespace without inventing or 
   assert.equal(slot.take(0)?.sourcePicture, undefined, 'an unverified frame never gains an inferred AU');
 });
 
+test('a native probe defect releases both sources without silently selecting the software witness', async () => {
+  const original = globalThis.Worker;
+  globalThis.Worker = IdleWorker as unknown as typeof Worker;
+  const native = mediaSource('webcodecs', 2), software = mediaSource('ffmpeg-wasm', 2);
+  const failure = new TypeError('unclassified read failure');
+  native.source.frameAt = async () => { throw failure; };
+  try {
+    await assert.rejects(admitReferenceSource(native.source, async () => software.source, 1), cause => cause === failure);
+    assert.equal(native.disposeCount(), 1);
+    assert.equal(software.disposeCount(), 1);
+    assert.equal(software.frameCloseCalls(), 1);
+  } finally { globalThis.Worker = original; }
+});
+
 test('reference admission reuses a validated software witness when native geometry mismatches', async () => {
   const originalWorker = globalThis.Worker;
   globalThis.Worker = IdleWorker as unknown as typeof Worker;

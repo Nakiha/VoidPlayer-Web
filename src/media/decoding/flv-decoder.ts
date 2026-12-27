@@ -288,7 +288,8 @@ function openWasmPackets(index: PacketConfiguration, { core, heap }: Awaited<Ret
 }
 
 export function packetDecodeError(error: unknown, context: string): MediaOpenError {
-  const result = new MediaOpenError(error instanceof MediaOpenError ? error.stage : 'decode', `${context}失败：${error instanceof Error ? error.message : String(error)}`);
+  const stage = error instanceof MediaOpenError ? error.stage : 'decode', code = error instanceof MediaOpenError ? error.code : undefined;
+  const result = new MediaOpenError(stage, `${context}失败：${error instanceof Error ? error.message : String(error)}`, code);
   result.cause = error;
   return result;
 }

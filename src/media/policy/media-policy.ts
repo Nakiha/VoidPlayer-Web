@@ -22,57 +22,53 @@ export function openMediaPlan(plan: MediaOpenPlan): Promise<MediaSource> {
   const log = contextLog();
   return abortableLoad((async () => {
     loadAborted(plan.signal);
-    const admit = async (source: MediaSource) => {
+    const admitOwned = async (source: MediaSource): Promise<MediaSource> => {
       if (!plan.reference) return source;
-      if (source.admitReference) return source.admitReference(plan.depth);
-      if (source.reconfigureColorMode) {
-        await source.reconfigureColorMode('reference', { decoder: source.info.decoder === 'webcodecs' ? 'hardware' : 'software', depth: plan.depth as ReferenceDecode['depth'] }, plan.signal);
+      // Generic reference admission owns its witness and disposes rejected
+      // candidates. Adapter hooks borrow the source until they succeed.
+      if (!source.admitReference && !source.reconfigureColorMode) return admitReferenceSource(source, plan.software, plan.depth);
+      try {
+        if (source.admitReference) return await source.admitReference(plan.depth);
+        await source.reconfigureColorMode!('reference', {
+          decoder: source.info.decoder === 'webcodecs' ? 'hardware' : 'software',
+          depth: plan.depth as ReferenceDecode['depth'],
+        }, plan.signal);
         return source;
+      } catch (error) {
+        source.dispose();
+        loadAborted(plan.signal);
+        throw error;
       }
-      return admitReferenceSource(source, plan.software, plan.depth);
     };
-    if (plan.softwareOnly) {
-      const software = await plan.software();
-      try { return plan.reference ? await admit(software) : software; }
-      catch (error) { software.dispose(); throw error; }
-    }
-    let nativeError: unknown;
-    let source: MediaSource | undefined;
-    let adapterManagedAdmission = false;
+    if (plan.softwareOnly) return admitOwned(await plan.software());
+
+    plan.onProgress?.('decode');
+    let source: MediaSource;
     try {
-      plan.onProgress?.('decode');
       source = await plan.native();
-      if (plan.reference && (source.admitReference || source.reconfigureColorMode)) {
-        adapterManagedAdmission = true;
-        source = await admit(source);
-        adapterManagedAdmission = false;
-      } else if (plan.reference) {
-        source = await admit(source);
-      }
-      log.info('media', source.info.decoder === 'webcodecs' ? '使用 WebCodecs 解码路径' : 'WASM 回退解码已启用', { name: plan.meta.name, codec: source.info.codec });
-      return source;
-    } catch (error) {
-      // Until admission succeeds, this plan owns the acquired adapter source.
-      // Cancellation cannot bypass its release when the admission rejects late.
-      if (adapterManagedAdmission) { source?.dispose(); loadAborted(plan.signal); throw error; }
+    } catch (nativeError) {
       loadAborted(plan.signal);
-      if (plan.nativeOwnsFallback) throw error;
-      nativeError = error;
-    }
-    const stage = nativeError instanceof MediaOpenError ? nativeError.stage : 'decode';
-    if (stage === 'input' || stage === 'resource') throw nativeError;
-    log.info('media', 'WebCodecs 路径不可用，尝试 WASM 回退', { name: plan.meta.name, stage, reason: nativeError instanceof Error ? nativeError.message : String(nativeError) });
-    let fallbackSource: MediaSource | undefined;
-    try {
+      if (plan.nativeOwnsFallback || !(nativeError instanceof MediaOpenError) ||
+        !['container', 'codec', 'decode'].includes(nativeError.stage)) throw nativeError;
+      log.info('media', 'WebCodecs 路径不可用，尝试 WASM 回退', {
+        name: plan.meta.name, stage: nativeError.stage, reason: nativeError.message,
+      });
       plan.onProgress?.('decode');
-      fallbackSource = await plan.software();
-      log.info('media', 'WASM 回退解码已启用', { name: plan.meta.name, codec: fallbackSource.info.codec });
-      return plan.reference ? await admit(fallbackSource) : fallbackSource;
-    } catch (fallbackError) {
-      fallbackSource?.dispose();
-      loadAborted(plan.signal);
-      log.warn('media', 'WASM 回退也不支持', { name: plan.meta.name, error: String(fallbackError) });
-      throw await explainMediaFailure(plan.input, nativeError, fallbackError, plan.signal);
+      try {
+        source = await plan.software();
+      } catch (fallbackError) {
+        loadAborted(plan.signal);
+        if (!(fallbackError instanceof MediaOpenError)) throw fallbackError;
+        log.warn('media', 'WASM 回退也不支持', { name: plan.meta.name, error: String(fallbackError) });
+        throw await explainMediaFailure(plan.input, nativeError, fallbackError, plan.signal);
+      }
     }
+    // Reference admission may itself open a software witness. Its error must
+    // not initiate an additional open of the same container.
+    const selected = await admitOwned(source);
+    log.info('media', selected.info.decoder === 'webcodecs' ? '使用 WebCodecs 解码路径' : 'WASM 回退解码已启用', {
+      name: plan.meta.name, codec: selected.info.codec,
+    });
+    return selected;
   })(), plan.signal, source => source.dispose());
 }

@@ -202,13 +202,17 @@ export class WorkerRpc<C extends CommandsShape<C> = FfmpegCommands> {
     if (this.failure) return;
     try { this.worker.postMessage({ id: 0, type: 'cached-audio', pts, generation }); } catch {}
   }
-  call<K extends keyof C & string>(type: K, payload: NoInfer<C[K]['request']>, transfer: Transferable[] = [], timeoutMs = 15000, idleTimeout = false): Promise<C[K]['response']> {
+  call<K extends keyof C & string>(type: K, payload: NoInfer<C[K]['request']>, transfer: Transferable[] = [], timeoutMs = 15000,
+    idleTimeout = false, timeoutStage?: OpenStage): Promise<C[K]['response']> {
     if (this.failure) return Promise.reject(this.failure);
     const id = this.nextId++;
     if (type === 'init') this.indexRequestId = id;
     this.requests.push({id,type,pts:'pts' in payload ? payload.pts : undefined,index:'index' in payload ? payload.index : undefined});if(this.requests.length>16)this.requests.shift();
     return new Promise<C[K]['response']>((resolve, reject) => {
-      const expire = () => this.terminate(new Error(`WASM ${type} 超时（${timeoutMs} ms）`));
+      const expire = () => {
+        const message = `WASM ${type} 超时（${timeoutMs} ms）`;
+        this.terminate(timeoutStage ? new MediaOpenError(timeoutStage, message) : new Error(message));
+      };
       const entry = { resolve: resolve as (v: unknown) => void, reject, timer: setTimeout(expire, timeoutMs),
         refresh: idleTimeout ? () => { clearTimeout(entry.timer); entry.timer = setTimeout(expire, timeoutMs); } : undefined };
       this.pending.set(id, entry);

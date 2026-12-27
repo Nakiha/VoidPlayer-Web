@@ -92,12 +92,14 @@ export async function openPacketMedia(container: 'flv' | 'mp4' | JsPacketFormat,
         init = await rpc.call('init', { input, glueURL, wasmBinary: deps.wasmBinary,
           forceWasm: container === 'flv' || !!deps.forceWasm, threads: startupThreads(glueURL),
           ...(jsPackets?{container,persistent:true,sourceVersion:deps.sourceVersion!,preparedTsSession:rpc===deps.preparedTs?.rpc?deps.preparedTs?.session:undefined}:{container,prepared:restore}) }, [],
-          container === 'flv' && fallbackCoreVariant(glueURL) === 'multi-thread' ? 10000 : libraryPlayback ? 120000 : 60000, libraryPlayback || jsPackets);
+          container === 'flv' && fallbackCoreVariant(glueURL) === 'multi-thread' ? 10000 : libraryPlayback ? 120000 : 60000, libraryPlayback || jsPackets,
+          // Only FLV has already completed its separate IO/prepare phase.
+          container === 'flv' ? 'decode' : undefined);
         selected = glueURL;
       } catch (error) {
         rpc.terminate(); rpc = undefined; failure = error;
         loadAborted(deps.signal);
-        if (error instanceof MediaOpenError && error.stage !== 'decode') throw error;
+        if (!(error instanceof MediaOpenError) || error.stage !== 'decode') throw error;
         if (glueURL === single) break;
         contextLog().warn('media', '压缩包解码器初始化失败，尝试下一个 core', {
           coreVariant: fallbackCoreVariant(glueURL),
@@ -291,6 +293,13 @@ export async function openPacketMedia(container: 'flv' | 'mp4' | JsPacketFormat,
       if (kind === 'native') delete info.coreVariant;
       return result;
     };
+    const preferNative = async () => {
+      try { await setDecoder('native'); }
+      catch (error) {
+        if (!(error instanceof MediaOpenError) || error.stage !== 'decode') throw error;
+        // The worker has kept the prior software decoder and shared index.
+      }
+    };
     const reconfigureColorMode = async (mode: ColorMode, decode: ReferenceDecode, signal?: AbortSignal) => {
       if (disposed) throw new Error('媒体已释放。');
       loadAborted(signal);
@@ -310,7 +319,7 @@ export async function openPacketMedia(container: 'flv' | 'mp4' | JsPacketFormat,
         holdReservation();
         if (decode.decoder === 'software' && info.decoder === 'webcodecs') await setDecoder('software');
         if (decode.decoder === 'hardware' && info.decoder === 'ffmpeg-wasm') {
-          try { await setDecoder('native'); } catch { /* Browser decoding may not be available; keep the shared software decoder. */ }
+          await preferNative();
         }
         if (decode.decoder === 'hardware' && info.decoder === 'webcodecs') {
           let witness: DecodedFrame | undefined, candidate: MediaSource | undefined, probe: DecodedFrame | undefined;
@@ -333,8 +342,11 @@ export async function openPacketMedia(container: 'flv' | 'mp4' | JsPacketFormat,
           } catch (error) {
             probe?.close(); probe = undefined;
             candidate?.dispose(); candidate = undefined;
-            if (signal?.aborted || error instanceof DOMException && error.name === 'AbortError') { presentationMode = previousMode; throw error; }
-            loadAborted(signal);
+            if (signal?.aborted || !(error instanceof MediaOpenError) || error.stage !== 'decode') {
+              presentationMode = previousMode;
+              loadAborted(signal);
+              throw error;
+            }
             contextLog().warn('media', '硬件首帧核验失败，复用共享容器索引并切换软件解码器', {
               error: error instanceof Error ? error.message : String(error),
             });
@@ -351,7 +363,7 @@ export async function openPacketMedia(container: 'flv' | 'mp4' | JsPacketFormat,
       } else {
         deactivateVerifiedNativeYuv();
         if (info.decoder === 'ffmpeg-wasm') {
-          try { await setDecoder('native'); } catch { /* Keep the decoder if WebCodecs cannot be restored. */ }
+          await preferNative();
         }
         presentationMode = 'browser';
         try { await validateFirst(); }
