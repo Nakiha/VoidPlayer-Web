@@ -327,8 +327,11 @@ export async function openPacketMedia(container: 'flv' | 'mp4' | JsPacketFormat,
         if (decode.decoder === 'hardware' && info.decoder === 'webcodecs') {
           let witness: DecodedFrame | undefined, candidate: MediaSource | undefined, probe: DecodedFrame | undefined;
           try {
+            // This temporary decoder produces one frame. Use the single-core
+            // candidate without changing the selected playback fallback.
+            // An explicit custom glue URL remains the sole candidate.
             const raw = await activeRpc.call('reference-witness', {
-              glueURL: selected, wasmBinary: deps.wasmBinary, threads: threadsFor(selected),
+              glueURL: single, wasmBinary: deps.wasmBinary, threads: threadsFor(single),
             }, [], 60000);
             witness = await toDecodedFrame(raw);
             const { nativeYuvSource, verifyNativeWitness } = await import('./native-yuv-source.ts');
@@ -339,7 +342,11 @@ export async function openPacketMedia(container: 'flv' | 'mp4' | JsPacketFormat,
             nativeWitnessReadback = true;
             candidate = nativeYuvSource(source, decode.depth, witness.description.yuv?.chromaLocation ?? null, false);
             probe = await candidate.frameAt(0);
+            loadAborted(signal);
+            if (disposed) throw new Error('媒体已释放。');
             verifyNativeWitness(probe, witness);
+            verifiedFrame.offer(probe);
+            probe = undefined;
             verifiedNativeYuv = candidate;
             candidate = undefined;
           } catch (error) {
@@ -360,7 +367,7 @@ export async function openPacketMedia(container: 'flv' | 'mp4' | JsPacketFormat,
           }
         }
         presentationMode = 'reference';
-        try { await validateFirst(); }
+        try { if (!verifiedNativeYuv) await validateFirst(); }
         catch (error) { presentationMode = previousMode; throw error; }
         if (info.decoder === 'webcodecs') releaseReservation();
       } else {
@@ -483,7 +490,7 @@ export async function openPacketMedia(container: 'flv' | 'mp4' | JsPacketFormat,
       },
       async frameAt(pts) {
         await ensureIndexed(pts);
-        const frame = verifiedFrame.take(pts) ?? await extract(pts);
+        const frame = await extract(pts);
         if (!frame) throw new MediaOpenError('decode','没有可显示帧。');
         return frame;
       },
@@ -527,7 +534,7 @@ export async function openPacketMedia(container: 'flv' | 'mp4' | JsPacketFormat,
     // Keep the raw decoder as the witness adapter's input. Callers retain a
     // stable outer view when a later color transaction changes the active reader.
     const selectedSource = withFrameAccess(source, {
-      frameAt: pts => (verifiedNativeYuv ?? source).frameAt(pts),
+      async frameAt(pts) { return verifiedFrame.take(pts) ?? (verifiedNativeYuv ?? source).frameAt(pts); },
       framesAfter: (pts, count) => (verifiedNativeYuv ?? source).framesAfter(pts, count),
       framesFrom: pts => (verifiedNativeYuv ?? source).framesFrom(pts),
       framesFollowing: pts => (verifiedNativeYuv ?? source).framesFollowing!(pts),

@@ -52,6 +52,18 @@ try {
     const errors = []; page.on('pageerror', e => errors.push(e.message));
     await page.addInitScript(() => {
       localStorage.setItem('voidplayer.color-mode', 'reference');
+      const post = Worker.prototype.postMessage;
+      const pending = new WeakMap();
+      window.witnesses = [];
+      Worker.prototype.postMessage = function(message, ...rest) {
+        if (message?.type === 'reference-witness') {
+          const data = { core: new URL(message.glueURL).pathname.split('/').at(-1), threads: message.threads, reads: 0 };
+          pending.set(this, data);
+          window.witnesses.push(data);
+        }
+        if (message?.type === 'at' && pending.has(this)) pending.get(this).reads++;
+        return post.call(this, message, ...rest);
+      };
     });
     if (fault) await page.route(/\/assets\/(packet-worker|native-yuv-worker)-.*\.js$/, async route => {
       const response = await route.fetch(); let prefix = '';
@@ -140,8 +152,26 @@ try {
         };
         assert.ok(logs.events.some(failureMatches), 'fallback reports the actual admission failure');
       }
+      async function checkWitness(container, decoder) {
+        const actual = await page.evaluate(() => window.witnesses.at(-1));
+        if (!actual && decoder !== 'webcodecs') return;
+        console.log('Reference admission', container, decoder, JSON.stringify(actual));
+        assert.equal(actual?.core, 'voidplayer-core.js', 'a temporary witness does not start a pthread pool');
+        assert.equal(actual.threads, 1);
+        if (decoder === 'webcodecs') assert.equal(actual.reads, 1, 'first presentation consumes the certified native frame');
+      }
+      await checkWitness('flv', state.tracks[0].decoder);
       for (const ptsUs of [1000000, 0, 500000]) await call('seek_review', { ptsUs });
       assert.equal((await call('get_review_session')).tracks[0].frame.ptsUs, 480000);
+      if (!fault && !software && !local && codec === 'h264') {
+        // MP4 uses the normal threaded software fallback candidates. The
+        // one-frame admission probe must stay independent of that selection.
+        const listing = await call('list_library');
+        await call('remove_review_track', { slot: 'A' });
+        await page.evaluate(() => { window.witnesses = []; });
+        await loadLibraryItem({ id: listing.entries.find(e => e.name === 'h264.mp4').id, slot: 'A' });
+        await checkWitness('mp4', (await call('get_review_session')).tracks[0].decoder);
+      }
       if (!fault && !software && codec === 'av1' && !local) {
         if (!playbackBenchmarksEnabled) await verifyPlaybackPresentation(page);
         else {

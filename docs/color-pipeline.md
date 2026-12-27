@@ -261,6 +261,13 @@ Different coded allocations may therefore pass when only their padding differs.
 PTS, crop, packing validity, bit depth, siting and resolved color checks remain
 mandatory. This does not certify arbitrary differences in decoded edge pixels.
 
+For packet-fed media the temporary software witness uses the bundled
+single-thread core on the same index and reader. Explicit core overrides are
+preserved. The selected playback decoder keeps its own thread budget. Once
+all checks pass, the source owns the verified native planes until the first
+read at time zero, a different seek, a mode change, or disposal. The first
+read transfers ownership exactly once, using the finalized source version.
+
 ### Packet-fed container metadata
 
 JavaScript demux adapters retain container metadata independently of decoder
