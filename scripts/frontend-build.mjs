@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rename, rm, stat } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 
@@ -24,7 +24,15 @@ export async function stageFrontend(target, scratch, build) {
       if (await exists(target)) await rm(previous, { recursive: true });
       else await rename(previous, target);
     }
-    const stage = await mkdtemp(path.join(scratch, 'candidate-'));
+    // mkdtemp appends six alphanumerics. Only the exclusive writer can
+    // reclaim a stage left by a crash. Keep unrelated files and links intact.
+    const directory = path.resolve(scratch);
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.isSymbolicLink() || !/^candidate-[a-zA-Z0-9]{6}$/.test(entry.name)) continue;
+      const orphan = path.resolve(directory, entry.name);
+      if (path.dirname(orphan) === directory) await rm(orphan, { recursive: true, force: true });
+    }
+    const stage = await mkdtemp(path.join(directory, 'candidate-'));
     try {
       await build(stage);
       const existed = await exists(target);
