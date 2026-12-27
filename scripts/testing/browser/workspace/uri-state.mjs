@@ -167,10 +167,17 @@ await withBrowserFixture({ caseName: 'uri-state', engine, pageOptions: { viewpor
   assert.equal(await localRow.locator('.source-annotation-count').count(), 0);
   await expectCount(a, 1);
   await expectCount(b, 0);
+  await countRow(b).hover();
+  const tooltipCount = count => page.waitForFunction(value => {
+    const tip = document.querySelector('#control-tooltip');
+    return !tip.hidden && tip.textContent === value + ' 条标注';
+  }, count);
+  await tooltipCount(0);
   assert.ok(requests.some(url => new URL(url).pathname === '/api/annotations/counts'
     && new URL(url).searchParams.getAll('source').length > 1), 'visible source versions share one request');
   await call(page, 'add_review_mark', { slot: 'B', text: '详细列表数量刷新' });
   await expectCount(b, 1);
+  await tooltipCount(1);
   await density.click();
   assert.equal(await localRow.evaluate(row => row.getBoundingClientRect().height), 28);
   assert.ok(await countRow(b).isHidden(), 'compact rows hide counts even while the video is loaded');

@@ -11,8 +11,8 @@ function showCount(node: HTMLElement, count: number | undefined) {
   }
   const value = String(count);
   const label = t(msg('sources.annotationCount', '{count, plural, other {# 条标注}}'), { count });
-  node.dataset.tooltip = label;
-  opener?.setAttribute('aria-description', label);
+  if (node.dataset.tooltip !== label) node.dataset.tooltip = label;
+  if (opener && opener.getAttribute('aria-description') !== label) opener.setAttribute('aria-description', label);
   if (node.dataset.count !== value) {
     node.dataset.count = value;
     node.lastElementChild!.textContent = value;
