@@ -31,6 +31,44 @@ function ndjsonResponse(lines: string[], disconnect = false): Response {
   }), { headers: { 'content-type': 'application/x-ndjson; charset=utf-8' } });
 }
 
+test('an index transfer rejects mismatched event forms, invalid progress and malformed document envelopes', async t => {
+  const endpoint = 'http://localhost/api/media/' + ID + '/content?v=1';
+  const value = { epoch: 1, index: { example: true } };
+  const bytes = encoder.encode(JSON.stringify(value));
+  const manifest = { type: 'manifest', protocol: 1, epoch: 1, kind: 'flv', state: 'complete', encoding: 'json-utf8-base64',
+    totalBytes: bytes.length, batchBytes: 65536, lastSeq: 0 };
+  const batch = { type: 'batch', seq: 0, data: Buffer.from(bytes).toString('base64') };
+  const progress = { type: 'progress', phase: 'transfer', seq: 0, bytesSent: bytes.length };
+  const complete = { type: 'complete', lastSeq: 0, totalBytes: bytes.length };
+  let lines: unknown[] = [manifest, batch, progress, complete];
+  let legacy = false, posts = 0;
+  t.mock.method(globalThis, 'fetch', async (_: unknown, init?: RequestInit) => {
+    if (init?.method === 'POST') { posts++; return new Response(null); }
+    return legacy ? Response.json({ epoch: 1 }) : ndjsonResponse(lines.map(event => JSON.stringify(event)));
+  });
+  const read = async () => {
+    const client = new MediaIndexClient(endpoint, 'flv', 1024);
+    try {
+      const index = await client.read();
+      if (legacy) await client.save({});
+      return index;
+    } finally { client.close(); }
+  };
+  assert.deepEqual(await read(), value.index);
+  for (const bad of [
+    [manifest, batch, { ...progress, seq: '0' }, complete],
+    [manifest, batch, { ...progress, totalBytes: bytes.length + 1 }, complete],
+    [manifest, { ...batch, buildId: 'another', count: 1, safePresentationUs: 0 }, complete],
+    [manifest, batch, { ...complete, buildId: 'another', frames: 1, stablePresentationUs: 0 }],
+  ]) {
+    lines = bad;
+    assert.equal(await read(), null);
+  }
+  legacy = true;
+  assert.equal(await read(), null);
+  assert.equal(posts, 0, 'a missing index field does not grant a write epoch');
+});
+
 test('NDJSON index transfer resumes after the last received sequence', async () => {
   const originalFetch = globalThis.fetch;
   const expected = { codec: 'mpeg2video', token: 'x'.repeat(70_000) };

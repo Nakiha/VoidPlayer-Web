@@ -5,16 +5,25 @@ import { IndexStreamTransport } from './index-stream-transport.ts';
 import type { IndexStreamEventResult, IndexStreamFailure } from './index-stream-transport.ts';
 import { FfmpegIndexConsumer } from './ffmpeg-index-consumer.ts';
 import type { MediaIndexClientTrace, MediaIndexRecordBatch, MediaIndexRecordManifest, MediaIndexScanProgress, ServerIndexResult } from '../../../shared/media/indexing/media-index-types.ts';
+import { indexInteger, isIndexStreamEvent } from '../../../shared/media/indexing/index-stream-events.ts';
+import type { BuildingManifest, TransferManifest } from '../../../shared/media/indexing/index-stream-events.ts';
+import { isRecord } from '../../../shared/utils/values.ts';
 export type { MediaIndexClientTrace, MediaIndexRecordBatch, MediaIndexRecordManifest, MediaIndexScanProgress, ServerIndexResult } from '../../../shared/media/indexing/media-index-types.ts';
 
-const STREAM_BATCH_BYTES = 64 * 1024;
+function indexDocument(bytes: Uint8Array, manifest?: TransferManifest): ServerIndexResult | null {
+  try {
+    const value: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    if (!isRecord(value) || !indexInteger(value.epoch) || !Object.hasOwn(value, 'index')) return null;
+    if (manifest && value.epoch !== manifest.epoch) return null;
+    return { epoch: value.epoch, index: value.index };
+  } catch { return null; }
+}
 
-function sameManifest(a: any, b: any): boolean {
+function sameManifest(a: TransferManifest, b: TransferManifest): boolean {
   return a.protocol === b.protocol && a.epoch === b.epoch && a.kind === b.kind
     && a.encoding === b.encoding && a.totalBytes === b.totalBytes
     && a.batchBytes === b.batchBytes && a.lastSeq === b.lastSeq;
 }
-
 
 export class MediaIndexClient {
   private controller = new AbortController();
@@ -66,108 +75,81 @@ export class MediaIndexClient {
       const response = await fetch(command,{method:'POST',headers:{origin:command.origin,'x-voidplayer-action':'frame-index','content-type':'application/json'},body:'{}',
         signal:AbortSignal.any([this.controller.signal,AbortSignal.timeout(15000)]),redirect:'error',cache:'no-store'});
       if (!response.ok) {
-        const failure = await response.json().catch(() => null);
-        this.serverFailure = {status:response.status,code:failure?.code,message:failure?.error ?? `索引构建请求失败（${response.status}）。`};
+        this.serverFailure = await this.transport.readFailure(response);
         return null;
       }
       await response.body?.cancel();
     }
-    let manifest: any;
-    let buildingManifest: any;
+    let manifest: TransferManifest | undefined, building: BuildingManifest | undefined;
     let transferBytes = new Uint8Array(0);
-    let receivedBytes = 0;
-    let lastSeq = -1;
-    let complete = false;
-    const consumeLegacyEvent = (event: any): IndexStreamEventResult => {
-      const ffmpegResult = this.ffmpegConsumer?.accept(event);
-      if (ffmpegResult && ffmpegResult !== 'unhandled') return ffmpegResult;
-      if (event?.type === 'manifest') {
-          if (event.protocol !== 1 || event.kind !== this.kind || !Number.isSafeInteger(event.epoch) || event.epoch < 0
-            || event.batchBytes !== STREAM_BATCH_BYTES) throw new Error('索引流 manifest 无效。');
+    let receivedBytes = 0, lastSeq = -1;
+    const consume = (event: unknown): IndexStreamEventResult => {
+      if (!isIndexStreamEvent(event)) return 'stop';
+      if (event.type === 'error') {
+        this.serverFailure = { code: event.code?.slice(0, 100), message: event.message.slice(0, 4096) };
+        return 'stop';
+      }
+      if (!building && !manifest && this.ffmpegConsumer) {
+        const result = this.ffmpegConsumer.accept(event);
+        if (result !== 'unhandled') return result;
+        if (this.ffmpegConsumer.isActive) return 'stop';
+      }
+      switch (event.type) {
+        case 'manifest':
+          if (event.protocol !== 1 || event.kind !== this.kind || (building && event.epoch !== building.epoch)) return 'stop';
           if (event.state === 'building') {
-            if (manifest || (buildingManifest && buildingManifest.epoch !== event.epoch)) {
-              throw new Error('索引流 building manifest 在续传期间改变。');
-            }
-            buildingManifest = event;
+            if (manifest || (building && building.buildId !== event.buildId)) return 'stop';
+            building = event;
             return 'continue';
           }
-          if (event.state !== 'complete' || event.encoding !== 'json-utf8-base64'
-            || !Number.isSafeInteger(event.totalBytes) || event.totalBytes < 0 || event.totalBytes > this.maxBytes
-            || !Number.isSafeInteger(event.lastSeq)
-            || event.lastSeq !== Math.ceil(event.totalBytes / event.batchBytes) - 1
-            || (buildingManifest && buildingManifest.epoch !== event.epoch)) {
-            throw new Error('索引流 manifest 无效。');
-          }
-          if (manifest && !sameManifest(manifest, event)) throw new Error('索引流 manifest 在续传期间改变。');
+          if (event.totalBytes > this.maxBytes || (manifest && !sameManifest(manifest, event))) return 'stop';
           if (!manifest) transferBytes = new Uint8Array(event.totalBytes);
           manifest = event;
           return 'continue';
-        }
-        if (event?.type === 'batch') {
-          if (!manifest || event.seq !== lastSeq + 1 || event.seq > manifest.lastSeq) throw new Error('索引流序号不连续。');
+        case 'batch': {
+          if (event.buildId !== undefined || !manifest || event.seq !== lastSeq + 1 || event.seq > manifest.lastSeq) return 'stop';
           const bytes = decodeIndexBase64(event.data);
           const expected = Math.min(manifest.batchBytes, manifest.totalBytes - event.seq * manifest.batchBytes);
-          if (bytes.byteLength !== expected || receivedBytes + bytes.byteLength > manifest.totalBytes) throw new Error('索引流分块长度无效。');
+          if (bytes.byteLength !== expected || receivedBytes + bytes.byteLength > manifest.totalBytes) return 'stop';
           transferBytes.set(bytes, event.seq * manifest.batchBytes);
           receivedBytes += bytes.byteLength;
-          if (this.trace.firstIndexBatchMs === undefined) this.trace.firstIndexBatchMs = performance.now() - this.traceStartedAt;
+          this.trace.firstIndexBatchMs ??= performance.now() - this.traceStartedAt;
           lastSeq = event.seq;
           return 'continue';
         }
-        if (event?.type === 'progress') {
-          if (event.phase === 'scan') {
-            if ((!buildingManifest && !manifest) || !Number.isSafeInteger(event.packets) || event.packets < 0
-              || !Number.isSafeInteger(event.scannedBytes) || event.scannedBytes < 0
-              || !Number.isSafeInteger(event.totalBytes) || event.totalBytes < event.scannedBytes
-              || (buildingManifest && event.totalBytes <= 0)) throw new Error('索引扫描 progress 无效。');
-            if (this.kind === 'js-ts' && event.tsBatch && buildingManifest && !manifest && typeof buildingManifest.buildId === 'string')
-              this.onTsBatch?.(event.tsBatch, buildingManifest.buildId, event.totalBytes);
-            try {
-              this.onScanProgress?.({ packets: event.packets, scannedBytes: event.scannedBytes, totalBytes: event.totalBytes });
-            } catch { /* Progress reporting must not interrupt index transfer. */ }
+        case 'progress':
+          if (event.phase === 'transfer') {
+            if (!manifest || event.seq > lastSeq || event.bytesSent > receivedBytes ||
+              (event.totalBytes !== undefined && event.totalBytes !== manifest.totalBytes)) return 'stop';
             return 'continue';
           }
-          if (event.phase !== 'transfer' || !manifest || event.seq > lastSeq || !Number.isSafeInteger(event.bytesSent)
-            || event.bytesSent < 0 || event.bytesSent > manifest.totalBytes) throw new Error('索引流 progress 无效。');
+          if ((!building && !manifest) || (building && !event.totalBytes)) return 'stop';
+          if (this.kind === 'js-ts' && event.tsBatch && building?.buildId && !manifest)
+            this.onTsBatch?.(event.tsBatch, building.buildId, event.totalBytes);
+          try { this.onScanProgress?.({ packets: event.packets, scannedBytes: event.scannedBytes, totalBytes: event.totalBytes }); }
+          catch { /* Progress reporting must not interrupt index transfer. */ }
           return 'continue';
-        }
-        if (event?.type === 'complete') {
-          if (!manifest || event.lastSeq !== manifest.lastSeq || lastSeq !== manifest.lastSeq
-            || event.totalBytes !== manifest.totalBytes || receivedBytes !== manifest.totalBytes) {
-            throw new Error('索引流在 complete 前缺少分块。');
-          }
-          complete = true;
+        case 'complete':
+          if (event.buildId !== undefined || !manifest || event.lastSeq !== manifest.lastSeq || lastSeq !== manifest.lastSeq ||
+            event.totalBytes !== manifest.totalBytes || receivedBytes !== manifest.totalBytes) return 'stop';
           this.trace.indexCompleteMs = performance.now() - this.traceStartedAt;
           return 'complete';
-        }
-        if (event?.type === 'error') {
-          this.serverFailure={code:typeof event.code==='string'?event.code:undefined,message:typeof event.message==='string'?event.message.slice(0,4096):'Index build failed'};
-          return 'stop';
-        }
-        throw new Error('索引流事件类型未知。');
-      };
+        default: return 'stop';
+      }
+    };
 
     const transportResult = await this.transport.read(this.endpoint, {
       cursor: () => this.ffmpegConsumer?.isActive ? this.ffmpegConsumer.cursor() : { after: lastSeq },
-      onEvent: consumeLegacyEvent,
+      onEvent: consume,
     });
     if ('failure' in transportResult && transportResult.failure) this.serverFailure = transportResult.failure;
     if (transportResult.status === 'legacy') {
-      if (this.ffmpegConsumer?.isActive) return null;
-      try {
-        const result = JSON.parse(new TextDecoder().decode(transportResult.bytes)) as ServerIndexResult;
-        return Number.isSafeInteger(result.epoch) && result.epoch >= 0 ? result : null;
-      } catch { return null; }
+      if (this.ffmpegConsumer?.isActive || manifest || building) return null;
+      return indexDocument(transportResult.bytes);
     }
     if (transportResult.status !== 'complete') return null;
-    const streamed = this.ffmpegConsumer?.result();
-    if (streamed) return streamed;
-    if (!complete || !manifest) return null;
-    try {
-      const result = JSON.parse(new TextDecoder().decode(transferBytes)) as ServerIndexResult;
-      if (!Number.isSafeInteger(result.epoch) || result.epoch < 0 || result.epoch !== manifest.epoch) return null;
-      return result;
-    } catch { return null; }
+    if (this.ffmpegConsumer?.isActive) return this.ffmpegConsumer.result();
+    return manifest ? indexDocument(transferBytes, manifest) : null;
   }
 
   get hasEndpoint(): boolean { return !!this.endpoint; }

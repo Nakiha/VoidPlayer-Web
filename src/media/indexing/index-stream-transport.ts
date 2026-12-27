@@ -1,3 +1,5 @@
+import { isRecord } from '../../../shared/utils/values.ts';
+
 export interface IndexStreamCursor {
   after: number;
   buildId?: string;
@@ -94,16 +96,8 @@ export class IndexStreamTransport {
           if (!await retry()) return { status: 'aborted' };
           continue;
         }
-        let failure: IndexStreamFailure = { status: response.status, message: `索引请求失败（HTTP ${response.status}）。` };
-        try {
-          const bytes = await this.readLegacy(response, resetIdleTimeout, 8192);
-          const body = bytes ? JSON.parse(new TextDecoder().decode(bytes)) : null;
-          if (typeof body?.error === 'string' && body.error.trim()) failure = {
-            ...failure, message: body.error.slice(0, 4096), ...(typeof body.code === 'string' ? { code: body.code.slice(0, 100) } : {}),
-          };
-        } catch { /* Keep the HTTP status when the error body is absent, oversized or invalid. */ }
+        try { return { status: 'failed', failure: await this.readFailure(response, resetIdleTimeout) }; }
         finally { clearRequestTimeout(); }
-        return { status: 'failed', failure };
       }
 
       if (!response.headers.get('content-type')?.toLowerCase().includes('application/x-ndjson')) {
@@ -115,7 +109,7 @@ export class IndexStreamTransport {
 
       const reader = response.body?.getReader();
       if (!reader) { clearRequestTimeout(); return { status: 'failed' }; }
-      const decoder = new TextDecoder();
+      const decoder = new TextDecoder('utf-8', { fatal: true });
       let buffer = '';
       let streamFailed = false;
       let terminal: IndexStreamEventResult | undefined;
@@ -124,10 +118,12 @@ export class IndexStreamTransport {
           const { value, done } = await reader.read();
           if (done) break;
           if (value?.byteLength) { resetIdleTimeout(); attempt = 0; }
-          buffer += decoder.decode(value, { stream: true });
+          try { buffer += decoder.decode(value, { stream: true }); }
+          catch { terminal = 'stop'; break; }
           for (;;) {
             const newline = buffer.indexOf('\n');
             if (newline < 0) break;
+            if (newline > MAX_EVENT_CHARS) { terminal = 'stop'; break; }
             const line = buffer.slice(0, newline);
             buffer = buffer.slice(newline + 1);
             if (!line.trim()) continue;
@@ -139,11 +135,11 @@ export class IndexStreamTransport {
           if (buffer.length > MAX_EVENT_CHARS) { terminal = 'stop'; break; }
         }
         if (terminal !== 'complete' && terminal !== 'stop') {
-          buffer += decoder.decode();
-          if (buffer.trim()) {
-            try { terminal = handlers.onEvent(JSON.parse(buffer)); }
-            catch { terminal = 'stop'; }
-          }
+          try {
+            buffer += decoder.decode();
+            if (buffer.length > MAX_EVENT_CHARS) terminal = 'stop';
+            else if (buffer.trim()) terminal = handlers.onEvent(JSON.parse(buffer));
+          } catch { terminal = 'stop'; }
         }
       } catch {
         streamFailed = true;
@@ -164,6 +160,18 @@ export class IndexStreamTransport {
   }
 
   diagnostics(): IndexStreamTransportTrace { return { ...this.trace }; }
+
+  async readFailure(response: Response, onChunk = () => {}): Promise<IndexStreamFailure> {
+    const status = response.status;
+    try {
+      const bytes = await this.readLegacy(response, onChunk, 8192);
+      const body: unknown = bytes ? JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) : null;
+      if (isRecord(body) && typeof body.error === 'string' && body.error.trim()) return {
+        status, message: body.error.slice(0, 4096), ...(typeof body.code === 'string' ? { code: body.code.slice(0, 100) } : {}),
+      };
+    } catch { /* The status survives a missing, oversized or invalid error body. */ }
+    return { status, message: `索引请求失败（HTTP ${status}）。` };
+  }
 
   private async readLegacy(response: Response, onChunk: () => void, maxBytes = this.options.maxBytes): Promise<Uint8Array | null> {
     const reader = response.body?.getReader();

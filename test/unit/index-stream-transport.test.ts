@@ -79,3 +79,18 @@ test('HTTP index failures preserve server reasons and status through the MP4 ope
     }
   } finally { globalThis.fetch = originalFetch; }
 });
+
+test('oversized or invalid UTF-8 events are rejected even when a single chunk ends in a newline', async t => {
+  const transport = new IndexStreamTransport({ idleTimeoutMs: 500, maxBytes: 1024, signal: new AbortController().signal });
+  let body: Uint8Array<ArrayBuffer> = new TextEncoder().encode(JSON.stringify('x'.repeat(140_000)) + '\n');
+  t.mock.method(globalThis, 'fetch', async () => new Response(body, { headers: { 'content-type': 'application/x-ndjson' } }));
+  let emitted = 0;
+  for (const next of [body, new Uint8Array([34, 255, 34, 10])]) {
+    body = next;
+    const result = await transport.read('http://localhost/index', {
+      cursor: () => ({ after: -1 }), onEvent() { emitted++; return 'complete'; },
+    });
+    assert.equal(result.status, 'stopped');
+    assert.equal(emitted, 0);
+  }
+});

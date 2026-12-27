@@ -1,5 +1,5 @@
 import { FFMPEG_INDEX_RECORD_BYTES, FFMPEG_INDEX_RECORD_LIMIT, parseFfmpegIndex, FFMPEG_INDEX_SCHEMA, lastFfmpegPts, FFMPEG_NO_TIMESTAMP } from '../../../shared/media/indexing/ffmpeg-index-cache.ts';
-import { decodeIndexBase64 } from './index-stream-encoding.ts';
+import type { IndexStreamEvent, RecordManifest, RecordBatch, RecordComplete } from '../../../shared/media/indexing/index-stream-events.ts';
 import { validFfmpegRecovery } from '../../../shared/media/indexing/index-integrity.ts';
 import type { IndexStreamCursor, IndexStreamEventResult } from './index-stream-transport.ts';
 import type { MediaIndexIdentity } from '../../../shared/media/indexing/media-index-identity.ts';
@@ -30,7 +30,6 @@ export class FfmpegIndexConsumer {
   private recordStream = false;
   private active = false;
   private complete = false;
-  private stopped = false;
   private trace: Partial<MediaIndexClientTrace> = {};
   private readonly options: {
     identity?: MediaIndexIdentity;
@@ -52,17 +51,16 @@ export class FfmpegIndexConsumer {
     onRecordComplete?: (manifest: MediaIndexRecordManifest, frames: number) => void;
   }) { this.options = options; }
 
-  accept(event: any): IndexStreamEventResult | 'unhandled' {
-    if (event?.type === 'manifest' && event.protocol === 2) {
+  accept(event: IndexStreamEvent): IndexStreamEventResult | 'unhandled' {
+    if (event.type === 'manifest' && event.protocol === 2) {
       this.acceptManifest(event);
       return 'continue';
     }
-    if (event?.type === 'reset') {
+    if (event.type === 'reset') {
       if (typeof event.buildId !== 'string' || !/^[0-9a-f-]{36}$/i.test(event.buildId)) {
         throw new Error('FFmpeg 索引重建期间无法安全续传已导入前缀。');
       }
       if (this.recordFrames > 0) {
-        this.stopped = true;
         throw new Error('FFmpeg 索引 build 已重启，无法将新记录接到已导入前缀。');
       }
       this.active = true;
@@ -75,39 +73,30 @@ export class FfmpegIndexConsumer {
       this.lastKnownPts = FFMPEG_NO_TIMESTAMP; this.untimedTail = false; this.ordinals.clear();
       return 'continue';
     }
-    if (event?.type === 'batch' && this.recordStream) {
+    if (event.type === 'batch' && this.recordStream) {
+      if (event.buildId === undefined) return 'stop';
       this.acceptBatch(event);
       return 'continue';
     }
-    if (event?.type === 'progress' && event.phase === 'scan' && this.recordStream) {
-      if (!Number.isSafeInteger(event.packets) || event.packets < 0
-        || !Number.isSafeInteger(event.scannedBytes) || event.scannedBytes < 0
-        || !Number.isSafeInteger(event.totalBytes) || event.totalBytes < event.scannedBytes
-        || event.totalBytes <= 0) throw new Error('索引扫描 progress 无效。');
+    if (event.type === 'progress' && event.phase === 'scan' && this.recordStream) {
+      if (event.totalBytes <= 0) throw new Error('索引扫描 progress 无效。');
       try {
         this.options.onScanProgress?.({ packets: event.packets, scannedBytes: event.scannedBytes, totalBytes: event.totalBytes });
       } catch { /* Progress reporting must not interrupt index transfer. */ }
       return 'continue';
     }
-    if (event?.type === 'complete' && this.recordStream) {
+    if (event.type === 'complete' && this.recordStream) {
+      if (event.buildId === undefined) return 'stop';
       this.acceptComplete(event);
       return 'complete';
-    }
-    if (event?.type === 'error' && this.recordStream) {
-      this.stopped = true;
-      return 'stop';
     }
     return 'unhandled';
   }
 
-  private acceptManifest(event: any) {
-    const identity = event.identity as MediaIndexIdentity | undefined;
-    const metadata = event.metadata as Record<string, unknown> | undefined;
-    if (event.kind !== 'ffmpeg' || event.encoding !== 'ffmpeg-records-base64'
-      || !Number.isSafeInteger(event.epoch) || event.epoch < 0 || typeof event.buildId !== 'string'
-      || !/^[0-9a-f-]{36}$/i.test(event.buildId) || event.recordBytes !== FFMPEG_INDEX_RECORD_BYTES
-      || !identity || identity.kind !== 'ffmpeg' || identity.streamKey !== `video:${metadata?.streamIndex}`
-      || !metadata || metadata.schema !== FFMPEG_INDEX_SCHEMA || metadata.kind !== 'ffmpeg-container' || metadata.recordBytes !== FFMPEG_INDEX_RECORD_BYTES
+  private acceptManifest(event: RecordManifest) {
+    const { identity, metadata } = event;
+    if (!/^[0-9a-f-]{36}$/i.test(event.buildId) || event.recordBytes !== FFMPEG_INDEX_RECORD_BYTES
+      || identity.streamKey !== `video:${metadata.streamIndex}` || metadata.schema !== FFMPEG_INDEX_SCHEMA || metadata.kind !== 'ffmpeg-container' || metadata.recordBytes !== FFMPEG_INDEX_RECORD_BYTES
       || !validFfmpegRecovery(metadata, Number(metadata.size))
       || !Number.isSafeInteger(metadata.size) || Number(metadata.size) <= 0 || typeof metadata.codec !== 'string'
       || !Number.isSafeInteger(metadata.timeBaseNum) || Number(metadata.timeBaseNum) <= 0
@@ -121,11 +110,10 @@ export class FfmpegIndexConsumer {
       || metadata.indexerBuild !== identity.indexerBuild || metadata.schema !== identity.schemaVersion
       || (this.options.identity && (identity.streamKey !== this.options.identity.streamKey
         || identity.schemaVersion !== this.options.identity.schemaVersion || identity.indexerBuild !== this.options.identity.indexerBuild))
-      || !['building', 'streaming', 'complete', 'failed'].includes(event.state)
-      || !Number.isSafeInteger(event.lastSeq) || event.lastSeq < -1 || event.lastSeq < this.lastSeq) {
+      || event.lastSeq < this.lastSeq) {
       throw new Error('FFmpeg 索引记录 manifest 无效。');
     }
-    const activeBuildId = String(event.buildId);
+    const activeBuildId = event.buildId;
     if (this.buildId && this.buildId !== activeBuildId) throw new Error('FFmpeg 索引 buildId 在续传期间改变。');
     this.active = true;
     if (!this.buildId) this.buildId = activeBuildId;
@@ -146,16 +134,13 @@ export class FfmpegIndexConsumer {
     this.options.onRecordManifest?.(nextManifest);
   }
 
-  private acceptBatch(event: any) {
-    if (!this.recordManifest || event.buildId !== this.buildId || event.seq !== this.lastSeq + 1
-      || !Number.isSafeInteger(event.count) || event.count <= 0
-      || !Number.isSafeInteger(event.safePresentationUs) || event.safePresentationUs < this.previousSafeUs) {
+  private acceptBatch(event: RecordBatch) {
+    if (!this.recordManifest || event.buildId !== this.buildId || event.seq !== this.lastSeq + 1 ||
+      event.safePresentationUs < this.previousSafeUs) {
       throw new Error('FFmpeg 索引记录 batch 序号或 watermark 无效。');
     }
-    const records = decodeIndexBase64(event.data);
-    if (records.byteLength !== event.count * FFMPEG_INDEX_RECORD_BYTES) throw new Error('FFmpeg 索引记录 batch 长度无效。');
     if (this.recordFrames + event.count > FFMPEG_INDEX_RECORD_LIMIT
-      || this.recordBytesTotal + records.byteLength > this.options.maxBytes) throw new Error('FFmpeg 索引记录流超过缓存上限。');
+      || this.recordBytesTotal + event.count * FFMPEG_INDEX_RECORD_BYTES > this.options.maxBytes) throw new Error('FFmpeg 索引记录流超过缓存上限。');
     const parsed = parseFfmpegIndex({ ...this.recordManifest.metadata, count: event.count, records: event.data }, Number(this.recordManifest.metadata.size));
     if (!parsed) throw new Error('FFmpeg 索引记录 batch 内容无效。');
     const view = new DataView(parsed.records.buffer, parsed.records.byteOffset, parsed.records.byteLength);
@@ -178,12 +163,13 @@ export class FfmpegIndexConsumer {
     this.options.onRecordBatch?.({ buildId: this.recordManifest.buildId, seq: event.seq, records: parsed.records,
       count: event.count, safePresentationUs: event.safePresentationUs });
     this.recordFrames += event.count;
-    this.recordBytesTotal += records.byteLength;
+    // The receiver can transfer and detach the accepted buffer synchronously.
+    this.recordBytesTotal += event.count * FFMPEG_INDEX_RECORD_BYTES;
     this.previousSafeUs = event.safePresentationUs;
     this.lastSeq = event.seq;
   }
 
-  private acceptComplete(event: any) {
+  private acceptComplete(event: RecordComplete) {
     for (let i = 0; i < this.recordFrames; i++) if (!this.ordinals.has(BigInt(i))) throw new Error('FFmpeg 完整包索引序号不连续。');
     if (!this.recordManifest || event.buildId !== this.buildId || event.lastSeq !== this.lastSeq
       || event.frames !== this.recordFrames || !Number.isSafeInteger(event.stablePresentationUs)
@@ -200,7 +186,6 @@ export class FfmpegIndexConsumer {
   cursor(): IndexStreamCursor { return { after: this.lastSeq, ...(this.buildId ? { buildId: this.buildId } : {}) }; }
   get isActive() { return this.active; }
   get isComplete() { return this.complete; }
-  get isStopped() { return this.stopped; }
   result(): ServerIndexResult | null {
     if (!this.complete || !this.recordManifest) return null;
     return { epoch: this.recordManifest.epoch, index: { streamed: true, buildId: this.recordManifest.buildId,

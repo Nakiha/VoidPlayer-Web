@@ -3,15 +3,18 @@ import { FFMPEG_INDEX_RECORD_BYTES, lastFfmpegPts, FFMPEG_NO_TIMESTAMP } from '.
 import type { MediaIndexIdentity } from '../../shared/media/indexing/media-index-identity.ts';
 import { AdminError } from '../admin.ts';
 import type { RouteContext } from './context.ts';
+import { INDEX_STREAM_BATCH_BYTES, RECORD_STATES } from '../../shared/media/indexing/index-stream-events.ts';
+import type { IndexStreamEvent } from '../../shared/media/indexing/index-stream-events.ts';
+import { oneOf } from '../../shared/utils/values.ts';
 
-export const INDEX_STREAM_BATCH_BYTES = 64 * 1024;
+export { INDEX_STREAM_BATCH_BYTES };
 export const INDEX_STREAM_LEASE_MS = 90_000;
 
 export function requestsMediaIndexStream(req: IncomingMessage): boolean {
   return String(req.headers.accept ?? '').split(',').some(value => value.trim().split(';', 1)[0] === 'application/x-ndjson');
 }
 
-export async function writeMediaIndexEvent(res: ServerResponse, event: unknown): Promise<void> {
+export async function writeMediaIndexEvent(res: ServerResponse, event: IndexStreamEvent): Promise<void> {
   if (res.destroyed) throw new Error('索引客户端已断开。');
   if (res.write(JSON.stringify(event) + '\n')) return;
   await new Promise<void>((resolve, reject) => {
@@ -120,6 +123,7 @@ export async function sendFfmpegRecordStream(
       const snapshot = await library.indexJobs.call('stream-manifest', { id, version, identity });
       const manifest = snapshot.manifest;
       if (manifest && manifest.metadata && (!build || manifest.buildId === build.buildId || buildAlreadyPresent)) {
+        if (!manifest.buildId || !oneOf(manifest.state, RECORD_STATES)) throw new AdminError(500, '索引 manifest 标识无效。');
         if (requestedBuildId && requestedBuildId !== manifest.buildId && !sentReset) {
           await writeMediaIndexEvent(res, { type: 'reset', protocol: 2, buildId: manifest.buildId });
           sentReset = true;

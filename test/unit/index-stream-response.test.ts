@@ -38,5 +38,5 @@ test('disconnect during a blocked index write releases listeners and never write
   await turn();assert.equal(response.listenerCount('drain'),1);assert.equal(response.listenerCount('close'),1);
   response.destroy();await pending;response.emit('drain');assert.equal(response.writes.length,1);assert.equal(response.ended,0);
   assert.equal(response.listenerCount('drain'),0);assert.equal(response.listenerCount('close'),0);
-  await assert.rejects(writeMediaIndexEvent(response.response,{type:'complete'}),/断开/);assert.equal(response.writes.length,1);
+  await assert.rejects(writeMediaIndexEvent(response.response, { type: 'complete', lastSeq: 0, totalBytes: 2 }),/断开/);assert.equal(response.writes.length,1);
 });
