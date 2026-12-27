@@ -4,6 +4,7 @@ import { GpuPresentationGuard } from '../../src/presentation/gpu-presentation-gu
 import { retainPresentationFrame } from '../../src/presentation/retained-frame.ts';
 import { sharePixelFrame } from '../../src/media/decoding/pixel-frame.ts';
 import { SessionResources } from '../../src/session/resources.ts';
+import { yuvFixture } from '../helpers/yuv-fixture.ts';
 import { rgbaDescription } from '../../shared/media/frame-description.ts';
 import type { DecodedFrame } from '../../src/media/contract.ts';
 
@@ -31,6 +32,20 @@ test('retained presentation owns recycled pixels, native clones and a bounded re
   const broken = {clone(){throw Error('resource lost');}} as unknown as DecodedFrame['sample'];
   assert.throws(() => retainPresentationFrame({...frame,kind:'video-sample',sample:broken}, resources), /resource lost/);
   assert.equal(resources.totalBytes, 0);
+});
+
+test('retained recovery keeps its original nested crop, color tags and YUV plane offsets', () => {
+  const f = yuvFixture(), sourceColor = { ...f.description.color };
+  const frame: DecodedFrame = { kind: 'yuv', description: { ...f.description, sourceColor }, pixels: f.pixels,
+    width: 5, height: 3, byteSize: f.pixels.byteLength, ptsUs: 0, sourcePtsUs: 0, durationUs: 1, close() {} };
+  const expected = structuredClone(frame.description);
+  const retained = retainPresentationFrame(frame);
+  frame.description.visibleRect.x = 9;
+  frame.description.color.matrix = 'changed';
+  sourceColor.transfer = 'changed';
+  frame.description.yuv!.planes[0].offset++;
+  assert.deepEqual(retained.description, expected);
+  retained.close();
 });
 
 type FakeSurface = { mode: string; disposed: boolean; dispose(): void };

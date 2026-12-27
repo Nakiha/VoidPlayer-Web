@@ -1,4 +1,4 @@
-import type { SessionResources } from '../session/resources.ts';
+import type { PresentationResources } from './retained-frame.ts';
 import { gpuPaint, gpuCapture, gpuRendererName, gpuGeometry, gpuRedrawChannel, disposeGpuPresentation, observeGpuRecovery } from './webgpu-presenter.ts';
 import { retainPresentationFrame } from './retained-frame.ts';
 import { thumbnailPixels, thumbnailSize } from '../../shared/thumbnails/pixels.ts';
@@ -45,11 +45,11 @@ export function presentationPerformance(canvas:HTMLCanvasElement) {
   return {count:state.count,window:state.copy.length,copyMs:summary(state.copy),submitMs:summary(state.submit)};
 }
 
-const captureBudgets = new WeakMap<HTMLCanvasElement, SessionResources>();
+const captureBudgets = new WeakMap<HTMLCanvasElement, PresentationResources>();
 const captureLeases = new Map<HTMLCanvasElement, () => void>();
 const retainedFrames = new Map<HTMLCanvasElement, DecodedFrame>();
 const recoveryObservers = new WeakMap<HTMLCanvasElement, (frame: DecodedFrame) => void>();
-export function bindPresentationResources(canvas: HTMLCanvasElement, resources: SessionResources, recovered?: (frame: DecodedFrame) => void) {
+export function bindPresentationResources(canvas: HTMLCanvasElement, resources: PresentationResources, recovered?: (frame: DecodedFrame) => void) {
   captureBudgets.set(canvas, resources);
   if (recovered) recoveryObservers.set(canvas, recovered);
 }

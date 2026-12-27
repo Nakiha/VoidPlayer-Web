@@ -39,6 +39,25 @@ try {
       const delta=(a,b)=>Math.max(...a.map((v,i)=>Math.abs(v-b[i])));
       const settleGpu=async label=>{await gpu.gpuDrain(source);await new Promise(r=>setTimeout(r,0));if(source.dataset.colorOutputReason==='webgpu-resource-error')throw Error(`GPU resource error after ${label}`);};
       const cases=[];
+      // Count actual submissions and binding allocations, without asserting timing
+      // or relying on backend-specific memory counters.
+      const inspectDraws = (makeFrame) => {
+        const device = GPUDevice.prototype;
+        const bind = device.createBindGroup, encode = device.createCommandEncoder;
+        let groups = 0, encoders = 0;
+        try {
+          paintFrame(source, makeFrame(0));
+          device.createBindGroup = function(...args) { groups++; return bind.apply(this, args); };
+          device.createCommandEncoder = function(...args) { encoders++; return encode.apply(this, args); };
+          for (const rotation of [0, 90, 180, 270, 0]) paintFrame(source, makeFrame(rotation));
+        } finally {
+          device.createBindGroup = bind;
+          device.createCommandEncoder = encode;
+        }
+        return { groups, encoders };
+      };
+      const probe = yuvFixture();
+      const draws = { yuv: inspectDraws(rotation => ({ ...probe, kind: 'yuv', width: 5, height: 3, rotation })) };
       for(const depth of [8,10,12,16])for(const semi of [false,true])for(const full of [false,true])for(const matrix of ['bt709','smpte170m','bt2020-ncl']){
         const f=yuvFixture(depth,semi,full,matrix),frame={kind:'yuv',description:f.description,pixels:f.pixels,width:5,height:3};
         paintFrame(source,frame);cases.push({depth,semi,full,matrix,max:delta(read(),yuvToRgba(f.description,f.pixels))});
@@ -73,6 +92,7 @@ try {
       const eager=sourceDraws;
       const colors=new Uint8ClampedArray([255,0,0,255,0,255,0,255,0,0,255,255,255,255,255,255]);
       const rgba=pixels=>({kind:'rgba8',description:rgbaDescription(2,2),pixels,width:2,height:2});
+      draws.rgba = inspectDraws(rotation => ({ ...rgba(colors), rotation }));
       paintFrame(source,rgba(colors));const rgbaPixels=read();
       if(recycled!==1)throw Error('Replaced frame lease was not released');
       await settleGpu('RGBA');
@@ -126,10 +146,11 @@ try {
       }
       const hidden=source.classList.contains('frame-source');
       disposePresentation();HTMLCanvasElement.prototype.getContext=getContext;
-      return {cases,native,hdr,rgbaPixels,expected:[...colors],alpha,center,margin,glContexts,eager,unavailable,paintRejected,captureRejected,hidden,surfaces:document.querySelectorAll('.frame-presentation').length};
+      return {draws,cases,native,hdr,rgbaPixels,expected:[...colors],alpha,center,margin,glContexts,eager,unavailable,paintRejected,captureRejected,hidden,surfaces:document.querySelectorAll('.frame-presentation').length};
     });
     for(const r of [...result.cases,...result.native,...result.hdr])assert.ok(r.max<=1,JSON.stringify(r));
     for(const r of result.hdr){assert.equal(r.executor,'webgpu-browser-sdr');assert.equal(r.repeat,0);}
+    assert.deepEqual(result.draws, { yuv: { groups: 0, encoders: 5 }, rgba: { groups: 0, encoders: 5 } });
     assert.deepEqual(result.rgbaPixels,result.expected);
     assert.deepEqual(result.alpha,[255,0,0,128]);assert.deepEqual(result.center,[128,0,127,255]);assert.deepEqual(result.margin,[0,0,255,255]);
     assert.equal(result.glContexts,0);assert.equal(result.surfaces,0);

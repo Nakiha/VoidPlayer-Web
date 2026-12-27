@@ -6,7 +6,8 @@ import { createExternalSurface } from './webgpu-color-surface.mjs';
 import type { GpuSurface } from './webgpu-color-surface.mjs';
 import type { DecodedFrame } from '../media/contract.ts';
 import type { PresentationGeometry } from './presentation-surface.ts';
-import { presentationColor, isHdrTransfer } from './presentation-color.ts';
+import { snapshotDescription } from './retained-frame.ts';
+import { presentationColor, sameColorPolicy, isHdrTransfer } from './presentation-color.ts';
 import { validateDescription } from '../../shared/media/frame-description.ts';
 import { GpuPresentationGuard } from './gpu-presentation-guard.ts';
 import { hdrDisplayAvailable } from './display-capabilities.ts';
@@ -231,7 +232,12 @@ export function gpuRedrawChannel(source: HTMLCanvasElement): boolean {
     return false;
   }
 }
-const colorStates = new WeakMap<HTMLCanvasElement, string>();
+const colorStates = new WeakMap<GpuSurface, Pick<DecodedFrame, 'kind' | 'description'>>();
+function setEvidence(dataset: DOMStringMap, key: string, value: string | undefined) {
+  if (dataset[key] === value) return;
+  if (value === undefined) delete dataset[key];
+  else dataset[key] = value;
+}
 const timings=new WeakMap<HTMLCanvasElement,{values:number[];count:number}>();
 export function gpuPaint(source:HTMLCanvasElement,frame:DecodedFrame){
   const start=performance.now();
@@ -239,9 +245,10 @@ export function gpuPaint(source:HTMLCanvasElement,frame:DecodedFrame){
   if (initializationError) throw initializationError;
   if (!entry || entry.disabled || !entry.surface.available) throw new Error('WebGPU 视频呈现不可用，请刷新页面或重启浏览器。');
   validateDescription(frame.description, frame.pixels?.byteLength);
-  const policy = presentationColor(frame.kind, frame.description, entry.settings.colorOutput.preview), colorState = JSON.stringify([frame.kind, policy]);
-  if (colorStates.get(source) !== colorState) {
-    colorStates.set(source, colorState);
+  const previous = colorStates.get(entry.surface);
+  if (previous?.kind !== frame.kind || !sameColorPolicy(previous.description, frame.description)) {
+    const policy = presentationColor(frame.kind, frame.description, entry.settings.colorOutput.preview);
+    colorStates.set(entry.surface, { kind: frame.kind, description: snapshotDescription(frame.description) });
     log.info('media', 'WebGPU 上屏色彩路径', {canvas: source.id, kind: frame.kind, ...policy});
     if (policy.unsupportedHdr) log.warn('media', 'RGBA8 资源未完成 HDR 色彩转换，不适合色彩评审。', {canvas: source.id});
   }
@@ -250,16 +257,15 @@ export function gpuPaint(source:HTMLCanvasElement,frame:DecodedFrame){
   const preview = nativeHdr && !entry.surface.nativeHdrAvailable || unverifiedNativeHdr;
   const reason = unverifiedNativeHdr ? 'native-hdr-resource-unverified' : nativeHdr && preview ? entry.surface.nativeHdrReason
     : frame.kind === 'rgba8' && entry.settings.colorOutput.target === 'hdr' ? 'rgba8-sdr-resource' : entry.surface.outputFallbackReason;
-  if (reason) source.dataset.colorOutputReason = reason; else delete source.dataset.colorOutputReason;
+  setEvidence(source.dataset, 'colorOutputReason', reason || undefined);
   const rotation=frame.rotation??frame.sample?.rotation??0;
   const d=frame.description,swap=rotation===90||rotation===270;
   const width=swap?d.height:d.width,height=swap?d.width:d.height;
   if(source.width!==width)source.width=width;if(source.height!==height)source.height=height;
   let resource: VideoFrame | undefined;
   try{
-    entry.surface.setGeometry(entry.geometry,rotation);
     resource = frame.kind === 'video-sample' ? frame.sample!.toVideoFrame() : undefined;
-    entry.surface.present(resource ?? frame, undefined, undefined, preview);
+    entry.surface.present(resource ?? frame, undefined, undefined, preview, rotation);
   }
   catch (error) {
     entry.disabled = true;
@@ -268,12 +274,12 @@ export function gpuPaint(source:HTMLCanvasElement,frame:DecodedFrame){
     throw new Error('WebGPU 视频呈现失败。', {cause: error});
   }
   finally{resource?.close();}
-  source.dataset.colorExecutor=frame.kind === 'yuv' ? 'webgpu-yuv' : frame.kind === 'rgba8' ? 'webgpu-rgba' : preview ? 'webgpu-browser-sdr' : nativeHdr ? 'webgpu-browser-hdr-float' : 'webgpu-external';
-  source.dataset.displayTarget=entry.surface.outputTarget;
-  source.dataset.captureTarget='sdr';
-  source.dataset.channel=frame.kind==='yuv'?entry.settings.channel:'rgb';
-  source.dataset.colorContract=frame.kind==='yuv'?(isHdrTransfer(frame.description.color.transfer)?entry.surface.outputTarget==='hdr'?'common-yuv-hdr':'common-yuv-hdr-preview':experimentalProfile?'profile-yuv-sdr':'common-yuv-sdr'):frame.kind==='rgba8'?'rgba-resource':'browser-managed';
-  const timing=timings.get(source)??{values:[],count:0},values=timing.values;values.push(performance.now()-start);if(values.length>128)values.shift();timing.count++;timings.set(source,timing);
+  setEvidence(source.dataset, 'colorExecutor', frame.kind === 'yuv' ? 'webgpu-yuv' : frame.kind === 'rgba8' ? 'webgpu-rgba' : preview ? 'webgpu-browser-sdr' : nativeHdr ? 'webgpu-browser-hdr-float' : 'webgpu-external');
+  setEvidence(source.dataset, 'displayTarget', entry.surface.outputTarget);
+  setEvidence(source.dataset, 'captureTarget', 'sdr');
+  setEvidence(source.dataset, 'channel', frame.kind==='yuv'?entry.settings.channel:'rgb');
+  setEvidence(source.dataset, 'colorContract', frame.kind==='yuv'?(isHdrTransfer(frame.description.color.transfer)?entry.surface.outputTarget==='hdr'?'common-yuv-hdr':'common-yuv-hdr-preview':experimentalProfile?'profile-yuv-sdr':'common-yuv-sdr'):frame.kind==='rgba8'?'rgba-resource':'browser-managed');
+  const timing=timings.get(source)??{values:[],count:0},values=timing.values;values[timing.count++ % 128] = performance.now() - start;timings.set(source,timing);
   if(timing.count%32===0){const sorted=[...values].sort((a,b)=>a-b);source.dataset.colorPerformance=JSON.stringify({submitP50:sorted[Math.floor(sorted.length*.5)],submitP95:sorted[Math.floor(sorted.length*.95)],submitMax:sorted.at(-1)});}
   return entry.settings.colorOutput.target;
 }

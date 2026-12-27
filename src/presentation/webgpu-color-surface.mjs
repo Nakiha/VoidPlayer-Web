@@ -1,3 +1,4 @@
+import { sameGeometry } from './presentation-surface.ts';
 import { yuvKernel } from './webgpu-yuv-kernel.mjs';
 import { uploadPixelBuffer } from './pixel-upload.ts';
 import { resolveYuvColor, validateYuv, yuvCoefficients, chromaOffset } from '../../shared/color/yuv-color.ts';
@@ -49,7 +50,12 @@ export async function createExternalSurface(canvas, sharedDevice, mode = 'extern
     if(captureCanvas)captureCanvas.width=captureCanvas.height=1;
     captureCanvas=captureContext=undefined;
   };
-  let context, externalUniform, yuvBuffer, yuvSize=0, yuvUniform, yuvParams, browserHdrBridge;
+  let context, externalUniform, yuvBuffer, yuvSize=0, yuvUniform, browserHdrBridge;
+  const yuvParams = new Float32Array(48), planeInfo = new Uint32Array(yuvParams.buffer);
+  const externalParams = new Float32Array(8);
+  // The shader auto-layout belongs to a pipeline. Bindings stay valid while
+  // its underlying buffer/texture survives, including geometry-only redraws.
+  const planeGroups = new Map(), copiedGroups = new Map();
   try {
   context = canvas.getContext('webgpu');
   if (!context) { if(ownsDevice)device.destroy(); throw new Error('WebGPU canvas unavailable'); }
@@ -125,7 +131,30 @@ export async function createExternalSurface(canvas, sharedDevice, mode = 'extern
   const { pipelines, bridgePipelines, yuvPipelines } = await compiling;
   yuvUniform=device.createBuffer({size:192,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
   externalUniform=device.createBuffer({size:32,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
-  const samplers = {nearest:device.createSampler(),linear:device.createSampler({minFilter:'linear',magFilter:'linear'})};
+  const sampler = device.createSampler();
+  function textureGroup(pipeline, resource) {
+    return device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [
+      { binding: 0, resource }, { binding: 1, resource: sampler }, { binding: 2, resource: { buffer: externalUniform } },
+    ] });
+  }
+  function planeGroup(pipeline) {
+    let group = planeGroups.get(pipeline);
+    if (!group) {
+      group = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [
+        { binding: 0, resource: { buffer: yuvBuffer } }, { binding: 1, resource: { buffer: yuvUniform } },
+      ] });
+      planeGroups.set(pipeline, group);
+    }
+    return group;
+  }
+  function copiedGroup(pipeline) {
+    let group = copiedGroups.get(pipeline);
+    if (!group) {
+      group = textureGroup(pipeline, copiedTexture.createView());
+      copiedGroups.set(pipeline, group);
+    }
+    return group;
+  }
   function render(texture, target, linear=false, capture=false, hdrCapture=false, enhanced=null, angle=rotation) {
     if (resourceError) throw resourceError;
     if (disposed || lost || !current) throw new Error('No live GPU/frame resource');
@@ -133,12 +162,40 @@ export async function createExternalSurface(canvas, sharedDevice, mode = 'extern
     const isYuv=!!current.yuv && !enhanced;
     const copied = !isYuv && (enhanced || current.rgba || previewCurrent || mode === 'copy' || browserHdrBridge?.available && hdrTransfer(current.colorSpace?.transfer));
     const pipeline = (isYuv ? yuvPipelines : copied ? bridgePipelines : pipelines).get(target);
-    let rect=[0,0,texture.width,texture.height];
-    if(geometry&&!capture){const g=geometry,w=g.imageWidth*g.zoom*g.dpr,h=g.imageHeight*g.zoom*g.dpr;rect=[((g.width-g.imageWidth*g.zoom)/2+g.offsetX)*g.dpr,((g.height-g.imageHeight*g.zoom)/2+g.offsetY)*g.dpr,w,h];}
-    device.queue.writeBuffer(externalUniform,0,new Float32Array([...rect,angle,enhanced?.width??current.displayWidth,enhanced?.height??current.displayHeight,Number(linear)]));
-    if(isYuv){yuvParams[3]=presentationChannelCode(settings.channel);yuvParams.set(rect,32);yuvParams[31]=angle;yuvParams[29]=Number(linear);yuvParams[45]=Number(hdrOutput&&(!capture||hdrCapture));yuvParams[46]=output.hdrWhiteNits;device.queue.writeBuffer(yuvUniform,0,yuvParams);}
-    const external=isYuv?null:copied?(enhanced??copiedTexture).createView():device.importExternalTexture({source:current,colorSpace:hdrOutput&&(!capture||hdrCapture)?'display-p3':'srgb'});
-    const group=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:isYuv?[{binding:0,resource:{buffer:yuvBuffer}},{binding:1,resource:{buffer:yuvUniform}}]:[{binding:0,resource:external},{binding:1,resource:samplers.nearest},{binding:2,resource:{buffer:externalUniform}}]});
+    const params = isYuv ? yuvParams : externalParams, index = isYuv ? 32 : 0;
+    if (geometry && !capture) {
+      const g = geometry, w = g.imageWidth * g.zoom, h = g.imageHeight * g.zoom;
+      params[index] = ((g.width - w) / 2 + g.offsetX) * g.dpr;
+      params[index + 1] = ((g.height - h) / 2 + g.offsetY) * g.dpr;
+      params[index + 2] = w * g.dpr;
+      params[index + 3] = h * g.dpr;
+    } else {
+      params[index] = params[index + 1] = 0;
+      params[index + 2] = texture.width;
+      params[index + 3] = texture.height;
+    }
+    let group;
+    if (isYuv) {
+      yuvParams[3] = presentationChannelCode(settings.channel);
+      yuvParams[31] = angle;
+      yuvParams[29] = Number(linear);
+      yuvParams[45] = Number(hdrOutput && (!capture || hdrCapture));
+      yuvParams[46] = output.hdrWhiteNits;
+      device.queue.writeBuffer(yuvUniform, 0, yuvParams);
+      group = planeGroup(pipeline);
+    } else {
+      externalParams[4] = angle;
+      externalParams[5] = enhanced?.width ?? current.displayWidth;
+      externalParams[6] = enhanced?.height ?? current.displayHeight;
+      externalParams[7] = Number(linear);
+      device.queue.writeBuffer(externalUniform, 0, externalParams);
+      // Imported textures are tied to a VideoFrame; enhancement textures belong
+      // to a different owner. Neither may be kept for the next decoded frame.
+      group = enhanced ? textureGroup(pipeline, enhanced.createView()) : copied ? copiedGroup(pipeline)
+        : textureGroup(pipeline, device.importExternalTexture({
+          source: current, colorSpace: hdrOutput && (!capture || hdrCapture) ? 'display-p3' : 'srgb',
+        }));
+    }
     const encoder=device.createCommandEncoder();
     const pass=encoder.beginRenderPass({colorAttachments:[{view:texture.createView(),loadOp:'clear',storeOp:'store',clearValue:[0,0,0,0]}]});
     pass.setPipeline(pipeline);pass.setBindGroup(0,group);pass.draw(3);pass.end();
@@ -148,7 +205,12 @@ export async function createExternalSurface(canvas, sharedDevice, mode = 'extern
     get outputTarget(){return screenSdr?'sdr':'hdr';},outputFallbackReason,
     nativeHdrAvailable:!!browserHdrBridge?.available,nativeHdrReason,
     get outputConfiguration(){return {displayHdr,format:screenSdr?sdrFormat:format,colorSpace:screenSdr?'srgb':'display-p3',toneMapping:screenSdr?'standard':'extended'};},
-    setGeometry(g,r=rotation){if(JSON.stringify(g)===JSON.stringify(geometry)&&r===rotation)return;geometry=g;rotation=r;if(current&&g)this.presentRetained();},
+    setGeometry(g, r = rotation) {
+      if (sameGeometry(g, geometry) && r === rotation) return;
+      geometry = g && { ...g };
+      rotation = r;
+      if (current && g) this.presentRetained();
+    },
     presentRetained(){
       const nextSdr = !hdrOutput || !!current?.rgba || previewCurrent;
       if (screenSdr !== nextSdr) {
@@ -201,7 +263,7 @@ export async function createExternalSurface(canvas, sharedDevice, mode = 'extern
     redrawChannel(){if(!current?.yuv)return false;this.presentRetained();return true;},
     device, failure, lost: device.lost, adapter: adapterInfo ? {vendor:adapterInfo.vendor,architecture:adapterInfo.architecture,device:adapterInfo.device,description:adapterInfo.description} : null,errors,
     // Own one clone so paused redraw and capture use precisely the same resource.
-    present(frame,width=frame.displayWidth,height=frame.displayHeight,preview=false) {
+    present(frame,width=frame.displayWidth,height=frame.displayHeight,preview=false,angle=rotation) {
       beforeWrite(device,token);
       const isYuv=frame.kind==='yuv', isRgba=frame.kind==='rgba8';
       if (!isYuv && !isRgba && hdrTransfer(frame.colorSpace?.transfer) && !browserHdrBridge?.available) preview = true;
@@ -211,10 +273,17 @@ export async function createExternalSurface(canvas, sharedDevice, mode = 'extern
         if(!plan.supported)throw new Error('Unsupported raw-plane color contract');
         const length=Math.ceil(frame.pixels.byteLength/4)*4;
         if(length>device.limits.maxStorageBufferBindingSize)throw new Error('YUV frame exceeds storage budget');
-        if(yuvSize!==length){yuvBuffer?.destroy();yuvBuffer=device.createBuffer({size:length,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});yuvSize=length;}
+        if(yuvSize!==length){planeGroups.clear();yuvBuffer?.destroy();yuvBuffer=device.createBuffer({size:length,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});yuvSize=length;}
         uploadPixelBuffer(device.queue,yuvBuffer,frame.pixels);
-        yuvParams=new Float32Array(48);yuvParams.set([d.width,d.height,plan.primaries==='bt2020'?3:mode==='hybrid'?(plan.primaries==='smpte170m'?1:plan.primaries==='bt470bg'?2:0):0,presentationChannelCode(settings.channel),d.visibleRect.x,d.visibleRect.y,2**l.subsampleX,2**l.subsampleY,l.bitDepth>8?2:1,l.bitShift,Number(l.semiplanar),2**l.bitDepth-1]);
-        l.planes.forEach((p,i)=>new Uint32Array(yuvParams.buffer).set([p.offset,p.stride,p.width,p.height],12+i*4));
+        yuvParams.fill(0);
+        yuvParams.set([d.width,d.height,plan.primaries==='bt2020'?3:mode==='hybrid'?(plan.primaries==='smpte170m'?1:plan.primaries==='bt470bg'?2:0):0,presentationChannelCode(settings.channel),d.visibleRect.x,d.visibleRect.y,2**l.subsampleX,2**l.subsampleY,l.bitDepth>8?2:1,l.bitShift,Number(l.semiplanar),2**l.bitDepth-1]);
+        for (let i = 0; i < l.planes.length; i++) {
+          const p = l.planes[i], base = 12 + i * 4;
+          planeInfo[base] = p.offset;
+          planeInfo[base + 1] = p.stride;
+          planeInfo[base + 2] = p.width;
+          planeInfo[base + 3] = p.height;
+        }
         yuvParams.set([2**(l.bitDepth-8),Number(plan.fullRange),...yuvCoefficients(plan.matrix),mode==='hybrid'&&plan.transfer==='bt709'?1.961:0,0,Number(mode==='webkit-planes'&&l.bitDepth===8),0],24);
         yuvParams.set(chromaOffset(l),36);
         if(plan.hdrPolicy){const p=plan.hdrPolicy;yuvParams.set([p.sourcePeakNits,p.exposureWhiteNits,p.hlgDisplayPeakNits,p.hlgSystemGamma],40);yuvParams[44]=plan.hdr==='pq'?1:2;}
@@ -222,7 +291,8 @@ export async function createExternalSurface(canvas, sharedDevice, mode = 'extern
       }
       if (isRgba) validateDescription(frame.description, frame.pixels?.byteLength);
       const next=isYuv||isRgba?{yuv:isYuv,rgba:isRgba,displayWidth:frame.description.width,displayHeight:frame.description.height,close(){}}:frame.clone();
-      const previous=current, previousPreview=previewCurrent;
+      const previous=current, previousPreview=previewCurrent, previousRotation=rotation;
+      rotation = angle;
       const previousCompatibility = enhancementCompatible;
       current=next;previewCurrent=preview;
       enhancementCompatible = !preview && !isRgba && !hdrTransfer(frame.colorSpace?.transfer)
@@ -234,6 +304,7 @@ export async function createExternalSurface(canvas, sharedDevice, mode = 'extern
           const w=current.displayWidth,h=current.displayHeight;
           const textureFormat=bridge?'rgba16float':'rgba8unorm';
           if(!copiedTexture||copiedWidth!==w||copiedHeight!==h||copiedFormat!==textureFormat){
+            copiedGroups.clear();
             copiedTexture?.destroy();copiedTexture=device.createTexture({size:[w,h],format:textureFormat,usage:GPUTextureUsage.COPY_DST|GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.RENDER_ATTACHMENT});copiedWidth=w;copiedHeight=h;copiedFormat=textureFormat;
           }
           if (isRgba) {
@@ -251,11 +322,11 @@ export async function createExternalSurface(canvas, sharedDevice, mode = 'extern
           }
         }
         this.presentRetained();
-      } catch(e) {current=previous;previewCurrent=previousPreview;enhancementCompatible=previousCompatibility;next.close();throw e;}
+      } catch(e) {current=previous;previewCurrent=previousPreview;rotation=previousRotation;enhancementCompatible=previousCompatibility;next.close();throw e;}
       retire(device,previous);
     },
     get available(){return !lost&&!disposed&&!resourceError;},
-    clear(){flush(device);releaseCapture();enhancement?.clear();current?.close();current=undefined;yuvBuffer?.destroy();yuvBuffer=undefined;yuvSize=0;copiedTexture?.destroy();copiedTexture=undefined;browserHdrBridge?.dispose?.();if(sdrBridge)sdrBridge.width=sdrBridge.height=1;},
+    clear(){flush(device);planeGroups.clear();copiedGroups.clear();releaseCapture();enhancement?.clear();current?.close();current=undefined;yuvBuffer?.destroy();yuvBuffer=undefined;yuvSize=0;copiedTexture?.destroy();copiedTexture=undefined;browserHdrBridge?.dispose?.();if(sdrBridge)sdrBridge.width=sdrBridge.height=1;},
     captureSource(target) {
       if(!current)throw new Error('No frame');
       const swap=rotation===90||rotation===270;
@@ -318,7 +389,7 @@ export async function createExternalSurface(canvas, sharedDevice, mode = 'extern
       }finally{buffer.destroy();texture.destroy();}
     },
     drain:()=>{flush(device);return device.queue.onSubmittedWorkDone();},
-    dispose(){if(disposed)return;flush(device);disposed=true;releaseCapture();enhancement?.dispose();enhancement=undefined;current?.close();current=undefined;yuvBuffer?.destroy();yuvUniform?.destroy();externalUniform?.destroy();copiedTexture?.destroy();browserHdrBridge?.dispose?.();if(sdrBridge)sdrBridge.width=sdrBridge.height=1;context.unconfigure();device.removeEventListener('uncapturederror',onError);if(ownsDevice)device.destroy();}
+    dispose(){if(disposed)return;flush(device);planeGroups.clear();copiedGroups.clear();disposed=true;releaseCapture();enhancement?.dispose();enhancement=undefined;current?.close();current=undefined;yuvBuffer?.destroy();yuvUniform?.destroy();externalUniform?.destroy();copiedTexture?.destroy();browserHdrBridge?.dispose?.();if(sdrBridge)sdrBridge.width=sdrBridge.height=1;context.unconfigure();device.removeEventListener('uncapturederror',onError);if(ownsDevice)device.destroy();}
   };
   } catch(error) {
     current?.close();yuvBuffer?.destroy();yuvUniform?.destroy();externalUniform?.destroy();copiedTexture?.destroy();browserHdrBridge?.dispose?.();if(sdrBridge)sdrBridge.width=sdrBridge.height=1;context?.unconfigure();
