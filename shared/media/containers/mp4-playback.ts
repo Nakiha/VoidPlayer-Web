@@ -48,7 +48,7 @@ export async function inspectMp4Playback(reader: Mp4Reader, onIndex?: () => void
     const id=await track.getInternalCodecId(),known=await track.getCodec();
     const codec:PacketDecodeIndex['codec']=id==='mp4v'?'mpeg4':['jpeg','mjpa','mjpb'].includes(String(id))?'mjpeg':['apch','apcn','apcs','apco','ap4h','ap4x'].includes(String(id))?'prores':id==='vvc1'||id==='vvi1'?'vvc':({avc:'h264',hevc:'hevc',av1:'av1'} as Record<string,FlvCodec>)[known??''];
     if(!codec)throw new MediaOpenError('codec','此 MP4 视频编码暂不支持。');
-    const configs=await readMp4Configurations(reader,track.id);
+    const configs=await readMp4Configurations(reader,track);
     fragmented = !!configs.fragmentSequenceNumbers;const displayBounds=configs.descriptions.length===1?configs.displayBounds??[]:[];
     let available = configs.availableSamples ?? configs.sampleSizes!.length;
     onIndex?.();const sink=new EncodedPacketSink(track), metadata:EncodedPacket[]=[];

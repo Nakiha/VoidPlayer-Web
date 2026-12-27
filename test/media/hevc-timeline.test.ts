@@ -24,7 +24,7 @@ test('HEVC recovery agrees with native FFmpeg picture order and preserves every 
   const blob = new CountingBlob([bytes]), reader = new RangeReader({file:blob});
   const input = new Input({source:new BlobSource(blob),formats:ALL_FORMATS});
   const track = (await input.getPrimaryVideoTrack())!;
-  const configs = await readMp4Configurations(reader,track.id);
+  const configs = await readMp4Configurations(reader,track);
   assert.deepEqual(await hevcDisplayOrder(reader,configs),oracle.displayOrder);
   // Composition timestamps supplied by a valid muxer must bypass recovery.
   assert.equal(await hevcDisplayOrder(reader,{...configs,compositionOffsets:configs.compositionOffsets!.map((_,i)=>i?1:0)}),null);

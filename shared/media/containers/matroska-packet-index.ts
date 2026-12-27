@@ -39,7 +39,7 @@ export function parseMatroskaPacketIndex(value:unknown,version:string,size:numbe
   for(let au=0;au<d.packets.length;au++){const p=d.packets[au];
     if(!p||p.au!==au||p.configuration!==0||!Number.isSafeInteger(p.locator)||p.locator<0||p.locator>=size||au>0&&p.locator<=d.packets[au-1].locator
       ||!Number.isSafeInteger(p.blockOffset)||p.blockOffset<0||p.blockOffset>=size||!Number.isSafeInteger(p.ptsUs)||!Number.isFinite(p.timestamp)||Math.round(p.timestamp*1e6)!==p.ptsUs
-      ||!Number.isSafeInteger(p.payloadOffset)||p.payloadOffset<=p.blockOffset||p.payloadOffset>=size||p.size>size-p.payloadOffset
+      ||p.payloadOffset!==p.locator||p.payloadOffset<=p.blockOffset||p.payloadOffset>=size||p.size>size-p.payloadOffset
       ||!Number.isSafeInteger(p.durationUs)||p.durationUs<0||!Number.isSafeInteger(p.size)||p.size<=0||p.size>32*1024*1024||typeof p.key!=='boolean'||times.has(p.ptsUs)
       ||!p.timing||p.timing.origin!=='matroska-block'||p.timing.dts!==null||!Number.isSafeInteger(p.timing.pts)
       ||!Number.isSafeInteger(p.timing.timebase?.[0])||p.timing.timebase[0]<1||p.timing.timebase[0]>1e9||p.timing.timebase[1]!==1e9

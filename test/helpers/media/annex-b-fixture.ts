@@ -11,7 +11,7 @@ export async function annexBFixture(file: string, codec: AnnexBCodec, count = In
   const start = Uint8Array.of(0, 0, 0, 1);
   try {
     const track = (await input.getPrimaryVideoTrack())!;
-    const { descriptions } = await readMp4Configurations(reader, track.id);
+    const { descriptions } = await readMp4Configurations(reader, track);
     const config = descriptions[0], parts: Uint8Array[] = [], packets: number[] = [];
     for (const nal of readContainerHeader(codec, config).nalus) parts.push(start, config.subarray(nal.offset, nal.offset + nal.size));
     for await (const packet of new EncodedPacketSink(track).packets()) {

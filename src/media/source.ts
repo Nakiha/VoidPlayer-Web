@@ -182,7 +182,7 @@ async function openWebCodecsInput(input: Input, meta: MediaMeta, signal?: AbortS
       const reader=new RangeReader(access);
       const detach=onLoadAbort(signal,()=>reader.close());
       try{
-        const configs=await readMp4Configurations(reader,track.id);
+        const configs=await readMp4Configurations(reader,track);
         indexWarning = configs.warning;
         if(configs.descriptions.length>1)throw new MediaOpenError('codec','多配置 MP4 需要按 sample description 切换解码器。');
         if ((configs.availableSamples !== undefined && configs.availableSamples < configs.sampleSizes!.length)

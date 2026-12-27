@@ -103,7 +103,7 @@ export class MatroskaPacketSource {
       this.indexingBytes=0;this.progress=progress;this.check();await this.input.getFormat();const tracks=await this.input.getVideoTracks();
       if(tracks.length!==1)throw new TsCombinationNotMigrated('Matroska requires one video track');
       const track=tracks[0],name=await track.getCodec();
-      const structure=await matroskaStructure({size:this.reader.size,read:(at,n)=>this.read(at,n),close(){}},track.id,this.signal,!!cached);
+      const structure=await matroskaStructure({size:this.reader.size,read:(at,n)=>this.read(at,n),close(){}},undefined,this.signal,!!cached);
       const ffv1=matroskaFfv1Configuration(structure.configuration),codec=ffv1!==undefined?'ffv1':name==='avc'?'h264':name;
       if(track.rotation!==0||codec!=='ffv1'&&(track.squarePixelWidth!==track.codedWidth||track.squarePixelHeight!==track.codedHeight))throw new TsCombinationNotMigrated('Matroska display transforms require separate admission');
       if(codec!=='h264'&&codec!=='hevc'&&codec!=='vp8'&&codec!=='vp9'&&codec!=='ffv1'&&codec!=='av1')throw new TsCombinationNotMigrated(`Matroska codec ${await track.getInternalCodecId()} is not migrated`);
@@ -118,10 +118,10 @@ export class MatroskaPacketSource {
       if(!first||!this.picture(first.data,codec,configuration).closedRandomAccess)throw new MediaOpenError('container','Matroska first picture must prove closed random access');
       const restored=parseMatroskaPacketIndex(cached,this.version,this.reader.size);
       if(restored&&isSealedJsIndex(restored)){
-        if(restored.pid!==track.id||restored.codec!==codec||codec==='ffv1'&&JSON.stringify(restored.codecParameters)!==JSON.stringify(structure.configuration.parameters)||!equal(Uint8Array.from(restored.configuration),configuration)||restored.packets[0].locator!==first.sequenceNumber||restored.packets[0].size!==first.byteLength||restored.packets[0].timestamp!==first.timestamp)throw new TsSourceChangedError();
+        if(restored.pid!==structure.trackId||restored.codec!==codec||codec==='ffv1'&&JSON.stringify(restored.codecParameters)!==JSON.stringify(structure.configuration.parameters)||!equal(Uint8Array.from(restored.configuration),configuration)||restored.packets[0].locator!==first.sequenceNumber||restored.packets[0].size!==first.byteLength||restored.packets[0].timestamp!==first.timestamp)throw new TsSourceChangedError();
         this.index=sealJsIndex(restored);this.indexReused=true;this.cursor={au:0,packet:first};return this.index;
       }
-      const clocks=cached?(await matroskaStructure({size:this.reader.size,read:(at,n)=>this.read(at,n),close(){}},track.id,this.signal)).clocks:structure.clocks,packets:MatroskaPacketRecord[]=[];
+      const clocks=cached?(await matroskaStructure({size:this.reader.size,read:(at,n)=>this.read(at,n),close(){}},structure.trackId,this.signal)).clocks:structure.clocks,packets:MatroskaPacketRecord[]=[];
       for await(const packet of this.sink.packets()){
         this.check();if(packets.length>=250000||packet.byteLength>32*1024*1024)throw new MediaOpenError('resource','Matroska index/AU budget');
         const raw=clocks.get(packet.sequenceNumber),ptsUs=Math.round(packet.timestamp*1e6),durationUs=Math.round(packet.duration*1e6);
@@ -135,7 +135,7 @@ export class MatroskaPacketSource {
       const description = native?.description;
       const nativeConfig = native && { ...native, description: description && [...(ArrayBuffer.isView(description)
         ? new Uint8Array(description.buffer, description.byteOffset, description.byteLength) : new Uint8Array(description))] };
-      this.index=sealJsIndex<MatroskaPacketIndex>({schema:1,kind:'js-matroska-packets',build:MATROSKA_PACKET_BUILD,sourceVersion:this.version,size:this.reader.size,...(structure.trailingOffset!==undefined?{indexIntegrity:'prefix' as const,indexTruncatedAt:structure.trailingOffset}:{}),streamKey:'video:0',pid:track.id,codec,...(codec==='ffv1'?{codecParameters:structure.configuration.parameters}:{}),configuration:[...configuration],nativeConfig,packets,completeness:{state:'complete',packets:packets.length}});
+      this.index=sealJsIndex<MatroskaPacketIndex>({schema:1,kind:'js-matroska-packets',build:MATROSKA_PACKET_BUILD,sourceVersion:this.version,size:this.reader.size,...(structure.trailingOffset!==undefined?{indexIntegrity:'prefix' as const,indexTruncatedAt:structure.trailingOffset}:{}),streamKey:'video:0',pid:structure.trackId,codec,...(codec==='ffv1'?{codecParameters:structure.configuration.parameters}:{}),configuration:[...configuration],nativeConfig,packets,completeness:{state:'complete',packets:packets.length}});
       this.cursor={au:0,packet:first};progress?.({packets:packets.length,scannedBytes:this.reader.size,totalBytes:this.reader.size,bytesRead:this.bytesRead});return this.index;
     }catch(error){this.close();this.signal.throwIfAborted();throw error;}finally{this.indexingBytes=undefined;this.progress=undefined;}
   }

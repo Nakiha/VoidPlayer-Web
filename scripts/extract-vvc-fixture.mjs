@@ -10,7 +10,7 @@ const reader = new RangeReader({ file: new Blob([bytes]) });
 try {
   const track = await input.getPrimaryVideoTrack();
   if (!track || !['vvc1', 'vvi1'].includes(await track.getInternalCodecId())) throw Error('Expected VVC MP4 fixture');
-  const config = await readMp4Configurations(reader, track.id);
+  const config = await readMp4Configurations(reader, track);
   if (config.descriptions.length !== 1) throw Error('Fixture has multiple decoder configurations');
   const resolution = await track.getTimeResolution(), packets = [];
   for await (const packet of new EncodedPacketSink(track).packets()) {

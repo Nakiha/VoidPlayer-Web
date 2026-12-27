@@ -14,6 +14,22 @@ const clocksFor=(...blocks:Uint8Array[])=>{
  const bytes=ebml('18538067',ebml('1654ae6b',ebml('ae',ebml('d7',Buffer.from([1])),ebml('83',Buffer.from([1])),ebml('e0',ebml('b0',Buffer.from([16])),ebml('ba',Buffer.from([16]))))),ebml('1f43b675',ebml('e7',Buffer.from([0])),...blocks));
  return matroskaClocks({size:bytes.length,async read(at,n){return bytes.subarray(at,at+n);},close(){}},1,new AbortController().signal);
 };
+test('Matroska derives the physical TrackNumber from the sole declared video and checks cached IDs', async () => {
+  const byte = (n: number) => Buffer.from([n]);
+  const video = ebml('ae', ebml('d7', byte(12)), ebml('83', byte(1)), ebml('e0', ebml('b0', byte(16)), ebml('ba', byte(16))));
+  const audio = ebml('ae', ebml('d7', byte(1)), ebml('83', byte(2)));
+  const bytes = ebml('18538067', ebml('1654ae6b', audio, video),
+    ebml('1f43b675', ebml('e7', byte(0)), ebml('a3', block(0, 1)), ebml('a3', block(0, 12))));
+  const input = { size: bytes.length, async read(at: number, n: number) { return bytes.subarray(at, at + n); }, close() {} };
+  const signal = new AbortController().signal;
+  const data = await matroskaStructure(input, undefined, signal);
+  assert.equal(data.trackId, 12);
+  assert.equal(data.clocks.size, 1);
+  assert.equal(data.clocks.keys().next().value, bytes.length - 2, 'raw frame byte offset');
+  assert.deepEqual(data.clocks, await matroskaClocks(input, 12, signal));
+  await assert.rejects(matroskaStructure(input, 1, signal), TsCombinationNotMigrated);
+});
+
 for(const group of [false,true])test(`Matroska ${group?'BlockGroup':'SimpleBlock'} invisible video cannot become a presented picture`,async()=>{
  await assert.rejects(clocksFor(group?ebml('a0',ebml('a1',block(8))):ebml('a3',block(8))),TsCombinationNotMigrated);
 });
@@ -35,7 +51,10 @@ test('Matroska visible reference Block accepts UNU bit0=1 while high reserved bi
 });
 
 test('a structurally valid serialized Matroska index cannot mint decode identities by claiming completeness',()=>{
- const doc={schema:1,kind:'js-matroska-packets',build:MATROSKA_PACKET_BUILD,sourceVersion:'source',size:1024,streamKey:'video:0',pid:1,codec:'vp8',configuration:[],completeness:{state:'complete',packets:2},packets:[0,1].map(au=>({au,locator:200+au,configuration:0,blockOffset:300+au*100,payloadOffset:308+au*100,timestamp:au/10,ptsUs:au*100000,durationUs:100000,size:20,key:au===0,timing:{pts:au*100,dts:null,timebase:[1000000,1000000000],origin:'matroska-block'}}))};
+ const doc={schema:1,kind:'js-matroska-packets',build:MATROSKA_PACKET_BUILD,sourceVersion:'source',size:1024,streamKey:'video:0',pid:1,codec:'vp8',configuration:[],completeness:{state:'complete',packets:2},packets:[0,1].map(au=>({au,locator:308+au*100,configuration:0,blockOffset:300+au*100,payloadOffset:308+au*100,timestamp:au/10,ptsUs:au*100000,durationUs:100000,size:20,key:au===0,timing:{pts:au*100,dts:null,timebase:[1000000,1000000000],origin:'matroska-block'}}))};
+ const inconsistent = structuredClone(doc);
+ inconsistent.packets[0].locator--;
+ assert.equal(parseJsPacketIndex(inconsistent, 'source', 1024), undefined);
  const parsed=parseJsPacketIndex(doc,'source',1024);assert.ok(parsed);assert.throws(()=>jsDecodeIndex(parsed),/Unverified complete/);
  const fake=structuredClone(doc);fake.packets.pop();fake.completeness.packets=1;const partial=parseJsPacketIndex(fake,'source',1024);assert.ok(partial);assert.throws(()=>jsDecodeIndex(partial),/Unverified complete/,'self-consistent truncation still has no scan authority');
  const wrong=structuredClone(doc);wrong.packets[0].timing.dts=0 as unknown as null;assert.equal(parseJsPacketIndex(wrong,'source',1024),undefined,'Matroska cannot invent a raw DTS field');

@@ -11,6 +11,21 @@ import { parseMp4Playback, serializeMp4Playback } from '../../shared/media/index
 
 const fixture = await mp4BoundaryFixture();
 
+test('a noncontiguous tkhd ID still selects the first video track for playback', async () => {
+  const bytes = Buffer.from(fixture.valid);
+  const header = bytes.indexOf('tkhd');
+  assert.ok(header > 0);
+  const idOffset = header + (bytes[header + 4] === 1 ? 24 : 16);
+  assert.equal(bytes.readUInt32BE(idOffset), 1);
+  bytes.writeUInt32BE(47, idOffset);
+  const reader = new RangeReader({ file: new Blob([bytes]) });
+  try {
+    const playback = await inspectMp4Playback(reader);
+    assert.equal(playback.index.packets.length, 20);
+    await assert.rejects(readMp4Configurations(reader, 1), /未找到/);
+  } finally { reader.close(); }
+});
+
 test('MP4 playback indexes persist original demux clocks and reject missing or corrupt metadata', async () => {
   const reader = new RangeReader({ file: new Blob([fixture.valid]) });
   try {

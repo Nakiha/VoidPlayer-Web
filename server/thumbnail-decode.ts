@@ -121,15 +121,15 @@ export async function decodeCover({core,heap}:Awaited<ReturnType<typeof loadServ
         const rawId=String(await track.getInternalCodecId()), known=await track.getCodec();
         let codec:string|null=known==='avc'?'h264':known, extra:Uint8Array=new Uint8Array(), parameters:PacketCodecParameters|undefined;
         if (format==='matroska') {
-          const {configuration}=await matroskaStructure(reader,track.id,new AbortController().signal,true);
+          const {configuration}=await matroskaStructure(reader,undefined,new AbortController().signal,true);
           const ffv1=matroskaFfv1Configuration(configuration);
           if (ffv1) codec='ffv1';
           extra=ffv1??configuration.description;
           parameters=configuration.parameters;
         } else if (rawId==='vvc1'||rawId==='vvi1') {
-          codec='vvc'; extra=await readVvcConfig(reader,track.id);
+          codec='vvc'; extra=await readVvcConfig(reader,track);
         } else if (['mp4v','jpeg','mjpa','mjpb','apch','apcn','apcs','apco','ap4h','ap4x'].includes(rawId)) {
-          const config=await readMp4Configurations(reader,track.id);
+          const config=await readMp4Configurations(reader,track);
           codec=rawId==='mp4v'?'mpeg4':rawId.startsWith('ap')?'prores':'mjpeg';
           extra=config.descriptions[0]; parameters=config.codecParameters?.[0];
         } else if (format==='isobmff') {

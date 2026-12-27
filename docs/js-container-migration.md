@@ -46,6 +46,13 @@ TS and Matroska index schemas/builds are owned by
 capability manifests define the consumed artifacts. Historical pins and initial
 migration matrices are not current support tables.
 
+Mediabunny 1.66 exposes input track ordinals. For MP4 the selected video
+ordinal is resolved through the movie's video handlers to the corresponding
+`tkhd` ID for `trex`/`tfhd`. TS uses the PID and stream type from the
+program map. Matroska uses the sole video TrackNumber and matches packet
+locators to the independently parsed frame payload offsets. Parser upgrades
+invalidate these cached indexes. They leave source versions and annotations intact.
+
 ## Elementary streams
 
 The supported filename extensions are `.h264` / `.avc`, `.h265` / `.hevc` and

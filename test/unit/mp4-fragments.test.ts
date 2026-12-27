@@ -29,6 +29,24 @@ function fixture(options: { base?: bigint; implicit?: boolean; before?: boolean;
   };
   return Buffer.concat([initial, make(true), ...(options.nextTicks === undefined ? [] : [make(false)])]);
 }
+test('selecting a video ordinal recovers the tkhd ID used by trex and tfhd, even after an audio track', async () => {
+  const bytes = fixture();
+  for (const [type, offset] of [['tkhd', 16], ['trex', 8], ['tfhd', 8]] as const) {
+    const start = bytes.indexOf(type);
+    assert.ok(start >= 0);
+    assert.equal(bytes.readUInt32BE(start + offset), 1);
+    bytes.writeUInt32BE(33, start + offset);
+  }
+  const audio = box('trak', box('tkhd', u32(0, 0, 0, 1)), box('mdia', box('hdlr', u32(0, 0), Buffer.from('soun'))));
+  const moovEnd = bytes.readUInt32BE(0);
+  const data = Buffer.concat([box('moov', audio, bytes.subarray(8, moovEnd)), bytes.subarray(moovEnd)]);
+  const reader = { size: data.length, async read(at: number, n: number) { return data.subarray(at, at + n); } };
+  const selected = await readMp4Configurations(reader, { number: 1 }, 20, true);
+  assert.deepEqual(selected.sampleSizes, [3, 3]);
+  assert.deepEqual(selected, await readMp4Configurations(reader, 33, 20, true));
+  await assert.rejects(readMp4Configurations(reader, { number: 2 }), /未找到/);
+});
+
 test('fragment mapping: trex < tfhd < trun, first flags, signed CTO, multi-run continuation and audio traf', async () => {
   const c = await read(fixture({ audio: true }));
   assert.deepEqual(c.sampleSizes, [3, 3]); assert.deepEqual(c.sampleDurations, [13, 11]); assert.deepEqual(c.sampleKeys, [false, true]);

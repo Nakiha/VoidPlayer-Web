@@ -301,10 +301,10 @@ test('MP4 decode tick table is opt-in and ordinary playback config does not read
     const stts = bytes.indexOf(Buffer.from('stts')) + 4; assert.ok(stts > 4);
     const reads: [number, number][] = [];
     const source: any = { size: bytes.length, read: async (offset: number, length: number) => { reads.push([offset, length]); return bytes.subarray(offset, offset + length); } };
-    const ordinary = await readMp4Configurations(source, track.id);
+    const ordinary = await readMp4Configurations(source, track);
     assert.equal(ordinary.decodeTimes, undefined);
     assert.ok(!reads.some(([offset, length]) => offset <= stts + 8 && offset + length > stts + 8), 'no STTS data IO in default config path');
-    const analysis = await readMp4Configurations(source, track.id, 250000, true);
+    const analysis = await readMp4Configurations(source, track, 250000, true);
     assert.equal(analysis.decodeTimes?.length, ordinary.sampleSizes!.length); assert.equal(analysis.decodeTimes?.[0], 0);
   } finally { media.dispose(); }
 });
