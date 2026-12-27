@@ -190,6 +190,48 @@ test('bounded response rejects lying content length without allocating beyond th
   await assert.rejects(readBoundedResponse(response),/Oversized/);
   await assert.rejects(readBoundedResponse(new Response('x',{headers:{'content-length':String(PRODUCT_LIMIT.frame+1)}})),/budget/);
 });
+test('cache quota scans once, and transient read/write failures cannot discard prior commits', async t => {
+  const { AnalysisStore } = await import('../../server/analysis/bitstream/store.ts');
+  const { default: fs } = await import('node:fs/promises');
+  const { syncBuiltinESMExports } = await import('node:module');
+  const { tmpdir } = await import('node:os'), { join } = await import('node:path');
+  const { createHash } = await import('node:crypto'), { productKey } = await import('../../shared/analysis/bitstream/products.ts');
+  const folder = await fs.mkdtemp(join(tmpdir(), 'vp-cache-io-'));
+  const store = new AnalysisStore(folder), summary = summaryOf(result());
+  const id = createHash('sha256').update(productKey({ ...summary.picture, au: 0 }, summary.buildId, null, 'summary')).digest('hex');
+  const next = { ...summary, picture: { ...summary.picture, au: 4 } };
+  const busy = () => { throw Object.assign(Error('transient cache contention'), { code: 'EBUSY' }); };
+  const restore = () => { t.mock.restoreAll(); syncBuiltinESMExports(); };
+  try {
+    const scan = t.mock.method(fs, 'readdir');
+    syncBuiltinESMExports();
+    await store.putOutput(id, summary);
+    await store.putQualityReport(id, { complete: true });
+    await store.put(id, result());
+    assert.equal(scan.mock.callCount(), 1, 'hot writes must not enumerate the database');
+    restore();
+    t.mock.method(fs, 'open', busy);
+    syncBuiltinESMExports();
+    assert.equal(await store.getOutput(id, 3), null);
+    assert.equal(await store.getQualityReport(id), null);
+    assert.equal(await store.get(id), null);
+    await assert.rejects(store.putOutput(id, next), { code: 'EBUSY' });
+    restore();
+    t.mock.method(fs, 'rename', busy);
+    syncBuiltinESMExports();
+    await assert.rejects(store.putOutput(id, next), { code: 'EBUSY' });
+    restore();
+    assert.deepEqual(await store.getOutput(id, 3), summary);
+    assert.equal(await store.getOutput(id, 4), null);
+    assert.deepEqual(await store.getQualityReport(id), { complete: true });
+    assert.deepEqual(await store.get(id), result());
+    await store.putOutput(id, next);
+    assert.deepEqual(await store.getOutput(id, 4), next);
+    assert.deepEqual(await store.getOutput(id, 3), summary);
+    assert.equal((await fs.readdir(folder)).some(name => name.endsWith('.tmp')), false);
+  } finally { restore(); await fs.rm(folder, { recursive: true, force: true }); }
+});
+
 test('summary pages enforce complete namespace and checksum; block magic is unambiguous', async () => {
   const {AnalysisStore}=await import('../../server/analysis/bitstream/store.ts');const {mkdtemp,rm,readFile,writeFile}=await import('node:fs/promises');const {tmpdir}=await import('node:os');const {join}=await import('node:path');const {createHash}=await import('node:crypto');const {productKey}=await import('../../shared/analysis/bitstream/products.ts');
   const folder=await mkdtemp(join(tmpdir(),'analysis-products-'));try{

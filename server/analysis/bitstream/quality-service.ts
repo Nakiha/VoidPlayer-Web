@@ -270,7 +270,7 @@ interface InternalQualityJob {
   completedAt?: string;
   requestId?: string;
   owner: string;
-  report?: QualityReportDocument;
+  buildId: string;
   controller: AbortController;
   done: Promise<void>;
 }
@@ -355,8 +355,9 @@ async function openFileInput(
     }
   }
   const file = await open(filePath, 'r');
-  const info = await file.stat();
-  let closed = false;
+  const info = await file.stat().catch(async error => { await file.close(); throw error; });
+  let closing: Promise<void> | undefined;
+  const close = () => closing ??= file.close();
   const reader = {
     size: info.size,
     ...(jsSnapshot ? { jsIndex: async () => sealJsIndex(jsSnapshot) } : {}),
@@ -374,14 +375,15 @@ async function openFileInput(
       }
       return bytes;
     },
-    close() {
-      if (!closed) { closed = true; void file.close().catch(() => {}); }
-    },
+    close() { void close().catch(() => {}); },
   };
   try {
-    return await openAnalysisInput(reader, signal, false, { sourceVersion, indexIdentity });
+    const input = await openAnalysisInput(reader, signal, false, { sourceVersion, indexIdentity });
+    return { packets: input.packets, picture: input.picture.bind(input), async close() {
+      try { input.close(); } finally { await close(); }
+    } };
   } catch (error) {
-    reader.close();
+    await close();
     throw error;
   }
 }
@@ -579,14 +581,15 @@ export class QualityService {
     };
   }
 
-  private trimJobs() {
-    if (this.jobsById.size <= MAX_RETAINED_JOBS) return;
+  private reserveJob() {
+    if (this.jobsById.size < MAX_RETAINED_JOBS) return;
     for (const [id, job] of this.jobsById) {
-      if (this.jobsById.size <= MAX_RETAINED_JOBS) break;
       if (job.status === 'queued' || job.status === 'running') continue;
       this.jobsById.delete(id);
       if (this.jobsByKey.get(job.reportId) === job) this.jobsByKey.delete(job.reportId);
+      return;
     }
+    throw new AnalysisFailure('resource-limit', 'Quality analysis queue is full');
   }
 
   private async readStoredReport(reportId: string, sourceVersion: string, buildId: string): Promise<QualityReportDocument | null> {
@@ -725,13 +728,18 @@ export class QualityService {
       };
     }
 
+    if (this.closed || signal?.aborted) throw new AnalysisFailure('cancelled', 'Analysis request closed');
     let job = this.jobsByKey.get(reportId);
-    if (!job || job.status === 'failed' || job.status === 'cancelled') {
+    // A completed job is a receipt, not a second unbounded report cache.
+    // A miss after eviction can only be rebuilt by an explicit trigger.
+    if (!job || (job.status !== 'running' && job.status !== 'queued')) {
+      this.reserveJob();
       const controller = new AbortController();
       const id = randomUUID();
       const next: InternalQualityJob = {
         id,
         reportId,
+        buildId,
         mediaId,
         version,
         sourceVersion,
@@ -743,7 +751,7 @@ export class QualityService {
         controller,
         done: Promise.resolve(),
       };
-      next.done = this.runJob(next, filePath, buildId, detectedIdentity).finally(() => this.trimJobs());
+      next.done = this.runJob(next, filePath, buildId, detectedIdentity);
       this.jobsById.set(id, next);
       this.jobsByKey.set(reportId, next);
       job = next;
@@ -766,10 +774,12 @@ export class QualityService {
       });
     }
 
-    if (job.status === 'ready' && job.report) {
+    if (job.status === 'ready') {
+      const report = await this.readStoredReport(reportId, sourceVersion, buildId);
+      if (!report) throw new AnalysisFailure('resource-limit', 'Quality report no longer available');
       return {
         httpStatus: 200 as const,
-        body: this.formatQueryResult(job.report, mediaId, version, { worstLimit: options.worstLimit }, false, job.id),
+        body: this.formatQueryResult(report, mediaId, version, { worstLimit: options.worstLimit }, false, job.id),
       };
     }
     if (job.status === 'failed' || job.status === 'cancelled') {
@@ -817,7 +827,7 @@ export class QualityService {
         durationUs = timing.durationUs;
         totalPackets = input.packets.length;
       } finally {
-        input.close();
+        await input.close();
       }
       job.controller.signal.throwIfAborted();
 
@@ -893,7 +903,6 @@ export class QualityService {
         window: job.window,
       });
       await this.scheduler.store.putQualityReport(job.reportId, deflateReport(report));
-      job.report = report;
       job.status = 'ready';
       job.completedAt = new Date().toISOString();
     } catch (error) {
@@ -909,13 +918,15 @@ export class QualityService {
     }
   }
 
-  getJob(jobId: string) {
+  async getJob(jobId: string) {
     const job = this.jobsById.get(jobId);
     if (!job) return null;
     const base = jobSnapshot(job);
     const links = this.linksFor(job.mediaId, job.version, job.id);
-    if (job.status === 'ready' && job.report) {
-      const { frames: _frames, worstFrames, ...meta } = job.report;
+    if (job.status === 'ready') {
+      const report = await this.readStoredReport(job.reportId, job.sourceVersion, job.buildId);
+      if (!report) return null;
+      const { frames: _frames, worstFrames, ...meta } = report;
       return { ...base, report: { ...meta, worstFrames: worstFrames.slice(0, 10) }, links };
     }
     return { ...base, links };
@@ -970,7 +981,7 @@ export class QualityService {
         normalizedMediaUs: Math.max(0, packet.pts - firstPtsUs),
       };
     } finally {
-      input.close();
+      await input.close();
     }
   }
 

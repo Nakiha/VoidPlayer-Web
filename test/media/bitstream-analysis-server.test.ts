@@ -1040,6 +1040,22 @@ test('canonical blocks single and stream reuse one record across restart without
  }}finally{await f.close();await rm(media,{recursive:true,force:true});}
 });
 
+test('quality jobs deduplicate before the active queue limit and drain on shutdown', async t => {
+  const f = await fixture(resolve('fixtures/video'), 'ci_h264_smoke.mp4');
+  const scheduler = new AnalysisScheduler(f.library, coreDir, join(f.folder, 'quality-cache'));
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  t.mock.method(scheduler, 'submit', async () => { await gate; throw Error('injected stop'); });
+  const trigger = (startUs: number) => scheduler.quality.trigger(f.entry.id, f.entry.version!,
+    { window: { axis: 'pts', startUs, endUs: startUs + 100000 } });
+  try {
+    const first = await trigger(0);
+    for (let i = 1; i < 32; i++) assert.equal((await trigger(i)).httpStatus, 202);
+    assert.equal((await trigger(0)).body.jobId, first.body.jobId);
+    await assert.rejects(trigger(32), { code: 'resource-limit' });
+  } finally { release(); await scheduler.close(); await f.close(); }
+});
+
 test('automation HTTP API triggers, persists and queries streaming NR quality reports and degraded blocks across restart', async () => {
   const f = await fixture(resolve('fixtures/video'), 'ci_h264_smoke.mp4');
   let server = createMediaServer({ roots: [], library: f.library, onLog() {} });
@@ -1083,6 +1099,13 @@ test('automation HTTP API triggers, persists and queries streaming NR quality re
     const jobRes = await fetch(`${base}/api/bitstream-analysis/quality-jobs/${created.jobId}`);
     assert.equal(jobRes.status, 200);
     assert.equal((await jobRes.json()).status, 'ready');
+    const { readdir, writeFile } = await import('node:fs/promises');
+    const filename = (await readdir(f.library.analysisDirectory)).find(name => name.endsWith('.json.quality'))!;
+    const reportPath = join(f.library.analysisDirectory, filename), savedReport = await readFile(reportPath);
+    await unlink(reportPath);
+    assert.equal((await fetch(jobRes.url)).status, 404, 'an evicted report is no longer served from job memory');
+    assert.equal((await (await fetch(qUrl)).json()).status, 'not-analyzed');
+    await writeFile(reportPath, savedReport);
 
     const framesRes = await (await fetch(`${qUrl}&view=frames&sort=score&limit=5`)).json();
     assert.equal(framesRes.status, 'ready');

@@ -137,7 +137,7 @@ export async function handleAnalysisRoutes(
     }
     if (qualityJob) {
       if (req.method === 'GET' || req.method === 'HEAD') {
-        const value = scheduler.quality.getJob(qualityJob[1]);
+        const value = await scheduler.quality.getJob(qualityJob[1]);
         if (req.method === 'HEAD') {
           const payload = JSON.stringify(value ?? { error: 'Quality job not found' });
           res.writeHead(value ? 200 : 404, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'content-length': Buffer.byteLength(payload) });

@@ -64,6 +64,9 @@ Field picture、palette 的使用、损坏/concealment、不完整覆盖和非 4
 
 ## 服务、缓存与资源预算
 
+服务按目录首次写入建立有界缓存的 LRU 目录索引，之后按实际成功的替换和淘汰更新字节数。读取失败、校验失败都视为未命中，读者不删除路径。损坏文件计入配额，直到写入替换或淘汰。摘要页仍逐帧原子提交，最多复用四页已校验的序列化结果，复用前核对磁盘字节。
+质量分析按相同的源版本、构建、索引身份与窗口去重，最多保留 32 个任务。全部在运行或排队时，新任务返回 429。完整帧报告只由磁盘缓存持有。报告淘汰后，任务查询返回 404，媒体查询返回未分析，需要显式重新触发。
+
 路由是 `/api/media/:id/bitstream-analysis/{capabilities,requests,chunks/:id}` 和 `/api/bitstream-analysis/requests/:requestId`。写请求需要同源 Origin、专用 action header 和确切媒体版本；API 不接受文件路径。capabilities 是实现的 admission 范围，每个 picture 仍需独立验证。服务端 capabilities 和任务使用同一产物选择规则，返回的 buildId 对应实际执行的服务端构建；浏览器本地分析从自身的 core 清单读取 buildId。
 
 服务端全局默认同时运行 8 个独立 worker，管理页「偏好设置 → 分析资源」可设为 1–32 路，写回配置文件 `analysisConcurrency` 并立即生效；HTTP/HTTPS 入口共享同一调度器。调高立即补充排队任务，调低不终止已启动任务。服务端码流分析构建每路 WASM heap 上限为 1 GiB，按需增长。管理页可为新建分析任务设置 1–4 个线程上限以及 1 到线程上限套帧上下文，手动配置保存到 `analysisDecoder`。省略时，调度器在新任务间分配可用线程，超过两个逻辑处理器时为服务预留一个。H.266 整段分析在编码画面达到 1920×1080 像素且任务有 4 线程预算时使用 4 线程、4 个帧上下文；其余 H.266 和 HEVC 自动任务最多取 2 个线程，H.264 最多取 4 个。已有手动配置继续生效。VVC 使用线程与帧上下文两项配置；H.264 按帧上下文数启用帧线程；HEVC 保持一个帧上下文，有波前并行入口时可在同一帧内并行处理多行。默认 8 路并发的 WASM heap 理论上限为 8 GiB，进程还需要为 JS 元数据、运行时和传输缓冲分配内存。超出运行路数的请求排队，排队单帧优先于区间和整片请求；不抢占正在运行的 decoder，等待索引或 consumer ACK 的任务也占用名额，只有 worker 终止完成才释放名额；每个 work 可以有多个 owner 隔离的 consumer lease，取消一个不终止另一个。GET 状态续租，30 秒失联回收；最后一个 consumer 退出时终止 worker。HTTP、播放和帧索引队列不等待分析。每个可信 picture checksum 校验后原子 rename 单独提交；区间 manifest 仅在完整完成后提交。异常/取消保留之前已完成的 chunks。重启、坏 checksum、截断、丢失 chunk、版本或 build 变化不能形成错误的完成覆盖。
