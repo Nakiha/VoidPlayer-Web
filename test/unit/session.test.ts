@@ -1634,3 +1634,47 @@ test('UI snapshots share immutable marks without changing public state or leakin
     assert.ok(Object.isFrozen(session.getViewState().marks[0]));
   } finally { await session.dispose(); }
 });
+
+test('offset arrows align real VFR neighbours with the stationary playhead and keep the peer frame', async () => {
+  const draws: string[] = [], session = new ReviewSession((slot, frame) => draws.push(slot + '/' + frame.ptsUs));
+  const a = media('peer'), b = media('vfr', [0, 33_367, 50_050, 130_777, 165_321]);
+  try {
+    await session.load('A', async () => a.source);
+    await session.load('B', async () => b.source);
+    await session.seek(55_000);
+    draws.length = 0;
+    const peerCloses = a.closed;
+    assert.equal(await session.stepTrackOffset('B', 1), -75_777);
+    assert.equal(await session.stepTrackOffset('B', 1), -110_321);
+    assert.equal(await session.stepTrackOffset('B', 1), -110_321, 'last frame is a no-op');
+    assert.equal(await session.stepTrackOffset('B', -1), -75_777);
+    assert.equal(await session.stepTrackOffset('B', -1, 20_000), 55_000, 'typed time resolves to frame at 33367 before stepping');
+    assert.equal(await session.stepTrackOffset('B', -1), 55_000, 'first frame is a no-op');
+    assert.equal(session.getState().positionUs, 55_000);
+    assert.equal(a.closed, peerCloses);
+    assert.deepEqual(draws, ['B/130777', 'B/165321', 'B/130777', 'B/0']);
+    assert.deepEqual(session.getState().tracks.map(track => [track.offsetUs, track.frame?.ptsUs]), [[0, 40_000], [55_000, 0]]);
+    assert.equal(session.getState().resources.totalBytes, 0);
+  } finally { await session.dispose(); }
+});
+
+test('cancelling a pending offset step discards a late frame and does not change alignment', async () => {
+  const s = new ReviewSession(() => {}), b = media('late');
+  const pending = deferred<void>(), started = deferred<void>(), edit = new AbortController();
+  const after = b.source.framesAfter.bind(b.source);
+  b.source.framesAfter = async (...args) => { started.resolve(); await pending.promise; return after(...args); };
+  try {
+    await s.load('A', async () => b.source);
+    const closed = b.closed;
+    const step = s.stepTrackOffset('A', 1, 0, edit.signal);
+    await started.promise;
+    edit.abort();
+    await assert.rejects(step, { name: 'AbortError' });
+    pending.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(b.closed, closed + 1);
+    assert.equal(s.getState().tracks[0].offsetUs, 0);
+    assert.equal(s.getState().positionUs, 0);
+    assert.equal(s.getState().error, null);
+  } finally { pending.resolve(); await s.dispose(); }
+});

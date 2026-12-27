@@ -1323,7 +1323,7 @@ export interface Sources {
   "tracks.sourceContainerTags": "来源：封装标记";
   "tracks.sourceDts": "源 DTS";
   "tracks.sourcePts": "源 PTS";
-  "tracks.syncOffsetPositiveDelaysNegativeAdvancesMilliseconds": "同步偏移：正值延后，负值提前（毫秒）";
+  "tracks.syncOffsetPositiveDelaysNegativeAdvancesMilliseconds": "同步偏移（毫秒）：正值延后，负值提前。按 ← 或 → 对齐上一帧或下一帧，按 Esc 撤销。";
   "tracks.track": "轨道 {p0}";
   "tracks.trackDurationClickToSeek": "轨道 {p0} 时长 {p1}；点击定位";
   "tracks.trackOffsetMilliseconds": "轨道 {p0} 偏移，毫秒";

@@ -227,6 +227,6 @@ export function installWorkbench(session: ReviewSession, act: Action, addMark: (
       await sources.finishRestore(browsing);
       await analysis.ready();
     },
-    dispose() { sources.markDisposed(); annotations.dispose(); bitstream.dispose(); lifecyle.abort(); },
+    dispose() { sources.markDisposed(); tracks.disposeOffsets(); annotations.dispose(); bitstream.dispose(); lifecyle.abort(); },
   };
 }

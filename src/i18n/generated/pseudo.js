@@ -1325,7 +1325,7 @@ export default {
   "tracks.sourceContainerTags": () => "［S~o~u~r~c~e~: c~o~n~t~a~i~n~e~r~ t~a~g~s~ ········］",
   "tracks.sourceDts": () => "［S~o~u~r~c~e~ D~T~S~ ········］",
   "tracks.sourcePts": () => "［S~o~u~r~c~e~ P~T~S~ ········］",
-  "tracks.syncOffsetPositiveDelaysNegativeAdvancesMilliseconds": () => "［S~y~n~c~ o~f~f~s~e~t~: p~o~s~i~t~i~v~e~ d~e~l~a~y~s~, n~e~g~a~t~i~v~e~ a~d~v~a~n~c~e~s~ (m~i~l~l~i~s~e~c~o~n~d~s~) ········］",
+  "tracks.syncOffsetPositiveDelaysNegativeAdvancesMilliseconds": () => "［S~y~n~c~ o~f~f~s~e~t~ i~n~ m~s~. P~o~s~i~t~i~v~e~ d~e~l~a~y~s~, n~e~g~a~t~i~v~e~ a~d~v~a~n~c~e~s~. P~r~e~s~s~ ← o~r~ → t~o~ a~l~i~g~n~ t~h~e~ p~r~e~v~i~o~u~s~ o~r~ n~e~x~t~ f~r~a~m~e~. E~s~c~ r~e~v~e~r~t~s~ c~h~a~n~g~e~s~. ········］",
   "tracks.track": (d) => "［T~r~a~c~k~ " + d.p0 + " ········］",
   "tracks.trackDurationClickToSeek": (d) => "［T~r~a~c~k~ " + d.p0 + " d~u~r~a~t~i~o~n~ " + d.p1 + "; c~l~i~c~k~ t~o~ s~e~e~k~ ········］",
   "tracks.trackOffsetMilliseconds": (d) => "［T~r~a~c~k~ " + d.p0 + " o~f~f~s~e~t~, m~i~l~l~i~s~e~c~o~n~d~s~ ········］",

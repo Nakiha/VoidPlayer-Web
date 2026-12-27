@@ -5372,8 +5372,8 @@
     "translation": "Source PTS"
   },
   "tracks.syncOffsetPositiveDelaysNegativeAdvancesMilliseconds": {
-    "source": "同步偏移：正值延后，负值提前（毫秒）",
-    "translation": "Sync offset: positive delays, negative advances (milliseconds)"
+    "source": "同步偏移（毫秒）：正值延后，负值提前。按 ← 或 → 对齐上一帧或下一帧，按 Esc 撤销。",
+    "translation": "Sync offset in ms. Positive delays, negative advances. Press ← or → to align the previous or next frame. Esc reverts changes."
   },
   "tracks.track": {
     "source": "轨道 {p0}",

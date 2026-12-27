@@ -1325,7 +1325,7 @@ export default {
   "tracks.sourceContainerTags": () => "来源：封装标记",
   "tracks.sourceDts": () => "源 DTS",
   "tracks.sourcePts": () => "源 PTS",
-  "tracks.syncOffsetPositiveDelaysNegativeAdvancesMilliseconds": () => "同步偏移：正值延后，负值提前（毫秒）",
+  "tracks.syncOffsetPositiveDelaysNegativeAdvancesMilliseconds": () => "同步偏移（毫秒）：正值延后，负值提前。按 ← 或 → 对齐上一帧或下一帧，按 Esc 撤销。",
   "tracks.track": (d) => "轨道 " + d.p0,
   "tracks.trackDurationClickToSeek": (d) => "轨道 " + d.p0 + " 时长 " + d.p1 + "；点击定位",
   "tracks.trackOffsetMilliseconds": (d) => "轨道 " + d.p0 + " 偏移，毫秒",

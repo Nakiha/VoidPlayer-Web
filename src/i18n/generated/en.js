@@ -1325,7 +1325,7 @@ export default {
   "tracks.sourceContainerTags": () => "Source: container tags",
   "tracks.sourceDts": () => "Source DTS",
   "tracks.sourcePts": () => "Source PTS",
-  "tracks.syncOffsetPositiveDelaysNegativeAdvancesMilliseconds": () => "Sync offset: positive delays, negative advances (milliseconds)",
+  "tracks.syncOffsetPositiveDelaysNegativeAdvancesMilliseconds": () => "Sync offset in ms. Positive delays, negative advances. Press ← or → to align the previous or next frame. Esc reverts changes.",
   "tracks.track": (d) => "Track " + d.p0,
   "tracks.trackDurationClickToSeek": (d) => "Track " + d.p0 + " duration " + d.p1 + "; click to seek",
   "tracks.trackOffsetMilliseconds": (d) => "Track " + d.p0 + " offset, milliseconds",

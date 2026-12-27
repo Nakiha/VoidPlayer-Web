@@ -43,7 +43,18 @@ export function createTracksPane(shared: WorkbenchShared) {
   const beforeFeatures = document.createElement('div'), afterFeatures = document.createElement('div');
   $('track-properties').replaceChildren(beforeFeatures, features.details, afterFeatures);
   let metadataWait: Promise<void> | undefined;
-  let dockSignature = '';
+  let dockSignature = '', rowIdentity = '';
+  const offsets = new Map<Slot, ReturnType<typeof installTimeInput>>();
+  function disposeOffsets() {
+    for (const input of offsets.values()) input.dispose();
+    offsets.clear();
+  }
+  function labelOffset(input: HTMLElement, slot: Slot) {
+    input.setAttribute('aria-label', t(msg('tracks.trackOffsetMilliseconds', '轨道 {p0} 偏移，毫秒'), { p0: slot }));
+    input.setAttribute('aria-keyshortcuts', 'ArrowLeft ArrowRight Enter Escape');
+    input.dataset.tooltip = t(msg('tracks.syncOffsetPositiveDelaysNegativeAdvancesMilliseconds',
+      '同步偏移（毫秒）：正值延后，负值提前。按 ← 或 → 对齐上一帧或下一帧，按 Esc 撤销。'));
+  }
   let annotationSignature = '';
   let frameRank: { key: string; result: AnalysisRank | { reason: string } } | undefined;
   let frameRankPending = false;
@@ -348,7 +359,13 @@ export function createTracksPane(shared: WorkbenchShared) {
     if (signature !== dockSignature) {
       dockSignature = signature;
       hideSeekPreview(); cursors.clear();
-      const list = $('subtrack-list'); list.replaceChildren();
+      const list = $('subtrack-list');
+      const identity = JSON.stringify(state.tracks.map(track => [track.slot, track.sourceGen, track.name]));
+      if (identity !== rowIdentity) {
+        disposeOffsets();
+        list.replaceChildren();
+        rowIdentity = identity;
+      }
       const maxDuration = Math.max(1, ...state.tracks.map(t => t.durationUs + t.offsetUs));
       const ruler = $('subtrack-ruler'); ruler.replaceChildren();
       for (let i = 0; i <= 4; i++) {
@@ -356,16 +373,6 @@ export function createTracksPane(shared: WorkbenchShared) {
         tick.style.left = `${i * 25}%`; ruler.append(tick);
       }
       for (const track of state.tracks) {
-        const row = document.createElement('div'); row.className = 'subtrack-row'; row.dataset.trackDrag = track.slot;
-        row.classList.toggle('selected', track.slot === view.selected);
-        const label = document.createElement('div'); label.className = 'subtrack-label';
-
-        const name = document.createElement('button'); name.className = 'subtrack-name track-identity'; name.dataset.dragSurface = track.slot;
-        name.setAttribute('aria-label', t(msg("tracks.inspectSubtrack", "检视子轨道 {p0}"), { p0: track.slot }));
-        name.setAttribute('aria-pressed', String(track.slot === view.selected));
-        name.append(text('span', track.slot, `slot slot-${track.slot}`), createMiddleFilename(fileBasename(track.name)));
-        name.dataset.tooltip = track.name;
-        name.onclick = () => shared.inspect(track.slot);
         const lane = document.createElement('div'); lane.className = 'track-lane';
         const seek = document.createElement('button'); seek.className = 'track-duration';
         seek.style.left = `${Math.max(0, track.offsetUs) / maxDuration * 100}%`;
@@ -407,13 +414,41 @@ export function createTracksPane(shared: WorkbenchShared) {
         const cursor = document.createElement('span'); cursor.className = 'track-playhead'; cursor.id = `subtrack-playhead-${track.slot}`; lane.append(cursor);
         const hover = document.createElement('span'); hover.className = 'track-playhead track-seek-preview'; hover.hidden = true; lane.append(hover);
         cursors.set(track.slot, { current: cursor, hover, startUs: Math.max(0, track.offsetUs), endUs: track.durationUs + track.offsetUs });
+        const existing = list.querySelector<HTMLElement>(`.subtrack-row[data-track-drag="${track.slot}"]`);
+        if (existing) {
+          // Timing, index and mark changes only replace the lane. In particular,
+          // live alignment must not blur the input or reset the undo baseline.
+          existing.querySelector('.track-lane')!.replaceWith(lane);
+          offsets.get(track.slot)?.sync(track.offsetUs);
+          continue;
+        }
+        const row = document.createElement('div'); row.className = 'subtrack-row'; row.dataset.trackDrag = track.slot;
+        row.classList.toggle('selected', track.slot === view.selected);
+        const label = document.createElement('div'); label.className = 'subtrack-label';
+        const name = document.createElement('button'); name.className = 'subtrack-name track-identity'; name.dataset.dragSurface = track.slot;
+        name.setAttribute('aria-label', t(msg("tracks.inspectSubtrack", "检视子轨道 {p0}"), { p0: track.slot }));
+        name.setAttribute('aria-pressed', String(track.slot === view.selected));
+        name.append(text('span', track.slot, `slot slot-${track.slot}`), createMiddleFilename(fileBasename(track.name)));
+        name.dataset.tooltip = track.name;
+        name.onclick = () => shared.inspect(track.slot);
         const offset = document.createElement('input'); offset.type = 'text'; offset.className = 'track-offset offset-input';
-        offset.setAttribute('aria-label', t(msg("tracks.trackOffsetMilliseconds", "轨道 {p0} 偏移，毫秒"), { p0: track.slot })); offset.dataset.tooltip = t(msg("tracks.syncOffsetPositiveDelaysNegativeAdvancesMilliseconds", "同步偏移：正值延后，负值提前（毫秒）"));
-        installTimeInput(offset, {
-          read: () => session.getViewState().tracks.find(t => t.slot === track.slot)?.offsetUs ?? 0,
-          format: value => `${+(value / 1000).toFixed(3)} ms`, parse: value => parseTimeInput(value, 'ms', true), begin: () => session.pause(),
-          commit: offsetUs => act(() => session.setTrackOffset(track.slot, offsetUs), 'ui.track-offset', { slot: track.slot, offsetUs }),
-        });
+        labelOffset(offset, track.slot);
+        let anchorUs = state.positionUs;
+        const source = () => session.getViewState().tracks.find(t => t.slot === track.slot && t.sourceGen === track.sourceGen);
+        offsets.set(track.slot, installTimeInput(offset, {
+          read: () => source()?.offsetUs ?? 0,
+          format: value => `${+(value / 1000).toFixed(3)} ms`,
+          parse: value => parseTimeInput(value, 'ms', true),
+          begin: () => { anchorUs = session.pause().positionUs; },
+          commit: offsetUs => act(() => source() && session.setTrackOffset(track.slot, offsetUs),
+            'ui.track-offset', { slot: track.slot, offsetUs }),
+          step: (direction, from, signal) => {
+            const state = session.getViewState();
+            if (state.playing || state.busy || !source() || state.positionUs !== anchorUs) throw new DOMException('', 'AbortError');
+            return session.stepTrackOffset(track.slot, direction, from, signal);
+          },
+          stepFailed: error => void act(() => { throw error; }, 'ui.track-offset', { slot: track.slot }),
+        }));
         const audio = createIconButton({ glyph: 'speakerMuted', label: audioLabel(state, track), className: 'track-audio' });
         audio.onclick = () => {
           const enabled = session.getViewState().audioSlot !== track.slot;
@@ -431,7 +466,7 @@ export function createTracksPane(shared: WorkbenchShared) {
         remove.onclick = () => void act(() => session.removeTrack(track.slot), 'ui.subtrack-remove', { slot: track.slot });
         label.append(name); row.append(label, audio, visibility, remove, offset, lane); list.append(row);
       }
-      if (!state.tracks.length) list.append(text('p', t(msg("tracks.loadAVideoToViewTracksAnd", "载入视频后查看轨道与标记")), 'panel-empty'));
+      if (!state.tracks.length && !list.childElementCount) list.append(text('p', t(msg("tracks.loadAVideoToViewTracksAnd", "载入视频后查看轨道与标记")), 'panel-empty'));
       queueLabelFit();
     }
     // Selection changes state in place; keep row, offset input and seek nodes.
@@ -515,8 +550,7 @@ export function createTracksPane(shared: WorkbenchShared) {
       seek.title = t(msg("tracks.trackDurationClickToSeek", "轨道 {p0} 时长 {p1}；点击定位"), { p0: track.slot, p1: formatTime(track.durationUs) });
       seek.setAttribute('aria-label', t(msg("tracks.seekTrack", "定位轨道 {p0}"), { p0: track.slot }));
       const offset = row.querySelector<HTMLElement>('.track-offset')!;
-      offset.setAttribute('aria-label', t(msg("tracks.trackOffsetMilliseconds", "轨道 {p0} 偏移，毫秒"), { p0: track.slot }));
-      offset.dataset.tooltip = t(msg("tracks.syncOffsetPositiveDelaysNegativeAdvancesMilliseconds", "同步偏移：正值延后，负值提前（毫秒）"));
+      labelOffset(offset, track.slot);
       const audio = row.querySelector<HTMLElement>('.track-audio')!;
       audio.setAttribute('aria-label', audioLabel(state, track)); audio.dataset.tooltip = audioLabel(state, track);
       const visibility = row.querySelector<HTMLElement>('.track-visibility');
@@ -536,5 +570,5 @@ export function createTracksPane(shared: WorkbenchShared) {
   /** Selection only rebuilds the inspector; the dock syncs selection in place. */
   function resetInspectorSignature() { trackSignature = ''; selectorSignature = ''; }
 
-  return { localize, renderInspector, renderDock, renderProgress, hideSeekPreview, resetSignatures, resetInspectorSignature };
+  return { disposeOffsets, localize, renderInspector, renderDock, renderProgress, hideSeekPreview, resetSignatures, resetInspectorSignature };
 }

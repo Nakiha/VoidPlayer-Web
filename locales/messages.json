@@ -5715,7 +5715,7 @@
     "params": {}
   },
   "tracks.syncOffsetPositiveDelaysNegativeAdvancesMilliseconds": {
-    "source": "同步偏移：正值延后，负值提前（毫秒）",
+    "source": "同步偏移（毫秒）：正值延后，负值提前。按 ← 或 → 对齐上一帧或下一帧，按 Esc 撤销。",
     "params": {}
   },
   "tracks.track": {

@@ -16,6 +16,7 @@ import { getColorOutput, defaultColorOutput } from '../shared/color/color-output
 import type { ColorOutput } from '../shared/color/color-output.ts';
 import type { AnnotationDocument } from '../shared/review/annotation-record.ts';
 import { recordPresentedFrame, updateMediaInfo } from './media/state.ts';
+import { adjacentOffsetFrame } from './session/track-offset.ts';
 import { IncomingMedia } from './session/incoming-media.ts';
 import type { MediaLoadStatus, MediaOpenProgress } from './media/progress.ts';
 import { abortableLoad } from '../shared/media/io/media-abort.ts';
@@ -749,6 +750,38 @@ export class ReviewSession {
       log.info('session', '关闭轨道', { slot, mediaId: track?.source.info.id });
     });
     return this.getState();
+  }
+  /** Align the adjacent frame of just one track to the existing playhead. */
+  async stepTrackOffset(slot: Slot, direction: -1 | 1, fromOffsetUs?: number, editSignal?: AbortSignal): Promise<number> {
+    slotValue(slot);
+    if (direction !== -1 && direction !== 1) throw new Error('逐帧方向必须是 -1 或 1。');
+    if (fromOffsetUs !== undefined && !Number.isSafeInteger(fromOffsetUs)) throw new Error('偏移必须是整数微秒。');
+    editSignal?.throwIfAborted();
+    const track = this.tracks.get(slot);
+    if (!track?.frame || track.failure) throw new Error('轨道尚未载入或已停用。');
+    ++this.analysisIntentSeq;
+    return this.run('stepTrackOffset', { slot, direction }, async (current, sessionSignal) => {
+      const signal = editSignal ? AbortSignal.any([sessionSignal, editSignal]) : sessionSignal;
+      signal.throwIfAborted();
+      if (this.tracks.get(slot) !== track || !track.frame) throw new DOMException('轨道已变更。', 'AbortError');
+      const started = performance.now(), position = this.positionUs;
+      const local = fromOffsetUs === undefined || fromOffsetUs === track.offsetUs ? undefined : position - fromOffsetUs;
+      this.releaseReaders('offset-step', [track.source]);
+      const frame = await adjacentOffsetFrame(track.source, direction, signal, track.frame.ptsUs, local);
+      try {
+        signal.throwIfAborted();
+        if (!current() || this.tracks.get(slot) !== track) throw new DOMException('轨道已变更。', 'AbortError');
+        if (!frame) return track.offsetUs;
+        const offset = position - frame.ptsUs;
+        const end = track.source.info.durationUs + offset;
+        if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(end) || end <= position) throw new Error('偏移超出可用时间范围。');
+        const aligned = { ...track, offsetUs: offset, syncState: undefined };
+        this.presentFrame(slot, aligned, frame);
+        this.tracks.set(slot, aligned);
+        this.decodeMs = Math.round(performance.now() - started);
+        return offset;
+      } finally { frame?.close(); }
+    });
   }
   async setTrackOffset(slot:Slot, offsetUs:number) {
     slotValue(slot);

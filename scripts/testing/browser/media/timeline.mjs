@@ -131,6 +131,42 @@ const errors=[];page.on('pageerror',e=>errors.push(e.message));
  };
  await assertDurationAlignment();
  assert.deepEqual(await page.locator('.subtrack-row').evaluateAll(rows => rows.map(row => row.dataset.trackDrag)), ['A', 'B']);
+ // This FFV1 fixture has presentation starts at 0, 33, 67 and 100 ms. The
+ // second increment rules out a fixed 33 ms or rounded frame-rate estimate.
+ const offsetB = page.locator('.subtrack-row[data-track-drag="B"] .track-offset');
+ await seek(0);
+ const peer = await page.evaluate(() => window.voidPlayer.getState().tracks[0].frame);
+ const checkOffset = async (us, focused = true) => {
+   await page.waitForFunction(({ us, focused }) => {
+     const input = document.querySelector('.subtrack-row[data-track-drag="B"] .track-offset');
+     const state = window.voidPlayer.getState();
+     return !state.busy && state.tracks[1].offsetUs === us && input.value === (us / 1000) + ' ms'
+       && input.getAttribute('aria-busy') !== 'true' && (document.activeElement === input) === focused;
+   }, { us, focused }, { timeout: 7000 });
+   const state = await page.evaluate(() => window.voidPlayer.getState());
+   assert.equal(state.positionUs, 0);
+   assert.deepEqual(state.tracks[0].frame, peer, 'the other track never moves while adjusting B');
+   assert.equal(state.tracks[1].frame.ptsUs, Math.abs(us));
+ };
+ await offsetB.focus();
+ await page.keyboard.press('ArrowRight');
+ await checkOffset(-33000);
+ await page.keyboard.press('ArrowRight');
+ await checkOffset(-67000);
+ await page.keyboard.press('ArrowLeft');
+ await checkOffset(-33000);
+ await page.keyboard.press('Escape');
+ await checkOffset(0, false);
+ await offsetB.focus();
+ await page.keyboard.press('ArrowRight');
+ await page.keyboard.press('ArrowRight');
+ await page.keyboard.press('Enter');
+ await checkOffset(-67000, false);
+ await offsetB.fill('-33 ms');
+ await page.keyboard.press('ArrowLeft');
+ await checkOffset(0);
+ await offsetB.blur();
+ await checkOffset(0, false);
  const controls = await page.locator('.subtrack-row').evaluateAll(rows => rows.map(row => {
    const box = selector => row.querySelector(selector).getBoundingClientRect();
    const name = box('.subtrack-label'), audio = box('.track-audio'), eye = box('.track-visibility'), offset = box('.track-offset');
