@@ -122,7 +122,7 @@ try {
       await page.locator('#start-identity .start-identity-name').evaluate(el => getComputedStyle(el).color),
       'hovered brand uses the theme color');
     await brand.click();
-    assert.equal(await page.locator('#settings-pane-about').isVisible(), true);
+    await page.locator('#settings-pane-about').waitFor();
     await page.locator('#settings-close').click();
     await page.waitForFunction(() => !document.getElementById('settings')?.open && document.activeElement === document.getElementById('brand-about'));
     assert.equal(await brand.evaluate(el => document.activeElement === el), true, 'closing About restores focus to the brand');
@@ -717,7 +717,7 @@ try {
     await page.mouse.move(400, 90);
     await brand.hover(); await cinema.waitFor();
     await brand.click();
-    assert.equal(await page.locator('#settings-pane-about').isVisible(), true, 'click opens About directly');
+    await page.locator('#settings-pane-about').waitFor();
     assert.equal(await cinema.count(), 0);
     assert.equal(await brand.evaluate(el => getComputedStyle(el).opacity), '1', 'clicking the active title restores the toolbar');
   }, { reducedMotion: 'no-preference' });
@@ -727,7 +727,7 @@ try {
     await page.waitForTimeout(1300);
     assert.equal(await page.locator('.brand-cinema').count(), 0);
     await page.locator('#brand-about').click();
-    assert.equal(await page.locator('#settings-pane-about').isVisible(), true);
+    await page.locator('#settings-pane-about').waitFor();
   });
 
   await check('shortcut help and button tooltips use this platform', async page => {

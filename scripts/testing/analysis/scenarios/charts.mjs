@@ -392,7 +392,12 @@ const { page, artifact, phase, checkpoint, limitsDir, requests, rows, call, stab
         for (const localY of [10, bounds.height - 30]) {
           // The time-axis strip below the plot intentionally dismisses hover.
           await page.mouse.move(x, bounds.y + localY);
-          await page.waitForTimeout(40);
+          await page.waitForFunction(({ group, y, above }) => {
+            const card = document.querySelector(`.analysis-view-card[data-diagram="${group}"]`);
+            if (!card || card.hidden) return false;
+            const r = card.getBoundingClientRect();
+            return above ? r.top + r.height / 2 < y - 1 : r.top + r.height / 2 > y + 1;
+          }, { group, y, above: localY < bounds.height / 2 });
           const r = await floating.boundingBox();
           const owner = await page.locator(mode === 'overview' ? '#analysis-canvas' : `.bitstream-diagrams[data-diagram="${mode}"]`).boundingBox();
           assert.ok(r.y >= owner.y && r.y + r.height <= owner.y + owner.height, `${mode}: edge avoidance keeps the card in its chart`);
