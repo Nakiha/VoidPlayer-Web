@@ -4,6 +4,7 @@ import { serverLog } from '../logging/logger.ts';
 import { adminErrorBody } from '../admin-error.ts';
 import type { IncomingMessage, ServerResponse } from '../http.ts';
 import { randomUUID } from 'node:crypto';
+import { readRequestBody } from '../request-body.ts';
 import { requestAuthority } from '../http.ts';
 import { encodeUriState, decodeUriState } from '../uri-state.ts';
 import { parseAnnotationDocument } from '../../shared/review/annotation-record.ts';
@@ -116,9 +117,8 @@ export async function handleStateRoutes(ctx: RouteContext, req: IncomingMessage,
             res.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': data.byteLength, 'cache-control': 'private, max-age=60' }); res.end(data); return true;
           }
           if (req.method === 'PUT') {
-            const chunks: Buffer[] = []; let bytes = 0;
-            for await (const chunk of req) { bytes += chunk.length; if (bytes > 128 * 1024) throw new AdminError(413, '预览过大。'); chunks.push(chunk); }
-            sendJson(res, 200, store.putPreview(space, id, revision, Buffer.concat(chunks), Number(url.searchParams.get('epoch') ?? -1))); return true;
+            const bytes = await readRequestBody(req, 128 * 1024, () => new AdminError(413, '预览过大。'));
+            sendJson(res, 200, store.putPreview(space, id, revision, bytes, Number(url.searchParams.get('epoch') ?? -1))); return true;
           }
         }
         if (id && req.method === 'GET') { const record = store.read(space, id); if (!record) throw new AdminError(404, '标注不存在。', 'annotation-not-found'); sendJson(res, 200, record); return true; }

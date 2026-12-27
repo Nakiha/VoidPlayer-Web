@@ -9,6 +9,7 @@ import { Socket } from 'node:net';
 import { loadConfig } from '../../server/config.ts';
 import { MediaLibraryIndex } from '../../server/library.ts';
 import { AdminController, readAdminJson } from '../../server/admin.ts';
+import { readRequestBody } from '../../server/request-body.ts';
 import { createMediaServer } from '../../server/app.ts';
 import { RuntimeLog } from '../../server/logging/runtime.ts';
 import { attachRuntimeLog } from '../../server/logging/logger.ts';
@@ -23,6 +24,38 @@ test('an unfinished log upload is torn down at the body deadline', async () => {
     await assert.rejects(readAdminJson(req, 1024, 20), { status: 408 });
     assert.ok(req.destroyed);
   } finally { req.destroy(); }
+});
+
+test('all JSON writes enforce the body deadline without an explicit timeout', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const req = new IncomingMessage(new Socket());
+  req.headers['content-type'] = 'application/json';
+  req.push(Buffer.from('{'));
+  const pending = readAdminJson(req);
+  try {
+    t.mock.timers.tick(29999);
+    assert.equal(req.destroyed, false);
+    t.mock.timers.tick(1);
+    assert.equal(req.destroyed, true);
+    await assert.rejects(pending, { status: 408 });
+  } finally { req.destroy(); await pending.catch(() => {}); }
+});
+
+test('binary uploads reject excessive or stalled streams and return only the owned payload', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const stream = (body: string, done = true) => {
+    const req = new IncomingMessage(new Socket());
+    req.push(Buffer.from(body));
+    if (done) { req.complete = true; req.push(null); }
+    return req;
+  };
+  const pending = readRequestBody(stream('a', false), 3);
+  t.mock.timers.tick(30000);
+  await assert.rejects(pending, { status: 408 });
+  await assert.rejects(readRequestBody(stream('abcd'), 3), { status: 413 });
+  const bytes = await readRequestBody(stream('abc'), 3);
+  assert.equal(bytes.toString(), 'abc');
+  assert.equal(bytes.buffer.byteLength, 3);
 });
 
 type Fixture = { root: string; media: string; base: string; library: MediaLibraryIndex; admin: AdminController; config: Awaited<ReturnType<typeof loadConfig>>; logs: Record<string,unknown>[] };

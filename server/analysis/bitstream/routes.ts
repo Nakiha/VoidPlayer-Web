@@ -1,5 +1,6 @@
 import {requireMediaVersion} from '../../routes/media-version.ts';
 import {AdminError} from '../../admin-error.ts';
+import { readRequestBody } from '../../request-body.ts';
 import { sameOriginAction } from '../../http.ts';
 import { isProduct, encodeProduct, PRODUCT_SCHEMA } from '../../../shared/analysis/bitstream/products.ts';
 import type { IncomingMessage, ServerResponse } from '../../http.ts';
@@ -91,18 +92,7 @@ function parseBlockQuery(url: URL): BlockQualityQueryOptions {
 }
 
 async function readJsonBody(req: IncomingMessage, maxBytes = 4096): Promise<Record<string, unknown>> {
-  const rawLength = req.headers['content-length'];
-  if (rawLength !== undefined) {
-    const length = Number(rawLength);
-    if (!Number.isSafeInteger(length) || length < 0 || length > maxBytes) {
-      throw new AnalysisFailure('resource-limit', 'Analysis request too large');
-    }
-  }
-  let body = Buffer.alloc(0);
-  for await (const chunk of req) {
-    if (body.length + chunk.length > maxBytes) throw new AnalysisFailure('resource-limit', 'Analysis request too large');
-    body = Buffer.concat([body, chunk]);
-  }
+  const body = await readRequestBody(req, maxBytes, () => new AnalysisFailure('resource-limit', 'Analysis request too large'));
   if (!body.length) return {};
   let parsed: unknown;
   try { parsed = JSON.parse(body.toString('utf8')); } catch { throw new AnalysisFailure('invalid-request', 'Invalid analysis JSON'); }
@@ -391,15 +381,7 @@ export async function handleAnalysisRoutes(
         });
         return true;
       }
-      let body = Buffer.alloc(0);
-      for await (const chunk of req) {
-        if (body.length + chunk.length > 4096)
-          throw new AnalysisFailure(
-            "resource-limit",
-            "Analysis request too large",
-          );
-        body = Buffer.concat([body, chunk]);
-      }
+      const body = await readRequestBody(req, 4096, () => new AnalysisFailure('resource-limit', 'Analysis request too large'));
       let input;
       try {
         input = JSON.parse(body.toString());
@@ -422,6 +404,7 @@ export async function handleAnalysisRoutes(
     }
     sendJson(res, 405, { error: "Method not allowed" });
   } catch (error) {
+    if (res.destroyed || res.headersSent) return true;
     if (error instanceof AdminError) {sendJson(res,error.status,{error:error.message,code:error.code,requestId:ctx.requestId});return true;}
     const reason = failureInfo(error);
     sendJson(

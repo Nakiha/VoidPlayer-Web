@@ -141,7 +141,7 @@ export async function handleContentRoutes(ctx: RouteContext, req: IncomingMessag
     if (!options.logsDir) { sendJson(res, 404, { error: 'log upload not enabled' }); return true; }
     if (!adminWriteAllowed(req, 'log')) { sendJson(res, 403, { error: '请从同源播放器提交日志。' }); return true; }
     try {
-      const result = await ctx.reports.upload(() => readAdminJson(req, REPORT_BODY_BYTES, 30000) as Promise<Record<string, unknown>>,
+      const result = await ctx.reports.upload(() => readAdminJson(req, REPORT_BODY_BYTES) as Promise<Record<string, unknown>>,
         { id: ctx.requestId, receivedAt: new Date().toISOString(), actorId: ctx.actor?.id ?? (localRequest(req) ? 'local' : null) });
       sendJson(res, 201, result);
     } catch (error) {
