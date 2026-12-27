@@ -345,7 +345,9 @@ export async function createExternalSurface(canvas, sharedDevice, mode = 'extern
         out.clearRect(0,0,w,h);out.drawImage(scratch,0,0);
         // Canvas2D may defer consuming the WebGPU swap texture. Complete this
         // explicit capture before unconfiguring its temporary GPU context.
-        out.getImageData(0,0,w,h);
+        // Only a synchronization point is needed. The caller reads its chosen
+        // region later. Avoid allocating an entire throwaway RGBA image here.
+        out.getImageData(0, 0, 1, 1);
         return target;
       }finally{ctx.unconfigure();}
     },

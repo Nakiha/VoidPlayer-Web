@@ -5,8 +5,15 @@ export const yuvKernel = `
 @group(0) @binding(0) var<storage,read> bytes:array<u32>;
 @group(0) @binding(1) var<uniform> p:array<vec4f,12>;
 ${hdrPreviewWgsl}
-fn byteAt(i:u32)->u32{return (bytes[i/4u]>>((i%4u)*8u))&255u;}
-fn codeAt(i:u32)->f32 {var v=byteAt(i);if(p[2].x>1){v=v|(byteAt(i+1u)<<8u);}return f32(v>>u32(p[2].y));}
+fn codeAt(i:u32)->f32 {
+ // Read both bytes from one word except for an unaligned 16-bit sample
+ // straddling the boundary. Padding outside the declared bit depth is inert.
+ let index=i/4u;
+ let byte=i%4u;
+ var v=bytes[index]>>(byte*8u);
+ if(p[2].x>1 && byte==3u){v=v|(bytes[index+1u]<<8u);}
+ return f32((v>>u32(p[2].y))&u32(p[2].w));
+}
 fn planeCode(c:u32,xy:vec2f)->f32{
  var plane=c;if(c>0u&&p[2].z>0){plane=1u;}
  let planeInfo=p[3u+plane];
@@ -23,13 +30,32 @@ fn component(c:u32,xy:vec2f)->f32{
  let pos=(xy-p[9].xy)/p[1].zw;let base=floor(pos);let w=fract(pos);
  return mix(mix(planeCode(c,base),planeCode(c,base+vec2f(1,0)),w.x),mix(planeCode(c,base+vec2f(0,1)),planeCode(c,base+vec2f(1,1)),w.x),w.y);
 }
+// Two adjacent luma coordinates need at most three texels per chroma row.
+// Reuse their common footprint before applying the four separate RGB transforms.
+fn chromaRow(c:u32,cols:vec2f,weights:vec2f,row:f32)->vec2f {
+ let left=planeCode(c,vec2f(cols.x,row));
+ let middle=planeCode(c,vec2f(cols.x+1,row));
+ if(cols.x==cols.y){return mix(vec2f(left),vec2f(middle),weights);}
+ let right=planeCode(c,vec2f(cols.y+1,row));
+ return mix(vec2f(left,middle),vec2f(middle,right),weights);
+}
+fn chromaQuad(c:u32,lo:vec2f,hi:vec2f)->vec4f {
+ let coords=(vec4f(lo,hi)-p[9].xyxy)/p[1].zwzw;
+ let base=floor(coords);
+ let w=fract(coords);
+ let top=chromaRow(c,base.xz,w.xz,base.y);
+ let middle=chromaRow(c,base.xz,w.xz,base.y+1);
+ let first=mix(top,middle,w.y);
+ if(base.y==base.w){return vec4f(first,mix(top,middle,w.w));}
+ let bottom=chromaRow(c,base.xz,w.xz,base.w+1);
+ return vec4f(first,mix(middle,bottom,w.w));
+}
 fn srgb(x:vec3f)->vec3f {return select(12.92*x,1.055*pow(max(x,vec3f(0)),vec3f(1.0/2.4))-0.055,x>vec3f(0.0031308));}
-fn pixelAt(xy0:vec2f)->vec3f {
- let xy=clamp(xy0,p[1].xy,p[1].xy+p[0].xy-1);
+fn rgbFromCodes(yCode:f32,uCode:f32,vCode:f32)->vec3f {
  let maxCode=p[2].w;let scale=p[6].x;let full=p[6].y>0;
- var y=(component(0u,xy)-select(16*scale,0.0,full))/select(219*scale,maxCode,full);
- var cb=(component(1u,xy)-128*scale)/select(224*scale,maxCode,full);
- var cr=(component(2u,xy)-128*scale)/select(224*scale,maxCode,full);
+ var y=(yCode-select(16*scale,0.0,full))/select(219*scale,maxCode,full);
+ var cb=(uCode-128*scale)/select(224*scale,maxCode,full);
+ var cr=(vCode-128*scale)/select(224*scale,maxCode,full);
  if(p[0].w>0.5){
    var gray=y;
    if(p[0].w>1.5){gray=select(cb,cr,p[0].w>2.5)+0.5;}
@@ -67,6 +93,21 @@ struct V{@builtin(position) pos:vec4f,@location(0) uv:vec2f}
  if(any(uv<vec2f(0))||any(uv>=vec2f(1))){discard;}
  if(p[7].w==90){uv=vec2f(uv.y,1-uv.x);}else if(p[7].w==180){uv=1-uv;}else if(p[7].w==270){uv=vec2f(1-uv.y,uv.x);}
  let xy=uv*p[0].xy+p[1].xy-0.5;
- if(p[7].y>0){let a=floor(xy);let w=fract(xy);return vec4f(mix(mix(pixelAt(a),pixelAt(a+vec2f(1,0)),w.x),mix(pixelAt(a+vec2f(0,1)),pixelAt(a+vec2f(1,1)),w.x),w.y),1);}
- return vec4f(pixelAt(floor(xy+0.5)),1);
+ let lower=p[1].xy;
+ let upper=lower+p[0].xy-1;
+ if(p[7].y>0){
+   let a=floor(xy);
+   let w=fract(xy);
+   let lo=clamp(a,lower,upper);
+   let hi=clamp(a+1,lower,upper);
+   let u=chromaQuad(1u,lo,hi);
+   let vCode=chromaQuad(2u,lo,hi);
+   let tl=rgbFromCodes(planeCode(0u,lo),u.x,vCode.x);
+   let tr=rgbFromCodes(planeCode(0u,vec2f(hi.x,lo.y)),u.y,vCode.y);
+   let bl=rgbFromCodes(planeCode(0u,vec2f(lo.x,hi.y)),u.z,vCode.z);
+   let br=rgbFromCodes(planeCode(0u,hi),u.w,vCode.w);
+   return vec4f(mix(mix(tl,tr,w.x),mix(bl,br,w.x),w.y),1);
+ }
+ let at=clamp(floor(xy+0.5),lower,upper);
+ return vec4f(rgbFromCodes(planeCode(0u,at),component(1u,at),component(2u,at)),1);
 }`;

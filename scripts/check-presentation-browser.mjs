@@ -68,6 +68,39 @@ try {
         cases.push({transfer,depth,semi,max:delta(read(),yuvToRgba(f.description,f.pixels))});
       }
       await settleGpu('YUV');
+      // Resize the CPU-converted source, including the clamped edges. A direct
+      // interpolation of YUV codes would diverge on saturated colors and HDR.
+      setPresentationGeometry(source,{width:4,height:3,imageWidth:4,imageHeight:3,zoom:1,offsetX:0,offsetY:0,dpr:1});
+      for (const location of [1, 2, 3, 4, 5, 6]) for (const semi of [false, true]) {
+        const depth = [8, 10, 12][location % 3], hdr = depth > 8 && semi;
+        const { description: d, pixels: raw, write } = yuvFixture(depth, semi, false, hdr ? 'bt2020-ncl' : 'bt709', 11, 9);
+        if (hdr) d.color.transfer = depth === 10 ? 'pq' : 'hlg';
+        for (let c = 1; c <= 2; c++) for (let y = 0; y < 5; y++) for (let x = 0; x < 6; x++) {
+          write(c, x, y, (32 + (x * 73 + y * 99 + c * 17) % 190) * 2 ** (depth - 8));
+        }
+        d.visibleRect = { x: 1, y: 1, width: 9, height: 7 };
+        d.width = 9;
+        d.height = 7;
+        d.yuv.chromaLocation = location;
+        // Intentionally unaligned 16-bit samples, with unused high padding bits.
+        const pixels = new Uint8ClampedArray(raw.length + 1);
+        pixels.set(raw, 1);
+        for (const plane of d.yuv.planes) plane.offset++;
+        d.byteLength = pixels.byteLength;
+        if (depth > 8) for (let i = 2; i < pixels.length; i += 2) pixels[i] |= 0xf0;
+        paintFrame(source,{kind:'yuv',description:d,pixels,width:9,height:7});
+        const rgb = yuvToRgba(d, pixels), viewport = await gpu.gpuCaptureViewport(source);
+        const expected = [];
+        const mix = (a, b, t) => a + (b - a) * t;
+        for (let y = 0; y < 3; y++) for (let x = 0; x < 4; x++) for (let c = 0; c < 4; c++) {
+          const u = (x + .5) * 9 / 4 - .5, v = (y + .5) * 7 / 3 - .5;
+          const x0 = Math.floor(u), y0 = Math.floor(v);
+          const row = j => mix(rgb[(j * 9 + x0) * 4 + c], rgb[(j * 9 + x0 + 1) * 4 + c], u - x0);
+          expected.push(Math.round(mix(row(y0), row(y0 + 1), v - y0)));
+        }
+        cases.push({ downscale: true, depth, location, semi, max: delta([...viewport], expected) });
+      }
+      setPresentationGeometry(source, geometry);
       const f=yuvFixture(10,true,false,'bt709',5,3,6);
       f.description.visibleRect={x:1,y:1,width:3,height:1};f.description.width=3;f.description.height=1;
       const reference=yuvToRgba(f.description,f.pixels);
@@ -96,6 +129,17 @@ try {
       paintFrame(source,rgba(colors));const rgbaPixels=read();
       if(recycled!==1)throw Error('Replaced frame lease was not released');
       await settleGpu('RGBA');
+      // A small synchronization read during capture must also preserve the
+      // furthest pixel, after the temporary WebGPU context is unconfigured.
+      const w = 1921, h = 1081, far = new Uint8ClampedArray(w * h * 4);
+      for (const color of [[17, 85, 253, 255], [219, 3, 109, 255]]) {
+        far.set(color, far.length - 4);
+        paintFrame(source,{kind:'rgba8',description:rgbaDescription(w,h),pixels:far,width:w,height:h});
+        const captured = captureFrame(source);
+        await gpu.gpuDrain(source);
+        const corner = captured.getContext('2d').getImageData(w - 1, h - 1, 1, 1).data;
+        cases.push({ captureEdge: true, max: delta([...corner], color) });
+      }
       const input=new OffscreenCanvas(2,2);input.getContext('2d').putImageData(new ImageData(colors,2,2),0,0);
       const native=[];
       for(const rotation of [0,90,180,270]){
@@ -128,11 +172,14 @@ try {
       }
       setPresentationGeometry(source,geometry);
       paintFrame(source,{kind:'rgba8',description:rgbaDescription(1,1),width:1,height:1,pixels:new Uint8ClampedArray([255,0,0,128])});
-      await gpu.gpuDrain(source);
-      const alpha=read();await Promise.resolve();
+      // Flush the command batch and consume the swap texture in the same turn.
+      // Waiting for GPU completion first may let the canvas advance to a new texture.
+      const submitted = gpu.gpuDrain(source);
       const surface=document.querySelector('.frame-presentation'),mix=new OffscreenCanvas(surface.width,surface.height),ctx=mix.getContext('2d');
       ctx.fillStyle='blue';ctx.fillRect(0,0,mix.width,mix.height);ctx.drawImage(surface,0,0);
       const center=[...ctx.getImageData(16,10,1,1).data],margin=[...ctx.getImageData(0,0,1,1).data];
+      await submitted;
+      const alpha = read();
       disposePresentation();
       const nativeGpu=navigator.gpu, unavailable=[];
       let paintRejected=false,captureRejected=false;
