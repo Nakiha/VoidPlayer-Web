@@ -44,6 +44,26 @@ test('cleanup defaults to dry-run and protects tracked files, user data and docu
     for (const file of ['.run/config-parent/custom/user.bin', '.run/report-parent/reports/voidplayer-log-legacy.json', '.run/custom-user-data/workspaces.sqlite', '.run/unknown/user.bin', '.run/declared-data/nested/library.sqlite', '.run/marker-parent/data/.voidplayer-user-data', '.run/data/workspaces.sqlite', '.run/evidence/report.json', 'artifacts/latest-release.json']) assert.equal(await readFile(path.join(root, file), 'utf8'), 'keep bytes');
     assert.equal(await readFile(path.join(root, '.run/tracked/source.ts'), 'utf8'), 'uncommitted change');
     assert.equal(await readFile(path.join(outside, 'user.txt'), 'utf8'), 'outside bytes');
+    const kind = process.platform === 'win32' ? 'junction' : 'dir';
+    const alias = path.join(outside, 'logs-alias');
+    await symlink(path.join(root, '.run/report-parent'), alias, kind);
+    const checkout = path.join(outside, 'checkout');
+    await symlink(root, checkout, kind);
+    const config = path.join(root, 'voidplayer.config.json');
+    await mkdir(path.join(root, '.run/recent'), { recursive: true });
+    await writeFile(path.join(root, '.run/recent/temporary'), 'regenerable');
+    const preview = () => execFileSync(process.execPath, ['--preserve-symlinks-main', path.join(checkout, 'scripts/clean.mjs'),
+      '--keep-days=0', '--verbose'], { cwd: root, encoding: 'utf8' });
+    await writeFile(config, JSON.stringify({ dataDir: '.run/config-parent/custom', logsDir: path.join(alias, 'reports', 'future') }));
+    assert.doesNotMatch(clean('--keep-days=0', '--verbose'), /\.run\/report-parent/, 'protect the real parent even if the configured leaf is absent');
+    assert.match(preview(), /\[evidence\] \.run\/recent/, 'the checkout may have a symlinked parent');
+    assert.doesNotMatch(preview(), /\.run\/report-parent/);
+    if (process.platform === 'win32') {
+      await writeFile(config, JSON.stringify({ dataDir: '.RUN/CONFIG-PARENT/CUSTOM', logsDir: '.RUN/REPORT-parent/reports' }));
+      assert.doesNotMatch(clean('--keep-days=0', '--verbose'), /\.run\/(?:report|config)-parent/);
+    }
+    clean('--apply', '--keep-days=0');
+    assert.equal(await readFile(path.join(alias, 'reports/voidplayer-log-legacy.json'), 'utf8'), 'keep bytes');
     assert.throws(() => clean('--only=unknown'), /未知分类/);
     assert.throws(() => clean('--keep-days=-1'), /非负数字/);
   } finally {

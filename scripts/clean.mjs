@@ -20,17 +20,31 @@ import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync 
 import path from 'node:path';
 import { DATA_DIRECTORY_MARKER, persistentDataFile } from '../shared/service/data-directory.ts';
 
-const repoRoot = path.resolve(import.meta.dirname, '..');
+const repoRoot = realpathSync.native(path.resolve(import.meta.dirname, '..'));
+const comparable = name => process.platform === 'win32' ? name.toLowerCase() : name;
+const contains = (parent, entry) => {
+  const relative = path.relative(parent, entry);
+  return !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep);
+};
+
+// The configured leaf might not have been created yet. Resolve the existing
+// part (including junctions), retaining the missing suffix for path comparison.
+function physicalPath(absolute) {
+  let probe = absolute;
+  while (!lstatSync(probe, { throwIfNoEntry: false }) && probe !== path.dirname(probe)) probe = path.dirname(probe);
+  return path.resolve(realpathSync.native(probe), path.relative(probe, absolute));
+}
 
 // Only declared test/release outputs are disposable. Unknown ignored directories
 // may contain old CLI-selected data and are never inferred to be evidence.
 const declaredOutputs = new Set();
 const configFile = path.resolve(process.env.VOIDPLAYER_CONFIG || path.join(repoRoot, 'voidplayer.config.json'));
-const configured = existsSync(configFile) ? JSON.parse(readFileSync(configFile, 'utf8')) : {};
+const configured = process.env.VOIDPLAYER_CONFIG || existsSync(configFile) ? JSON.parse(readFileSync(configFile, 'utf8')) : {};
 const configuredData = configured.dataDir;
-if (configuredData !== undefined && typeof configuredData !== 'string') throw Error('Invalid configured data directory; cleanup refused');
+if (configuredData !== undefined && (typeof configuredData !== 'string' || !configuredData.trim()))
+  throw Error('Invalid configured data directory; cleanup refused');
 const configuredDataPath = configuredData ? path.resolve(path.dirname(configFile), configuredData) : null;
-if (configured.logsDir !== undefined && configured.logsDir !== null && typeof configured.logsDir !== 'string')
+if (configured.logsDir !== undefined && configured.logsDir !== null && (typeof configured.logsDir !== 'string' || !configured.logsDir.trim()))
   throw Error('Invalid configured log directory; cleanup refused');
 const configuredLogsPath = configured.logsDir ? path.resolve(path.dirname(configFile), configured.logsDir) : null;
 const manifestFile = path.join(repoRoot, 'scripts/testing/manifest.json');
@@ -175,15 +189,21 @@ for (const file of markdownFiles) {
   const source = readFileSync(path.join(repoRoot, file), 'utf8');
   for (const match of source.matchAll(/(?:\.run|artifacts)\/[A-Za-z0-9_./-]+/g)) {
     const relative = match[0].replace(/\/+$/, '');
-    if (existsSync(path.join(repoRoot, relative))) documentedPaths.add(relative);
+    if (existsSync(path.join(repoRoot, relative))) documentedPaths.add(comparable(relative));
   }
 }
 
 const isProtected = relative => {
-  const normalized = relative.split(path.sep).join('/');
+  const normalized = comparable(relative.split(path.sep).join('/'));
   const absolute = path.join(repoRoot, relative);
-  if ([configuredDataPath, configuredLogsPath].some(directory => directory && (directory === absolute
-    || directory.startsWith(absolute + path.sep) || absolute.startsWith(directory + path.sep)))) return true;
+  if (lstatSync(absolute).isSymbolicLink()) return true;
+  const resolved = physicalPath(absolute);
+  for (const directory of [configuredDataPath, configuredLogsPath]) {
+    if (!directory) continue;
+    if (contains(directory, absolute) || contains(absolute, directory)) return true;
+    const actual = physicalPath(directory);
+    if (contains(actual, resolved) || contains(resolved, actual)) return true;
+  }
   if (PROTECTED.includes(normalized)) return true;
   if ([...documentedPaths].some(reference => reference === normalized || reference.startsWith(normalized + '/'))) return true;
   // 文档里以链接形式引用的日期化证据目录
@@ -198,8 +218,9 @@ const isProtected = relative => {
 // candidate ancestor, including when a user selected a known output name as dataDir.
 function containsUserData(absolute) {
   const stat = lstatSync(absolute);
-  if (!stat.isDirectory()) return path.basename(absolute) === DATA_DIRECTORY_MARKER || persistentDataFile(path.basename(absolute));
-  return readdirSync(absolute).some(name => name === DATA_DIRECTORY_MARKER || persistentDataFile(name) || containsUserData(path.join(absolute, name)));
+  const name = comparable(path.basename(absolute));
+  if (name === DATA_DIRECTORY_MARKER || persistentDataFile(name)) return true;
+  return stat.isDirectory() && readdirSync(absolute).some(child => containsUserData(path.join(absolute, child)));
 }
 
 // ---------------------------------------------------------------------------
@@ -208,7 +229,7 @@ function containsUserData(absolute) {
 
 const topLevel = directory => {
   const absolute = path.join(repoRoot, directory);
-  if (!existsSync(absolute)) return [];
+  if (!existsSync(absolute) || lstatSync(absolute).isSymbolicLink()) return [];
   return readdirSync(absolute).map(name => `${directory}/${name}`);
 };
 
@@ -224,12 +245,10 @@ const isIgnoredByGit = relative => {
   }
 };
 
-// realpathSync 会解析符号链接；对已不存在的路径退回最近的已存在父目录判断。
+// Neither an alias into user data nor a swapped parent is an owned output.
 const isInsideRepo = absolute => {
-  let probe = absolute;
-  while (!existsSync(probe) && probe !== path.dirname(probe)) probe = path.dirname(probe);
-  const resolved = realpathSync(probe);
-  return resolved === repoRoot || resolved.startsWith(repoRoot + path.sep);
+  const resolved = physicalPath(absolute);
+  return resolved !== repoRoot && contains(repoRoot, resolved) && path.relative(resolved, absolute) === '';
 };
 
 // 与 du 口径一致：硬链接指向同一 inode 时只计一次。
