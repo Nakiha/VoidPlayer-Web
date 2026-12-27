@@ -55,6 +55,10 @@ test('a small committed/staged/working change never requires migrating untouched
     ]);
     await assert.rejects(checkFiles({ root, base: 'missing-base' }));
     const firstPush = await checkFiles({ root, base: '0'.repeat(40) });
+    for (const length of [40, 64]) {
+      const gone = await checkFiles({ root, base: 'b'.repeat(length) });
+      assert.deepEqual(gone, firstPush, 'an unavailable full before SHA checks all source lines');
+    }
     assert.equal(firstPush.files, 2);
     assert.equal(firstPush.failures.length, 5, 'initial push checks tracked and untracked source lines');
     assert.equal(await readFile(file, 'utf8'), '// Working-tree insertion\n\tconst legacy=1;  \nconst value = 4;\n');

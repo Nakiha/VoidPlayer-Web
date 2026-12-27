@@ -334,6 +334,13 @@ test('legacy npm filter arguments are forwarded literally and cannot masquerade 
   const result = spawnSync(process.execPath, [...command.slice(1), 'chromium', arg, '--list'], { cwd: root, encoding: 'utf8', timeout: 30000 });
   assert.equal(result.status, 0, result.stderr); assert.deepEqual(JSON.parse(result.stdout), selection);
   assert.throws(() => selectCases({ alias: 'test:browser', caseArguments: ['--unsupported=value'] }), /Unsupported case argument/);
+  const presentation = clone();
+  const layered = presentation.cases.find(row => row.engineArgument);
+  layered.npmAliases = [{ name: 'test:filtered-presentation', default: true, argumentPrefixes: ['--filter='] }];
+  const filtered = selectCases({ alias: 'test:filtered-presentation', engine: 'webkit', caseArguments: [arg] }, presentation).selected[0];
+  assert.deepEqual(filtered.command, [...layered.command, 'webkit', arg]);
+  assert.deepEqual(filtered.engines, ['webkit']);
+  assert.equal(filtered.executionScope, 'filtered');
   const filteredWorkflow = 'jobs:\n  basic:\n    steps:\n      - run: node scripts/run-tests.mjs --alias test:browser chromium --filter=partial\n';
   assert.throws(() => validateCiBrowserCoverage([filteredWorkflow]), /cannot claim a filtered/);
   const bad = clone(); bad.cases.find(row => row.id === 'browser-browser-webkit').npmAliases[0].argumentPrefixes = ['../unsafe'];
@@ -420,6 +427,24 @@ test('media Node domain partitions are a complete disjoint selection and reject 
     m=>{delete m.ciNodeMediaShards;},
     m=>{m.ciNodeMediaShards=['analysis','analysis','containers'];},
   ]){const m=clone();mutate(m);assert.throws(()=>validateManifest(m),/partition/);}
+});
+
+test('daily browser domains have exclusive ownership for both engines', () => {
+  for (const engine of ['chromium', 'webkit']) {
+    const select = suite => selectCases({ suite, engine, platform: 'darwin' }).selected;
+    const byId = (a, b) => a.id.localeCompare(b.id);
+    const shards = testManifest.ciPrBrowserShards.map(name => select('ci-pr-browser-' + name));
+    assert.ok(shards.every(rows => rows.length));
+    assert.deepEqual(shards.flat().sort(byId), select('ci-pr-browser').sort(byId));
+  }
+  for (const mode of ['missing', 'duplicate', 'unknown']) {
+    const manifest = clone();
+    const row = manifest.cases.find(row => row.suites.includes('ci-pr-browser'));
+    if (mode === 'missing') row.suites = row.suites.filter(name => !name.startsWith('ci-pr-browser-'));
+    else row.suites.push('ci-pr-browser-' + (mode === 'duplicate'
+      ? manifest.ciPrBrowserShards.find(name => !row.suites.includes('ci-pr-browser-' + name)) : 'other'));
+    assert.throws(() => validateManifest(manifest), /partition/);
+  }
 });
 
 test('source contracts ignore whitespace and reject changed operations', () => {

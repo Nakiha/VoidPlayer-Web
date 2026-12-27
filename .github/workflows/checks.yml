@@ -42,29 +42,31 @@ jobs:
           if-no-files-found: error
 
   windows:
-    name: Verify Windows Node and Bun storage and services
+    name: Verify Windows storage and services (${{ matrix.runtime }})
     runs-on: windows-2025
     timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: [node, bun]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.15.0'
           cache: npm
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - if: matrix.runtime == 'bun'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
       - run: npm ci
-      - run: node scripts/run-tests.mjs ci-native-node
-      - run: node scripts/run-tests.mjs ci-native-bun
+      - run: node scripts/run-tests.mjs ci-native-${{ matrix.runtime }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: windows-runtime-reports
+          name: windows-runtime-reports-${{ matrix.runtime }}
           include-hidden-files: true
-          path: |
-            .run/test-suites/ci-native-node/
-            .run/test-suites/ci-native-bun/
+          path: .run/test-suites/ci-native-${{ matrix.runtime }}/
           if-no-files-found: error
           retention-days: 14
 
@@ -122,7 +124,7 @@ jobs:
           retention-days: 30
 
   browser:
-    name: Verify core browser flows (${{ matrix.engine }})
+    name: Verify browser flows (${{ matrix.engine }}, ${{ matrix.part }})
     needs: [cores, qa-media]
     runs-on: macos-26
     timeout-minutes: 35
@@ -130,6 +132,7 @@ jobs:
       fail-fast: false
       matrix:
         engine: [chromium, webkit]
+        part: [player, workspace]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - if: runner.os == 'Linux'
@@ -158,17 +161,17 @@ jobs:
           fi
           npx playwright install --with-deps ${{ matrix.engine }}
       - uses: ./.github/actions/browser-display
-      - run: node scripts/run-tests.mjs ci-pr-browser --engine ${{ matrix.engine }}
+      - run: node scripts/run-tests.mjs ci-pr-browser-${{ matrix.part }} --engine ${{ matrix.engine }}
         env:
           VOIDPLAYER_FUNCTIONAL_ONLY: '1'
           DEBUG: pw:browser
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: core-browser-reports-${{ matrix.engine }}
+          name: core-browser-reports-${{ matrix.engine }}-${{ matrix.part }}
           include-hidden-files: true
           path: |
-            .run/test-suites/ci-pr-browser/
+            .run/test-suites/ci-pr-browser-${{ matrix.part }}/
             .run/agent-annotations/
             .run/sites-browser/
             .run/analysis-reports/
