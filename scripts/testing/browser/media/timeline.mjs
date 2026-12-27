@@ -7,7 +7,7 @@ await withBrowserFixture({ caseName: 'timeline', engine: name, pageOptions: {"vi
 const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await ready();
  // bootstrap.ts 以动态 import 加载 main.ts，window.voidPlayer 不再同步可得。
- 
+
  await page.evaluate(async()=>{const tool=n=>window.voidPlayer.tools.find(t=>t.name===n);const lib=await tool('list_library').execute({});for(const [slot,name] of [['A','av1_10s_1920x1080.webm'],['B','ffv1_yuv444p10le.mkv']])await tool('load_library_item').execute({slot,id:lib.entries.find(e=>e.name===name).id});});
  // load_library_item 是异步的：必须等两条轨道都解码完成、索引 complete 后再读
  // durationUs 与 #timeline 的 max。否则会读到部分时长（例如只到 33 ms），
@@ -275,7 +275,7 @@ const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.waitForFunction(()=>window.voidPlayer.getState().playing);
  const observation=await page.evaluate(observeTimelineProgress,{max,afterEndUs:2100000});
  const motion=observation.samples;
- 
+
  await writeFile(artifact(`timeline-${name}.json`),JSON.stringify(observation,null,2)+'\n');
  console.log(`Timeline throughput (informational): ${observation.distinctPositions} positions over ${Math.round(observation.elapsedMs)} ms, ${observation.sampleCount} animation-frame observations`);
  await page.keyboard.press('Space');

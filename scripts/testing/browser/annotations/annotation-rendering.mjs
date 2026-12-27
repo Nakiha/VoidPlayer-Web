@@ -6,7 +6,7 @@ await withBrowserFixture({ caseName: 'annotation-rendering', engine: name, pageO
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await checkSplitHeaders(await newContext({viewport:{width:1408,height:789},deviceScaleFactor:2}),base);
  await ready();
- 
+
  await page.evaluate(async()=>{const tool=n=>window.voidPlayer.tools.find(t=>t.name===n);const lib=await tool('list_library').execute({});for(const [slot,name]of [['A','av1_10s_1920x1080.webm'],['B','ffv1_yuv422p_8bit.mkv']]) await tool('load_library_item').execute({slot,id:lib.entries.find(e=>e.name===name).id});});
  if(await page.locator('#toggle-sources').getAttribute('aria-expanded')==='true')await page.locator('#toggle-sources').click();
  await page.waitForFunction(()=>![...document.getAnimations()].some(a=>a.playState==='running'&&a.effect?.getComputedTiming().iterations!==Infinity));

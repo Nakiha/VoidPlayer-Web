@@ -5,7 +5,7 @@ await withBrowserFixture({ caseName: 'annotation', engine: name, pageOptions: {"
 
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   await ready();
-  
+
   await page.evaluate(async () => {
     const tool = n => window.voidPlayer.tools.find(t => t.name === n);
     const lib = await tool('list_library').execute({});
