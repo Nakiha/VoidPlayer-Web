@@ -52,6 +52,9 @@ test('color resolution records defaults separately and rejects unmanaged transfe
   const before=structuredClone(f.description.color);const plan=resolveYuvColor(f.description);
   assert.equal(plan.matrix,'smpte170m');assert.equal(plan.provenance.matrix,'fallback');assert.equal(plan.fullRange,false);
   assert.deepEqual(f.description.color,before);
+  assert.deepEqual(plan.provenance, { matrix: 'fallback', primaries: 'fallback', transfer: 'fallback', fullRange: 'fallback' });
+  f.description.color.fullRange = false;
+  assert.equal(resolveYuvColor(f.description).provenance.fullRange, 'resource');
   f.description.color.transfer='pq';assert.equal(resolveYuvColor(f.description).supported,false);
   f.description.color.transfer='hlg';assert.throws(()=>yuvToRgba(f.description,f.pixels));
 });

@@ -1,6 +1,6 @@
 import { validateYuv, yuvSample, yuvReconstructedSample, visibleChromaBounds } from './yuv-planes.ts';
 export { validateYuv, yuvSample, yuvReconstructedSample, visibleChromaBounds, chromaOffset } from './yuv-planes.ts';
-export type { YuvLayout } from './yuv-planes.ts';import type { ColorInfo } from './color-info.ts';
+export type { YuvLayout } from './yuv-planes.ts';
 import type { FrameDescription } from '../media/frame-description.ts';
 import { hdrTransfer, HDR_PREVIEW_POLICY, type HdrPreviewPolicy } from './hdr-policy.ts';
 import { hdrToSdrPreview } from './hdr-color.ts';
@@ -20,7 +20,12 @@ export function resolveYuvColor(d: FrameDescription, preview: Readonly<HdrPrevie
     && ['bt709', 'smpte170m', 'bt470bg', 'bt2020'].includes(primaries)
     && ['bt709', 'smpte170m', 'iec61966-2-1', 'bt2020-10', 'bt2020-12'].includes(transfer);
   return { matrix, fullRange, primaries, transfer, supported, hdr, hdrPolicy: hdr ? preview : null,
-    provenance: Object.fromEntries(['matrix','fullRange','primaries','transfer'].map(k => [k, c[k as keyof ColorInfo] == null ? 'fallback' : 'resource'])),
+    provenance: {
+      matrix: c.matrix == null ? 'fallback' : 'resource',
+      fullRange: c.fullRange == null ? 'fallback' : 'resource',
+      primaries: c.primaries == null ? 'fallback' : 'resource',
+      transfer: c.transfer == null ? 'fallback' : 'resource',
+    } as const,
     target: 'srgb', sdrTransfer: 'display-referred-srgb-like', chromaSampling: 'bilinear-sited' };
 }
 export function yuvCoefficients(matrix: string): [number, number] {
