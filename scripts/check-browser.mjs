@@ -1,7 +1,7 @@
 // UI regressions against a fresh build, with an isolated local server and browser.
 // Usage: npm run test:browser -- [webkit|chromium]
 import assert from 'node:assert/strict';
-import { settleAppearance } from './testing/browser-contracts.mjs';
+import { firstFrameReady, settleAppearance } from './testing/browser-contracts.mjs';
 import { mkdtemp, mkdir, copyFile, utimes, rm, access, realpath, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -161,7 +161,7 @@ try {
 
   await check('non-video inputs explain the item and preserve the current review', async page => {
     await page.locator('#file-A').setInputFiles(path.join(fixtures,'ci_h264_smoke.mp4'));
-    await page.waitForFunction(() => window.voidPlayer.getState().tracks[0]?.frame);
+    await page.waitForFunction(firstFrameReady);
     const before = await page.evaluate(() => {
       const {tracks, positionUs, mediaLoad} = window.voidPlayer.getState();
       return {id:tracks[0].id, positionUs, mediaLoad};
@@ -854,7 +854,8 @@ try {
     assert.match(await page.locator('.toast-message').last().textContent(), /切换为“默认色彩”/);
     assert.equal(await page.locator('#channel-select-menu').evaluate(menu => menu.matches(':popover-open')), false);
     await page.locator('.toast-action').last().click();
-    assert.equal(await page.locator('#settings-tab-performance').getAttribute('aria-selected'), 'true');
+    await page.locator('#settings[open] #settings-tab-performance[aria-selected=true]').waitFor();
+    assert.equal(await page.locator('#settings-pane-performance').isVisible(), true);
     await page.locator('[data-color-mode=reference]').click();
     await page.waitForFunction(() => window.voidPlayer.getState().colorMode === 'reference');
     assert.equal(await page.locator('[data-color-mode=reference]').evaluate(el => getComputedStyle(el).borderTopWidth), '0px');
@@ -1384,7 +1385,8 @@ try {
     await triggerWarning();
     await assertTop();
     await warning.locator('.toast-action').click();
-    assert.equal(await page.locator('#settings-tab-logs').getAttribute('aria-selected'), 'true');
+    await page.locator('#settings[open] #settings-tab-logs[aria-selected=true]').waitFor();
+    assert.equal(await page.locator('#settings-pane-logs').isVisible(), true);
     await warning.waitFor({ state: 'detached' });
     await triggerWarning();
     await page.locator('#settings-close').click();

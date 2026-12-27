@@ -18,6 +18,20 @@ export async function settleAppearance(page, { timeout = 30000 } = {}) {
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
 
+// Run in the page after requesting the first track. Surface a terminal load or
+// presentation error as soon as it is known, while keeping the real frame gate.
+export function firstFrameReady() {
+  const state = window.voidPlayer?.getState();
+  if (!state || state.busy) return false;
+  if (state.error) throw new Error(state.error);
+  if (state.tracks[0]?.frame) return true;
+  if (!navigator.gpu) {
+    const message = document.querySelector('.toast-warning .toast-message')?.textContent;
+    throw new Error(message || 'WebGPU unavailable in this browser context');
+  }
+  return false;
+}
+
 // Playwright can match the Promise itself before the browser predicate resolves.
 // Evaluate one read at a time. A pending call must also respect the overall deadline.
 export async function waitForAsyncCondition(page, predicate, arg, { timeout = 30000, polling = 50 } = {}) {

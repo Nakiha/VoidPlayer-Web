@@ -7,7 +7,7 @@ await withBrowserFixture({ caseName: 'menu', engine: name, pageOptions: { viewpo
   await page.addInitScript(()=>localStorage.setItem('voidplayer.annotation.recent-colors','["#123456"]'));
   await ready();
   // bootstrap.ts 以动态 import 加载 main.ts，window.voidPlayer 不再同步可得。
-  await page.waitForFunction(() => window.voidPlayer?.tools, { timeout: 30000 });
+  await page.waitForFunction(() => window.voidPlayer?.tools, undefined, { timeout: 30000 });
   const load = () => page.evaluate(async () => {
     const tool = n => window.voidPlayer.tools.find(t => t.name === n);
     const lib = await tool('list_library').execute({});
@@ -173,7 +173,7 @@ await withBrowserFixture({ caseName: 'menu', engine: name, pageOptions: { viewpo
   assert.equal((await state()).marks[0].drawings[0].color,'#007aff','existing colors are preserved');
   await page.reload();
   // reload 后同样是动态 import 的启动过程，load() 之前必须等 window.voidPlayer 就绪。
-  await page.waitForFunction(() => window.voidPlayer?.tools, { timeout: 30000 });
+  await page.waitForFunction(() => window.voidPlayer?.tools, undefined, { timeout: 30000 });
   await load(); await openEditor(); await page.locator('#drawing-color-choice').click();
   assert.equal(await page.getByRole('group',{name:'色盘',exact:true}).locator('button').count(),120,'palette is fixed across reloads');
   assert.equal(await page.evaluate(()=>localStorage.getItem('voidplayer.annotation.recent-colors')),null);

@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { execFileSync } from 'node:child_process';
 import { access, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { firstFrameReady } from '../../browser-contracts.mjs';
 import { chromium, webkit } from '../../browser-engines.mjs';
 
 const root = path.resolve(import.meta.dirname, '../../../..');
@@ -87,7 +88,7 @@ try {
     }
     await page.locator('#settings-close').click();
     await page.locator('#file-A').setInputFiles(video);
-    await page.waitForFunction(() => !window.voidPlayer.getState().busy && window.voidPlayer.getState().tracks[0]?.frame);
+    await page.waitForFunction(firstFrameReady);
     const first = await page.evaluate(() => window.voidPlayer.getState().tracks[0]);
     assert.ok(first.width > 0 && first.height > 0);
     await page.evaluate(async () => { await window.voidPlayer.step(1); await window.voidPlayer.seek(0); });
@@ -144,7 +145,7 @@ try {
       console.log('RUN Sites ' + engine + ' isolated=' + isolated + ' ' + path.basename(file));
       await page.evaluate(() => window.voidPlayer.removeTrack('A'));
       await page.locator('#file-A').setInputFiles(file);
-      await page.waitForFunction(() => !window.voidPlayer.getState().busy && window.voidPlayer.getState().tracks[0]?.frame);
+      await page.waitForFunction(firstFrameReady);
       const track = await page.evaluate(() => window.voidPlayer.getState().tracks[0]);
       if (file === raw) {
         assert.equal(track.container, 'annexb');

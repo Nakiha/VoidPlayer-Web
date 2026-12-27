@@ -237,8 +237,7 @@ await withBrowserFixture({ caseName: 'feedback', engine: name, pageOptions: {vie
  assert.equal(await page.locator('.track-failure,[id^="failure-"]').count(),0);
  assert.equal(await page.locator('.toast-warning').count(),1);
  await page.locator('.toast-warning .toast-action').click();
- assert.equal(await page.locator('#settings').evaluate(e=>e.open),true);
- assert.equal(await page.locator('#settings-tab-logs').getAttribute('aria-selected'),'true');
+ await page.locator('#settings[open] #settings-tab-logs[aria-selected=true]').waitFor();
  assert.equal(await page.locator('#settings-pane-logs').isVisible(),true);
  await page.locator('#settings-close').click();
  await page.waitForFunction(()=>!document.getElementById('settings').open);
