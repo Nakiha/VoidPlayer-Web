@@ -1229,6 +1229,8 @@ export default {
   "sources.tooltipLibrary": (d) => d.name + " (" + d.root + ")",
   "sources.tooltipLocalOnly": (d) => d.name + " (local file, preview on this device only)",
   "sources.waitingForStableFile": () => "Waiting for file to settle",
+  "split.showFirst": (d) => "Click to show the full frame from track " + d.first + ". Click again to switch to " + d.second + ".",
+  "split.showing": (d) => "Showing track " + d.current + ". Click to switch to " + d.next + ". Drag or press Esc to return to the split view.",
   "sync.disconnectedKeepDrafts": () => "Disconnected · local drafts kept",
   "sync.frameMark": () => "Frame mark",
   "sync.keepCopy": () => "Keep as a new annotation",

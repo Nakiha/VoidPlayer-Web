@@ -3,10 +3,11 @@ import { SLOTS } from '../../shared/review/model.ts';
 import type { Slot } from '../../shared/review/model.ts';
 import { setPresentationGeometry } from '../presentation/presenter.ts';
 import type { ReviewSession } from '../session.ts';
+import { installSplitDivider } from './split-divider.ts';
 import { setAnnotationViewport } from './annotation-svg.ts';
 import { installPixelGrid } from './pixel-grid.ts';
 import { needsViewRecovery } from './view-recovery.ts';
-import { Viewport, fitReference, fittedSize, gridArrangement, splitPixelGeometry, unobscuredFitArea } from '../../shared/presentation/viewport.ts';
+import { Viewport, fitReference, fittedSize, gridArrangement, unobscuredFitArea } from '../../shared/presentation/viewport.ts';
 import type { GridDirection, ViewportSnapshot, PanBasis } from '../../shared/presentation/viewport.ts';
 
 export type FittedTrack = { width: number; height: number; sourceWidth: number; sourceHeight: number; centerY: number };
@@ -15,6 +16,7 @@ export type ViewBindingDeps = {
   changed?(): void;
   $<T extends Element = HTMLElement>(id: string): T;
   screens: HTMLElement;
+  signal: AbortSignal;
   canvases: Record<Slot, HTMLCanvasElement>;
   grids: Record<Slot, ReturnType<typeof installPixelGrid>>;
   viewport: Viewport;
@@ -26,7 +28,10 @@ export type ViewBindingDeps = {
 /** Viewport geometry wiring: fit, transform, split seam. Pure DOM reads/writes, no decode. */
 export function createViewBindings(deps: ViewBindingDeps) {
   const { $, screens, canvases, grids, viewport, session, drawingEditor } = deps;
-  const divider = $('divider'), grip = divider.querySelector<HTMLElement>('.divider-grip')!;
+  const syncSplitGeometry = installSplitDivider({
+    divider: $('divider'), screens, viewport, signal: deps.signal, applyViewTransform,
+    slots: () => session.getViewportTracks().filter(track => track.visible).map(track => track.slot),
+  });
   const fittedTracks = new Map<Slot, FittedTrack>();
   let primaryFitted: { width: number; height: number } | null = null;
   let gridDirection: GridDirection = 'vertical';
@@ -122,20 +127,6 @@ export function createViewBindings(deps: ViewBindingDeps) {
     drawingEditor.viewChanged();
     trace?.commit(begin, presenterMs, gridMs);
     deps.changed?.();
-  }
-
-  function syncSplitGeometry() {
-    const rect = screens.getBoundingClientRect();
-    const inset = !divider.hidden && rect.width > 0 ? grip.getBoundingClientRect().width / 2 + 4 : 0;
-    if (inset > 0) {
-      const min = Math.min(.5, inset / rect.width);
-      viewport.setSplitPos(Math.max(min, Math.min(1 - min, viewport.splitPos)));
-    }
-    divider.setAttribute('aria-valuenow', String(Math.round(viewport.splitPos * 100)));
-    const seam = splitPixelGeometry(viewport.splitPos, rect.width, rect.left, devicePixelRatio, inset);
-    for (const [name, value] of [['--split-x', `${seam.x}px`], ['--split-stroke-width', `${seam.strokeWidth}px`]]) {
-      if (screens.style.getPropertyValue(name) !== value) screens.style.setProperty(name, value);
-    }
   }
 
   function fitAll() {

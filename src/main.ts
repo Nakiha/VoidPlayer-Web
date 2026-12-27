@@ -278,7 +278,7 @@ const viewportTrace = installViewportTrace(session, viewport, settings.wheelBeha
 const screens = document.querySelector<HTMLElement>('.screens')!;
 const grids = Object.fromEntries(SLOTS.map(slot => [slot, installPixelGrid($<HTMLCanvasElement>(`grid-${slot}`), $(`grid-label-${slot}`))])) as Record<Slot, ReturnType<typeof installPixelGrid>>;
 let watchingStateChanged = () => {};
-const viewBindings = createViewBindings({ $, screens, canvases, grids, viewport, session, drawingEditor, trace: viewportTrace,
+const viewBindings = createViewBindings({ $, signal: uiEvents.signal, screens, canvases, grids, viewport, session, drawingEditor, trace: viewportTrace,
   changed: () => watchingStateChanged() });
 const { fittedTracks, applyViewTransform, syncSplitGeometry, fitAll } = viewBindings;
 const fitTask = createFrameTask(fitAll);
@@ -556,7 +556,7 @@ for (const slot of SLOTS) {
 }
 installViewportGestures({ $, signal: uiEvents.signal, screens, viewport, session, trace: viewportTrace, wheelBehavior: settings.wheelBehavior, getTrigger: () => inputTrigger,
   annotationActive: drawingEditor.active, cancelAnnotationGesture: drawingEditor.cancelGesture,
-  applyViewTransform, zoomAnchor: viewBindings.zoomAnchor, syncSplitGeometry, syncZoomSelect, render });
+  applyViewTransform, zoomAnchor: viewBindings.zoomAnchor, syncZoomSelect, render });
 installTimeInput($<HTMLInputElement>('position'),{
   read:()=>session.getViewState().positionUs,format:formatTime,parse:parseTimeInput,
   begin:()=>session.pause(),commit:ptsUs=>act(()=>session.seek(ptsUs),'seek.time',{ptsUs}),
@@ -604,9 +604,9 @@ $<HTMLInputElement>('timeline').onchange = async e => {
   }
 };
 
-// Space owns transport even when a button, menu, slider or drawing layer has
-// focus. Capture prevents the focused control's native Space activation.
+// Space controls playback except while the keyboard is explicitly operating the comparison switch.
 document.addEventListener('keydown', e => {
+  if (e.target instanceof Element && e.target.matches('#divider[role=button]')) return;
   if (!matchesShortcut(e, 'play') || e.isComposing || e.keyCode === 229) return;
   const editingText = e.composedPath().some(node => {
     if (!(node instanceof HTMLElement)) return false;

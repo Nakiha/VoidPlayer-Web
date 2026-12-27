@@ -1,10 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Viewport } from '../../shared/presentation/viewport.ts';
+import { installSplitDivider } from '../../src/ui/split-divider.ts';
 import { installViewportGestures } from '../../src/ui/viewport-gestures.ts';
 
 class ElementStub extends EventTarget {
-  style: Record<string, string> = {};
+  style = {
+    transform: '',
+    props: new Map<string, string>(),
+    getPropertyValue(name: string) { return this.props.get(name); },
+    setProperty(name: string, value: string) { this.props.set(name, value); },
+    removeProperty(name: string) { this.props.delete(name); },
+  };
+  dataset: Record<string, string> = {};
+  textContent = '';
+  offsetWidth = 12;
+  removeAttribute() {}
   classList = { contains: () => false };
   hidden = false;
   onclick: ((event: MouseEvent) => void) | null = null;
@@ -129,13 +140,19 @@ function gestureFixture(t: test.TestContext, annotationActive = () => false, can
     getTrigger: () => 'test',
     wheelBehavior: () => 'auto',
     applyViewTransform: () => { transformUpdates++; },
-    syncSplitGeometry() {},
     syncZoomSelect() {},
     render() {},
     annotationActive, cancelAnnotationGesture,
   });
 
-  return { documentStub, life, frames, viewport, elements, screens, updates: () => transformUpdates };
+  const divider = elements.get('divider')!, grip = new ElementStub();
+  Object.assign(divider, { querySelector: () => grip });
+  Object.assign(screens, { getBoundingClientRect: () => ({ left: 10, width: 100 }) });
+  const syncDivider = installSplitDivider({
+    divider: divider as unknown as HTMLElement, screens: screens as unknown as HTMLElement,
+    viewport, slots: () => ['A', 'B'], signal: life.signal, applyViewTransform: () => { transformUpdates++; },
+  });
+  return { documentStub, life, frames, viewport, elements, screens, divider, grip, syncDivider, updates: () => transformUpdates };
 }
 
 test('touch pan and pinch preserve the midpoint anchor and rebase after a finger lifts', t => {
@@ -230,4 +247,51 @@ test('divider paints once per frame, flushes on release and stops responding on 
   pointer('pointerup', 90);
   assert.equal(updates(), 1);
   assert.equal(viewport.splitPos, .6);
+});
+
+test('only a sustained mouse hover arms comparison, with jitter tolerance and no toggle after drag or cancel', t => {
+  const { viewport, divider, grip, syncDivider, life } = gestureFixture(t);
+  viewport.apply({ mode: 'split', splitPos: .35, zoom: 2, offsetX: -10 });
+  syncDivider();
+  const over = (pointerType = 'mouse') => grip.dispatchEvent(Object.assign(new Event('pointerenter'), { pointerType }));
+  const send = (name: string, x = 45) => divider.dispatchEvent(Object.assign(new Event(name), {
+    pointerId: 1, button: 0, clientX: x, clientY: 80,
+  }));
+  over('touch');
+  t.mock.timers.tick(2500);
+  assert.equal(divider.dataset.control, 'wipe');
+  over();
+  t.mock.timers.tick(1999);
+  assert.equal(divider.dataset.control, 'wipe');
+  grip.dispatchEvent(new Event('pointerleave'));
+  t.mock.timers.tick(1);
+  assert.equal(divider.dataset.control, 'wipe');
+  over();
+  t.mock.timers.tick(2000);
+  assert.equal(divider.dataset.control, 'ready');
+  assert.equal(grip.textContent, 'A/B');
+  assert.equal(viewport.splitPos, .35);
+  send('pointerdown');
+  send('pointermove', 47);
+  send('pointerup', 47);
+  assert.equal(viewport.splitPos, 1);
+  assert.equal(grip.textContent, 'A');
+  send('pointerdown');
+  send('pointercancel');
+  assert.equal(viewport.splitPos, 1);
+  send('pointerdown');
+  send('pointerup');
+  assert.equal(viewport.splitPos, 0);
+  assert.equal(grip.textContent, 'B');
+  send('pointerdown');
+  send('pointermove', 60);
+  send('pointerup', 60);
+  assert.equal(viewport.splitPos, .5);
+  assert.equal(divider.dataset.control, 'wipe');
+  assert.equal(viewport.zoom, 2);
+  assert.equal(viewport.offsetX, -10);
+  over();
+  life.abort();
+  t.mock.timers.tick(2000);
+  assert.equal(divider.dataset.control, 'wipe');
 });

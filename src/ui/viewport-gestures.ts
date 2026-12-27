@@ -15,7 +15,6 @@ export type ViewportGestureDeps = {
   wheelBehavior(): WheelBehavior;
   applyViewTransform(): void;
   zoomAnchor(target: Element | null, clientX: number, clientY: number): { x: number; y: number };
-  syncSplitGeometry(): void;
   syncZoomSelect(loaded: boolean): void;
   render(): void;
   annotationActive?(): boolean;
@@ -25,7 +24,7 @@ export type ViewportGestureDeps = {
 // Viewport gestures (desktop parity): right-drag pans, wheel/pinch zooms at the
 // cursor, trackpad two-finger scroll pans. Pan/zoom are shared by both tracks.
 export function installViewportGestures(deps: ViewportGestureDeps) {
-  const { $, screens, signal, viewport, session, trace, getTrigger, applyViewTransform, zoomAnchor, syncSplitGeometry, syncZoomSelect, render } = deps;
+  const { $, screens, signal, viewport, session, trace, getTrigger, applyViewTransform, zoomAnchor, syncZoomSelect, render } = deps;
 
   let gestureLogTimer: ReturnType<typeof setTimeout> | undefined;
   // Safari.app has been observed leaving stale composited tiles ("trails") in the
@@ -50,20 +49,12 @@ export function installViewportGestures(deps: ViewportGestureDeps) {
   }
 
   const wheelGesture = new WheelGesture();
-  let viewFrame: number | null = null, pendingSplitX: number | null = null;
+  let viewFrame: number | null = null;
   let pendingPanX = 0, pendingPanY = 0, zoomChanged = false;
   function paintPendingView() {
     viewFrame = null;
     if (pendingPanX || pendingPanY) viewport.panBy(pendingPanX, pendingPanY);
     pendingPanX = pendingPanY = 0;
-    if (pendingSplitX !== null) {
-      const rect = screens.getBoundingClientRect();
-      if (rect.width > 0) {
-        viewport.setSplitPos((pendingSplitX - rect.left) / rect.width);
-        syncSplitGeometry();
-      }
-      pendingSplitX = null;
-    }
     applyViewTransform();
     if (zoomChanged && session.trackCount) syncZoomSelect(true);
     zoomChanged = false;
@@ -272,42 +263,6 @@ export function installViewportGestures(deps: ViewportGestureDeps) {
     }, { signal });
   }
 
-  // Drag and keyboard updates share the grip bounds in syncSplitGeometry.
-  const divider = $<HTMLElement>('divider');
-  let dividerDrag: number | null = null;
-  divider.addEventListener('mousedown', e => e.preventDefault(), { signal });
-  divider.addEventListener('pointerdown', e => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    if (document.activeElement === divider) divider.blur();
-    dividerDrag = e.pointerId;
-    divider.setPointerCapture(e.pointerId);
-  }, { signal });
-  divider.addEventListener('pointermove', e => {
-    if (dividerDrag !== e.pointerId) return;
-    pendingSplitX = e.clientX;
-    scheduleView();
-  }, { signal });
-  const endDividerDrag = (e: PointerEvent) => {
-    if (dividerDrag !== e.pointerId) return;
-    dividerDrag = null;
-    flushPendingView();
-    if (document.activeElement === divider) divider.blur();
-    log.info('ui', '分割线拖拽结束', { splitPos: Math.round(viewport.splitPos * 1000) / 1000 });
-  };
-  divider.addEventListener('pointerup', endDividerDrag, { signal });
-  divider.addEventListener('pointercancel', endDividerDrag, { signal });
-  divider.addEventListener('lostpointercapture', endDividerDrag, { signal });
-  divider.addEventListener('keydown', e => {
-    if (e.code !== 'ArrowLeft' && e.code !== 'ArrowRight') return;
-    e.preventDefault();
-    e.stopPropagation();
-    viewport.setSplitPos(viewport.splitPos + (e.code === 'ArrowRight' ? 0.05 : -0.05), true);
-    syncSplitGeometry();
-    applyViewTransform();
-    log.info('ui', '分割线键盘调整', { splitPos: Math.round(viewport.splitPos * 1000) / 1000, trigger: 'keyboard' });
-  }, { signal });
-
   $('arrangement').addEventListener('click', () => {
     viewport.apply({ arrangement: viewport.arrangement === 'grid' ? 'horizontal' : 'grid', mode: 'side-by-side' });
     render();
@@ -330,6 +285,5 @@ export function installViewportGestures(deps: ViewportGestureDeps) {
     document.documentElement.classList.remove('panning-viewport');
     for (const id of touches.keys()) if (touchStage?.hasPointerCapture(id)) touchStage.releasePointerCapture(id);
     touches.clear();
-    if (dividerDrag !== null && divider.hasPointerCapture(dividerDrag)) divider.releasePointerCapture(dividerDrag);
   }, { once: true });
 }

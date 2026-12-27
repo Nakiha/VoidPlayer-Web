@@ -1229,6 +1229,8 @@ export default {
   "sources.tooltipLibrary": (d) => d.name + "（" + d.root + "）",
   "sources.tooltipLocalOnly": (d) => d.name + "（本地文件，仅本机预览）",
   "sources.waitingForStableFile": () => "等待文件稳定",
+  "split.showFirst": (d) => "点击显示轨道 " + d.first + " 的完整画面，再次点击切换到 " + d.second,
+  "split.showing": (d) => "正在显示轨道 " + d.current + "，点击切换到 " + d.next + "，拖动或按 Esc 恢复分屏",
   "sync.disconnectedKeepDrafts": () => "连接中断 · 本机草稿保留",
   "sync.frameMark": () => "画面标注",
   "sync.keepCopy": () => "保留为新标注",

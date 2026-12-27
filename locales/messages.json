@@ -5293,6 +5293,20 @@
     "source": "等待文件稳定",
     "params": {}
   },
+  "split.showFirst": {
+    "source": "点击显示轨道 {first} 的完整画面，再次点击切换到 {second}",
+    "params": {
+      "first": "string | number",
+      "second": "string | number"
+    }
+  },
+  "split.showing": {
+    "source": "正在显示轨道 {current}，点击切换到 {next}，拖动或按 Esc 恢复分屏",
+    "params": {
+      "current": "string | number",
+      "next": "string | number"
+    }
+  },
   "sync.disconnectedKeepDrafts": {
     "source": "连接中断 · 本机草稿保留",
     "params": {}

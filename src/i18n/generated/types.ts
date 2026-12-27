@@ -1227,6 +1227,8 @@ export interface Sources {
   "sources.tooltipLibrary": "{name}（{root}）";
   "sources.tooltipLocalOnly": "{name}（本地文件，仅本机预览）";
   "sources.waitingForStableFile": "等待文件稳定";
+  "split.showFirst": "点击显示轨道 {first} 的完整画面，再次点击切换到 {second}";
+  "split.showing": "正在显示轨道 {current}，点击切换到 {next}，拖动或按 Esc 恢复分屏";
   "sync.disconnectedKeepDrafts": "连接中断 · 本机草稿保留";
   "sync.frameMark": "画面标注";
   "sync.keepCopy": "保留为新标注";
@@ -2586,6 +2588,8 @@ export interface MessageParameters {
   "sources.tooltipLibrary": { "name": string | number; "root": string | number };
   "sources.tooltipLocalOnly": { "name": string | number };
   "sources.waitingForStableFile": {  };
+  "split.showFirst": { "first": string | number; "second": string | number };
+  "split.showing": { "current": string | number; "next": string | number };
   "sync.disconnectedKeepDrafts": {  };
   "sync.frameMark": {  };
   "sync.keepCopy": {  };

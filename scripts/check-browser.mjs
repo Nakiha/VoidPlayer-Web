@@ -1701,6 +1701,45 @@ try {
       const gap = right ? screens.x + screens.width - box.x - box.width : box.x - screens.x;
       assert.ok(gap >= 4 - .02 && gap < 5.02, `grip edge gap: ${gap}px`);
     };
+    const divider = page.locator('#divider');
+    const originalViewport = await page.evaluate(() => window.voidPlayer.getViewport());
+    const beforeToggle = await page.evaluate(() => window.voidPlayer.getState().tracks.map(t => [t.slot, t.frame.ptsUs]));
+    const hits = () => page.evaluate(() => {
+      const r = document.querySelector('.screens').getBoundingClientRect();
+      return [.05, .35, .8].map(x => document.elementFromPoint(r.x + r.width * x, r.y + r.height * .6)?.closest('.video-card')?.dataset.slot);
+    });
+    assert.deepEqual(await hits(), ['A', 'B', 'B']);
+    await grip.hover();
+    await page.locator('#divider[role="button"]').waitFor({ timeout: 5000 });
+    const round = await grip.boundingBox();
+    assert.equal(round.width, round.height);
+    assert.equal(await grip.textContent(), 'A/B');
+    assert.deepEqual(await hits(), ['A', 'B', 'B'], 'hover alone must not alter the wipe');
+    await grip.click();
+    assert.equal(await page.locator('.divider-line').isVisible(), false);
+    assert.deepEqual(await hits(), ['A', 'A', 'A']);
+    assert.equal(await grip.textContent(), 'A');
+    assert.deepEqual(await page.evaluate(() => window.voidPlayer.getViewport()), { ...originalViewport, splitPos: 1 });
+    await page.mouse.move(screens.x + screens.width * .75, screens.y + screens.height * .75);
+    await grip.click();
+    assert.deepEqual(await hits(), ['B', 'B', 'B']);
+    assert.equal(await grip.textContent(), 'B');
+    assert.deepEqual(await page.evaluate(() => window.voidPlayer.getViewport()), { ...originalViewport, splitPos: 0 });
+    assert.deepEqual(await page.evaluate(() => window.voidPlayer.getState().tracks.map(t => [t.slot, t.frame.ptsUs])), beforeToggle);
+    await page.mouse.down();
+    await page.mouse.move(screens.x + screens.width * .25, round.y + round.height / 2, { steps: 4 });
+    await page.mouse.up();
+    assert.equal(await page.locator('.divider-line').isVisible(), true);
+    assert.equal(await divider.getAttribute('role'), 'slider');
+    assert.deepEqual(await hits(), ['A', 'B', 'B']);
+    assert.ok(Math.abs((await page.evaluate(() => window.voidPlayer.getViewport().splitPos)) - .25) < .002);
+    await divider.press('Enter');
+    assert.deepEqual(await hits(), ['A', 'A', 'A']);
+    await divider.press('Enter');
+    assert.deepEqual(await hits(), ['B', 'B', 'B']);
+    await divider.press('Escape');
+    assert.deepEqual(await hits(), ['A', 'B', 'B']);
+    checkpoint('split hover switch, full-frame A/B, drag and keyboard return');
     const gripBox = await grip.boundingBox();
     const gripY = gripBox.y + gripBox.height / 2;
     await page.mouse.move(gripBox.x + gripBox.width / 2, gripY);
@@ -1712,6 +1751,20 @@ try {
     await page.mouse.up();
     await page.locator('#divider').press('ArrowRight');
     await assertGripGap(true);
+    // The enlarged target moves inward at the edge. Its animation must not
+    // eject a stationary pointer and repeatedly restart the hover timer.
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await grip.hover();
+    await page.locator('#divider[role="button"]').waitFor({ timeout: 5000 });
+    await grip.evaluate(el => Promise.all(el.getAnimations({ subtree: true }).map(a => a.finished)));
+    await settle(page);
+    assert.equal(await divider.getAttribute('role'), 'button');
+    await assertGripGap(true);
+    await page.mouse.down();
+    await page.mouse.up();
+    assert.deepEqual(await hits(), ['A', 'A', 'A']);
+    await divider.press('Escape');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     // B is smaller in uniform-pixel mode. The wipe can hide it completely
     // without either image leaving the stage, even with a small shared pan.
     await page.evaluate(() => window.voidPlayer.setViewport({ zoom: 1.25, offsetX: 80, offsetY: 15, splitPos: .5 }));

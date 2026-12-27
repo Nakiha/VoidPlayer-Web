@@ -125,6 +125,7 @@
     "src/ui/resize-gesture.ts",
     "src/ui/require-element.ts",
     "src/ui/seek-preview.ts",
+    "src/ui/split-divider.ts",
     "src/ui/settings-shell.ts",
     "src/ui/settings.ts",
     "src/ui/shell.ts",
