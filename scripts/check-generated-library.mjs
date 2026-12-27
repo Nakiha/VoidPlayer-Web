@@ -28,13 +28,17 @@ export async function generatedLibrary(directory) {
   async function idle() {
     for (let i = 0; i < 1200; i++) {
       const state = await json('/api/library/scan');
-      if (state.ready && !state.scanning && !state.queuedDirectories) return state;
+      if (state.ready && !state.scanning && !state.queuedDirectories && state.roots.every(root => !root.scanRequested)) return state;
       await new Promise(r => setTimeout(r, 50));
     }
     throw new Error('generated library scan timeout');
   }
   async function refresh() {
-    return json('/api/library/scan?action=refresh', { method: 'POST', headers: { Origin: base, 'x-voidplayer-action': 'scan' } });
+    return json('/api/library/scan', {
+      method: 'POST',
+      headers: { Origin: base, 'x-voidplayer-action': 'scan', 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'refresh' }),
+    });
   }
   async function range(entry, start = 0) {
     const expected = fixture.entries.find(e => e.rootId === entry.rootId && e.name === entry.name); assert.ok(expected);
@@ -48,6 +52,8 @@ export async function generatedLibrary(directory) {
     roots, playback: fixture.playback,
     async verify(url) {
       base = url;
+      // Startup inspects only the first directory. Explicitly index all roots before checking the inventory.
+      await refresh();
       const state = await idle(); assert.ok(state.roots.every(r => r.state === 'ready'), JSON.stringify(state));
       const found = [], expected = new Map(fixture.entries.map(e => [`${e.rootId}/${e.name}`, e]));
       let offset = 0, revision;
