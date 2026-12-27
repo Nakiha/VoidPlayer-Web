@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile, mkdir, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { once } from 'node:events';
+import { spawn } from 'node:child_process';
 import { runBrowserRegressions } from '../../scripts/run-browser-regressions.mjs';
 import { runTestSuite, parseOptions, suiteExitCode } from '../../scripts/run-tests.mjs';
 import { prepareBuild, buildFingerprint } from '../../scripts/testing/build.mjs';
@@ -198,10 +200,57 @@ test('verified receipt reuses exactly one build and rejects changed source/confi
   const options={root,directory:path.join(root,'reports'),output:silent,command};
   await prepareBuild(options);await prepareBuild({...options,prepared:true});
   assert.equal(await readFile(marker,'utf8'),'build\n');
+  for (const file of ['tsconfig.browser.json', 'tsconfig.server.json']) {
+    await writeFile(path.join(root, file), '{}');
+    await assert.rejects(prepareBuild({ ...options, prepared: true }), /stale/);
+    await rm(path.join(root, file));
+  }
   await writeFile(path.join(root,'src/main.ts'),'changed');
   await assert.rejects(prepareBuild({...options,prepared:true}),/stale/);
   await prepareBuild(options);await writeFile(path.join(root,'dist/index.html'),'tampered');
   await assert.rejects(prepareBuild({...options,prepared:true}),/stale/);
+}));
+test('Windows build invocations pass the npm command and every argument without a shell', async () => temporary(async root => {
+  const { buildInvocation } = await import('../../scripts/testing/build.mjs');
+  const cli = path.join(root, 'tool with spaces', 'npm-cli.js');
+  await mkdir(path.dirname(cli));
+  await writeFile(cli, "console.log(JSON.stringify(process.argv.slice(2)))");
+  const args = ['run', 'build:sites', '--', '--mode', 'test value', 'a&b', '100%', ''];
+  for (const name of ['npm', 'npm.cmd']) {
+    const [exe, ...params] = buildInvocation([name, ...args], 'win32', cli);
+    const child = spawn(exe, params, { windowsHide: true });
+    let out = '';
+    child.stdout.on('data', chunk => { out += chunk; });
+    assert.equal((await once(child, 'close'))[0], 0);
+    assert.deepEqual(JSON.parse(out), args);
+  }
+}));
+test('frontend publication excludes concurrent writers, recovers after process death and rolls back interrupted swaps', async () => temporary(async root => {
+  const module = new URL('../../scripts/frontend-build.mjs', import.meta.url);
+  const { stageFrontend } = await import(module);
+  const target = path.join(root, 'out'), scratch = path.join(root, 'stage');
+  const child = spawn(process.execPath, ['--input-type=module', '-e', `
+    import { stageFrontend } from ${JSON.stringify(module.href)};
+    await stageFrontend(process.argv[1], process.argv[2], async () => {
+      process.send('building');
+      await new Promise(() => setInterval(() => {}, 1000));
+    });`, target, scratch], { windowsHide: true, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
+  const closed = once(child, 'close');
+  try {
+    assert.deepEqual(await Promise.race([once(child, 'message').then(([msg]) => msg), closed]), 'building');
+    await assert.rejects(stageFrontend(target, scratch, async () => {}), /build in progress/);
+  } finally {
+    child.kill('SIGKILL');
+    await closed;
+  }
+  const previous = path.join(scratch, 'previous');
+  await mkdir(previous);
+  await writeFile(path.join(previous, 'index.html'), 'old');
+  const read = () => readFile(path.join(target, 'index.html'), 'utf8');
+  await assert.rejects(stageFrontend(target, scratch, async () => { throw Error('broken build'); }), /broken build/);
+  assert.equal(await read(), 'old');
+  await stageFrontend(target, scratch, stage => writeFile(path.join(stage, 'index.html'), 'new'));
+  assert.equal(await read(), 'new');
 }));
 test('empty selections and unknown CLI options fail rather than produce an all-passing empty report', async () => {
   await assert.rejects(runTestSuite({selected:[],excluded:[]}),/No applicable/);

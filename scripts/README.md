@@ -26,6 +26,8 @@ Vite 与独立程序共用 `release-version.mjs` 的版本规则。标签构建�
 
 `build-frontend.mjs` 生成独立候选，`publish-frontend.mjs` 校验并发布到服务数据目录；部署操作见[前端发布](../deploy/operations.md#只发布前端)。
 
+完整版和 Sites 分别在 `.run/frontend-build`、`.run/sites-build` 中暂存候选。构建期间各自持有空 SQLite 文件的独占锁，进程异常退出后由系统释放。同一目标同时仅允许一个写入者。替换中断后，下次构建先恢复上一版目录，再生成新候选。
+
 `dist/build-info.json` 与网页模块由同一份构建信息生成。打包前校验版本、完整修订、标签和工作区状态，防止把预览网页装进正式程序。`release-version-browser` 在 Linux/Windows 原生 CI 中从解压包检查首页及关于页面，与服务端和 manifest 的版本逐字一致；可用 `node scripts/check-release-browser.mjs /path/to/package.tar.gz chromium --version-only` 单独运行，不需要视频素材。
 
 ## 播放核心同步与打包前校验

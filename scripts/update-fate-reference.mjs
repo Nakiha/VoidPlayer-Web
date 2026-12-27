@@ -4,6 +4,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { pixelSignature, planeSignature } from './fate-oracle.ts';
 const manifest = JSON.parse(await readFile(new URL('./fate-samples.json', import.meta.url)));
@@ -11,7 +12,7 @@ const existing = JSON.parse(await readFile(new URL('./fate-reference.json', impo
 const reference = { generator: execFileSync('ffmpeg', ['-version'], {encoding:'utf8'}).split('\n')[0],
   method: 'ffprobe display frames; decode from start + select timestamp + one RGB24 PPM frame per PTS; 4x4 RGB regional means; bit-exact raw YUV plane regional means for 8-bit planar 420/422', samples: {} };
 for (const item of manifest) {
-  const path = new URL('../fixtures/fate/' + item.file, import.meta.url).pathname;
+  const path = fileURLToPath(new URL('../fixtures/fate/' + item.file, import.meta.url));
   assert.equal(createHash('sha256').update(await readFile(path)).digest('hex'), item.sha256);
   const probed = JSON.parse(execFileSync('ffprobe', ['-v','quiet','-select_streams','v:0','-show_frames','-show_entries','frame=best_effort_timestamp_time,width,height','-of','json',path], {maxBuffer:16*1024*1024})).frames;
   const pixFmt = JSON.parse(execFileSync('ffprobe', ['-v','quiet','-select_streams','v:0','-show_entries','stream=pix_fmt','-of','json',path])).streams[0]?.pix_fmt;
