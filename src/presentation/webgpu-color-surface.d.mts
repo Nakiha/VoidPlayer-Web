@@ -24,4 +24,5 @@ export interface GpuSurface {
   clear(): void;
   dispose(): void;
 }
-export function createExternalSurface(canvas: HTMLCanvasElement, device?: unknown, mode?: string): Promise<GpuSurface>;
+export function createExternalSurface(canvas: HTMLCanvasElement, device?: unknown, mode?: string,
+  settings?: import('./presentation-channel.ts').PresentationSettings): Promise<GpuSurface>;

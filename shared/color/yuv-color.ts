@@ -2,14 +2,13 @@ import { validateYuv, yuvSample, yuvReconstructedSample, visibleChromaBounds } f
 export { validateYuv, yuvSample, yuvReconstructedSample, visibleChromaBounds, chromaOffset } from './yuv-planes.ts';
 export type { YuvLayout } from './yuv-planes.ts';import type { ColorInfo } from './color-info.ts';
 import type { FrameDescription } from '../media/frame-description.ts';
-import { hdrTransfer } from './hdr-policy.ts';
+import { hdrTransfer, HDR_PREVIEW_POLICY, type HdrPreviewPolicy } from './hdr-policy.ts';
 import { hdrToSdrPreview } from './hdr-color.ts';
-import { getHdrPreviewPolicy } from './color-output.ts';
 
 /** Display-referred SDR: preserve nonlinear signal values, with no 709 OETF
  * inversion. This is an explicit sRGB-like viewing convention, not scene-linear
  * colorimetry. Source tags are never mutated by these defaults. */
-export function resolveYuvColor(d: FrameDescription) {
+export function resolveYuvColor(d: FrameDescription, preview: Readonly<HdrPreviewPolicy> = HDR_PREVIEW_POLICY) {
   const c = d.color;
   const matrix = c.matrix ?? (d.codedWidth >= 1280 || d.codedHeight > 576 ? 'bt709' : 'smpte170m');
   const fullRange = c.fullRange ?? !!d.sourcePixelFormat?.startsWith('yuvj');
@@ -20,7 +19,7 @@ export function resolveYuvColor(d: FrameDescription) {
     && (!d.yuv || [10,12,14,16].includes(d.yuv.bitDepth)) : ['bt709', 'smpte170m', 'bt470bg', 'bt2020-ncl'].includes(matrix)
     && ['bt709', 'smpte170m', 'bt470bg', 'bt2020'].includes(primaries)
     && ['bt709', 'smpte170m', 'iec61966-2-1', 'bt2020-10', 'bt2020-12'].includes(transfer);
-  return { matrix, fullRange, primaries, transfer, supported, hdr, hdrPolicy: hdr ? getHdrPreviewPolicy() : null,
+  return { matrix, fullRange, primaries, transfer, supported, hdr, hdrPolicy: hdr ? preview : null,
     provenance: Object.fromEntries(['matrix','fullRange','primaries','transfer'].map(k => [k, c[k as keyof ColorInfo] == null ? 'fallback' : 'resource'])),
     target: 'srgb', sdrTransfer: 'display-referred-srgb-like', chromaSampling: 'bilinear-sited' };
 }

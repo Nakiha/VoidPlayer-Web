@@ -17,8 +17,8 @@ try {
     const result = await page.evaluate(async () => {
       const gpu=await import('/src/presentation/webgpu-presenter.ts');
       const {paintFrame,captureFrame,setPresentationGeometry,disposePresentation,redrawPresentationChannel}=await import('/src/presentation/presenter.ts');
-      const {setPresentationChannel}=await import('/src/presentation/presentation-channel.ts');
-      const {setColorMode}=await import('/src/media/policy/color-mode.ts');setColorMode('reference');
+      const { defaultPresentationSettings } = await import('/src/presentation/presentation-channel.ts');
+      const settings = { ...defaultPresentationSettings(), colorMode: 'reference' };
       const {rgbaDescription}=await import('/shared/media/frame-description.ts');
       const {sampleDescription}=await import('/src/media/decoding/frame-resource.ts');
       const {VideoSample}=await import('/node_modules/mediabunny/dist/modules/src/index.js');
@@ -33,7 +33,7 @@ try {
         if(this===source&&type==='2d')sourceDraws++;
         return getContext.call(this,type,...args);
       };
-      await gpu.initializeGpuPresentation([source]);
+      await gpu.initializeGpuPresentation([source], settings);
       setPresentationGeometry(source,geometry);
       const read=()=>[...captureFrame(source).getContext('2d').getImageData(0,0,source.width,source.height).data];
       const delta=(a,b)=>Math.max(...a.map((v,i)=>Math.abs(v-b[i])));
@@ -65,7 +65,7 @@ try {
       cases.push({ownership:true,max:delta(read(),expected)});
       const commit=frame.presentedCommit;
       for(const channel of ['y','u','v','rgb']){
-        setPresentationChannel(channel);redrawPresentationChannel();
+        settings.channel = channel;redrawPresentationChannel();
         cases.push({channel,max:delta(read(),yuvToRgba(owned.description,owned.pixels,channel))});
         if(frame.presentedCommit!==commit)throw Error('Channel redraw changed frame identity');
       }
@@ -119,7 +119,7 @@ try {
       for(const [label,api] of [['missing-api',undefined],['missing-adapter',{requestAdapter:async()=>null}],
         ['device-failure',{requestAdapter:async()=>({requestDevice:async()=>{throw Error('Injected device failure');}})}],['missing-context',nativeGpu]]){
         denyContext=label==='missing-context';Object.defineProperty(navigator,'gpu',{value:api,configurable:true});
-        let failed=false;try{await gpu.initializeGpuPresentation([source]);}catch(error){failed=/WebGPU/.test(error.message);}
+        let failed=false;try{await gpu.initializeGpuPresentation([source], settings);}catch(error){failed=/WebGPU/.test(error.message);}
         unavailable.push({label,failed});
         try{paintFrame(source,rgba(colors));}catch{paintRejected=true;}
         try{captureFrame(source);}catch{captureRejected=true;}
@@ -164,7 +164,8 @@ try {
     `}));
     await recovery.goto(`http://127.0.0.1:${server.httpServer.address().port}/gpu-recovery-test`);
     await recovery.evaluate(async () => {
-      const { setColorMode } = await import('/src/media/policy/color-mode.ts');setColorMode('reference');
+      const { defaultPresentationSettings } = await import('/src/presentation/presentation-channel.ts');
+      const settings = { ...defaultPresentationSettings(), colorMode: 'reference' };
       const gpu = await import('/src/presentation/webgpu-presenter.ts');
       const presenter = await import('/src/presentation/presenter.ts');
       const { yuvFixture } = await import('/test/helpers/yuv-fixture.ts');
@@ -174,9 +175,9 @@ try {
       const resources=new SessionResources();let notices=0;
       presenter.bindPresentationResources(source,resources,()=>{notices++;});
       const geometry={width:100,height:60,imageWidth:100,imageHeight:60,zoom:1,offsetX:0,offsetY:0,dpr:1};
-      await gpu.initializeGpuPresentation([source]);presenter.setPresentationGeometry(source,geometry);presenter.paintFrame(source,frame);
+      await gpu.initializeGpuPresentation([source], settings);presenter.setPresentationGeometry(source,geometry);presenter.paintFrame(source,frame);
       const read=()=>[...presenter.captureFrame(source).getContext('2d').getImageData(0,0,5,3).data];
-      window.recoveryTest={gpu,presenter,source,resources,frame,expected:read(),read,notices:()=>notices};
+      window.recoveryTest={gpu,settings,presenter,source,resources,frame,expected:read(),read,notices:()=>notices};
       f.pixels.fill(0);window.testDevices[0].lose();
     });
     await recovery.waitForFunction(() => window.releaseGpu && document.getElementById('source').dataset.presentationRecovery === 'recovering');
@@ -196,12 +197,12 @@ try {
     assert.equal(await recovery.evaluate(()=>{try{window.recoveryTest.read();return false;}catch{return true;}}),true);
     await recovery.evaluate(async () => {
       window.deadNextDevice=true;let rejected=false;
-      try{await window.recoveryTest.gpu.initializeGpuPresentation([window.recoveryTest.source]);}catch{rejected=true;}
+      try{await window.recoveryTest.gpu.initializeGpuPresentation([window.recoveryTest.source], window.recoveryTest.settings);}catch{rejected=true;}
       if(!rejected)throw Error('Already-lost initialization succeeded');
     });
     await recovery.evaluate(() => {
       window.holdNextGpu=true;window.releaseGpu=null;
-      window.lateInitialization=window.recoveryTest.gpu.initializeGpuPresentation([window.recoveryTest.source]);
+      window.lateInitialization=window.recoveryTest.gpu.initializeGpuPresentation([window.recoveryTest.source], window.recoveryTest.settings);
     });
     await recovery.waitForFunction(()=>window.releaseGpu);
     const remaining = await recovery.evaluate(() => {

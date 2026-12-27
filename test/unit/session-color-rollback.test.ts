@@ -1,9 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ReviewSession } from '../../src/session.ts';
-import { getColorMode, getReferenceDecode, setColorMode, setReferenceDecode } from '../../src/media/policy/color-mode.ts';
+import { SessionConfiguration } from '../../src/session/configuration.ts';
 import { type ColorMode, type ReferenceDecode } from '../../shared/color/decode-policy-types.ts';
-import { getPresentationChannel, setPresentationChannel } from '../../src/presentation/presentation-channel.ts';
 import { rgbaDescription } from '../../shared/media/frame-description.ts';
 import { getLogEvents } from '../../src/logging/log.ts';
 import type { DecodedFrame, MediaSource } from '../../src/media/contract.ts';
@@ -41,13 +40,13 @@ function fixture(name: string) {
   };
   return { source, frame, calls, get mode() { return mode; }, get disposed() { return disposed; }, get closed() { return closed; } };
 }
-async function sessionTest(work: (session: ReviewSession, drawn: Array<{ slot: string; ptsUs: number }>) => Promise<void>) {
-  const previousMode = getColorMode(), previousDecode = getReferenceDecode();
-  setColorMode('browser'); setReferenceDecode(initialDecode);
+async function sessionTest(work: (session: ReviewSession, drawn: Array<{ slot: string; ptsUs: number }>,
+  configuration: SessionConfiguration) => Promise<void>) {
+  const configuration = new SessionConfiguration({ colorMode: 'browser', referenceDecode: initialDecode });
   const drawn: Array<{ slot: string; ptsUs: number }> = [];
-  const session = new ReviewSession((slot, frame) => drawn.push({ slot, ptsUs: frame.ptsUs }));
-  try { await work(session, drawn); }
-  finally { await session.dispose(); setColorMode(previousMode); setReferenceDecode(previousDecode); }
+  const session = new ReviewSession((slot, frame) => drawn.push({ slot, ptsUs: frame.ptsUs }), undefined, configuration);
+  try { await work(session, drawn, configuration); }
+  finally { await session.dispose(); }
 }
 
 for (const reconfigurable of [true, false]) test(`failed ${reconfigurable ? 'in-place' : 'reopened'} tracks do not block healthy color/decode changes or lose failure/annotation anchors`, async () => {
@@ -277,9 +276,9 @@ test('workspace rollback redraw failure aggregates the import error and isolates
 });
 
 test('ordinary workspace import failure restores old frames, marks, offsets and presentation channel', async () => {
-  await sessionTest(async session => {
-    const source = fixture('restore-healthy'), previousChannel = getPresentationChannel();
-    setPresentationChannel('y');
+  await sessionTest(async (session, _drawn, configuration) => {
+    const source = fixture('restore-healthy');
+    configuration.setChannel('y');
     await session.load('A', async () => source.source); await session.seek(40000);
     session.addMark({ slot: 'A', text: 'ordinary rollback' });
     const before = session.getState(), workspace = session.exportWorkspace('http://localhost/');
@@ -288,8 +287,7 @@ test('ordinary workspace import failure restores old frames, marks, offsets and 
     const original = new Error('ordinary import failure');
     await assert.rejects(session.restoreWorkspace(workspace, async () => { throw original; }), error => error === original);
     const after = session.getState();
-    assert.equal(calls, 2); assert.equal(source.disposed, 0); assert.equal(getPresentationChannel(), 'y');
-    setPresentationChannel(previousChannel);
+    assert.equal(calls, 2); assert.equal(source.disposed, 0); assert.equal(configuration.channel, 'y');
     assert.deepEqual(after.tracks, before.tracks); assert.deepEqual(after.marks, before.marks);
     assert.equal(after.positionUs, before.positionUs); assert.equal(after.colorMode, before.colorMode);
     assert.equal(after.resources.totalBytes, 0);
@@ -459,14 +457,14 @@ for(const replacement of [false,true])test(`workspace configuration rollback fen
   await session.load('A',async()=>fixture('original').source);
   const document=session.exportWorkspace('http://localhost/');document.comparison!.colorMode='reference';
   const entered=deferred<void>(),gate=deferred<void>();let opens=0,received:unknown;
-  session.onColorModeChange=async()=>{if(getColorMode()==='reference'){entered.resolve();await gate.promise;}};
+  session.onColorModeChange=async()=>{if(session.getState().colorMode==='reference'){entered.resolve();await gate.promise;}};
   const restoring=session.restoreWorkspace(document,async()=>fixture('workspace').source),old=assert.rejects(restoring,{name:'AbortError'});
   await entered.promise;
   const load=session.load('B',async(_signal,_progress,configuration)=>{opens++;received=configuration;return fixture('new').source;}),cancelled=replacement?assert.rejects(load,{name:'AbortError'}):undefined;
   const latest=replacement?session.load('B',async(_signal,_progress,configuration)=>{opens++;received=configuration;return fixture('latest').source;}):load;
   await turn();assert.equal(opens,0,'new source cannot consume temporary workspace comparison conditions');
   gate.resolve();await old;await cancelled;await latest;
-  assert.equal(opens,1);assert.equal(getColorMode(),'browser');assert.equal((received as any).colorMode,'browser');assert.ok(Object.isFrozen((received as any).referenceDecode));
+  assert.equal(opens,1);assert.equal(session.getState().colorMode,'browser');assert.equal((received as any).colorMode,'browser');assert.ok(Object.isFrozen((received as any).referenceDecode));
   assert.deepEqual(session.getState().tracks.map(t=>t.name),['original',replacement?'latest':'new']);
  });
 });
@@ -478,7 +476,7 @@ test('new load also waits for a failed restore presentation rollback before open
   session.onColorModeChange=async()=>{if(++calls===1)throw Error('presentation prepare rejected');entered.resolve();await gate.promise;};
   const restoring=session.restoreWorkspace(document,async()=>fixture('workspace').source),rejected=assert.rejects(restoring,/presentation prepare rejected/);
   await entered.promise;const load=session.load('B',async(_signal,_progress,configuration)=>{opened=true;assert.equal(configuration.colorMode,'browser');return fixture('new').source;});
-  await turn();assert.equal(opened,false);gate.resolve();await rejected;await load;assert.equal(opened,true);assert.equal(getColorMode(),'browser');
+  await turn();assert.equal(opened,false);gate.resolve();await rejected;await load;assert.equal(opened,true);assert.equal(session.getState().colorMode,'browser');
  });
 });
 
@@ -487,7 +485,7 @@ for(const command of ['decode','output','same-restore-mode'] as const)test(`expl
   await session.load('A',async()=>fixture('retained').source);
   const before=session.getState(),document=session.exportWorkspace('http://localhost/');document.comparison!.colorMode='reference';document.comparison!.referenceDecode={decoder:'software',depth:4};
   const entered=deferred<void>(),gate=deferred<void>();
-  session.onColorModeChange=async()=>{if(getColorMode()==='reference'){entered.resolve();await gate.promise;}};
+  session.onColorModeChange=async()=>{if(session.getState().colorMode==='reference'){entered.resolve();await gate.promise;}};
   const restoring=session.restoreWorkspace(document,async()=>fixture('workspace').source),cancelled=assert.rejects(restoring,{name:'AbortError'});
   await entered.promise;
   const changed=command==='decode'?session.setReferenceDecode({decoder:'software',depth:8}):command==='output'?session.setColorOutput({...before.colorOutput,hdrWhiteNits:250}):session.setColorMode('reference');

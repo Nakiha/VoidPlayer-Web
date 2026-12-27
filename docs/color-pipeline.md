@@ -130,11 +130,17 @@ Cb/Cr=(code−128×scale)/(224×scale)；full Y=code/max，Cb/Cr=(code−128×sc
 色度在 range/matrix 转换之前按实际资源的 AVChromaLocation 做双线性重建，单个高位深码值先完整读取，再插值，不对拆开的高低字节插值。支持 left/center/top-left/top/bottom-left/bottom；未给出位置时明确采用 center，不能从浏览器品牌推断。边界钳制到有效平面，忽略行尾 padding。WebGPU 与 CPU 参考/缩略图使用相同坐标规则；亮度和最终放大仍取最近源像素。位置依据 [FFmpeg AVChromaLocation](https://ffmpeg.org/doxygen/7.1/pixdesc_8h.html)。浏览器导入可能采用不同位置或滤波，因此托管路径仍可能不同。
 CPU 测试固定黑白端点、独立饱和色向量；GPU 与 CPU 误差预算为每通道最多 1 个 8-bit 码值。
 
+## 会话与显示设置
+
+每个 `ReviewSession` 持有独立的 `SessionConfiguration`。启动时读取一次用户偏好，系统文件打开与主界面共用这份初值。打开片源前固定解码条件，切换模式前复制并冻结参数，失败后仅恢复该会话的旧值。审阅导出也读取该会话的快照。已保存的偏好只影响后续启动。
+
+页面通过组合入口把同一份配置传给 WebGPU 呈现器。一次重建的所有画布使用一致的显示目标和 HDR 预览参数，设备恢复沿用该页配置。共享层的色彩函数接受显式策略，独立缩略图继续使用固定的默认 SDR 配方。当前页面仍只有一组呈现画布。
+
 ## YUV 通道隔离查看（诊断视图，非色彩转换）
 
 顶栏“像素尺寸模式”右侧的 YUV 通道下拉栏在 `rgb` / `y` / `u` / `v` 之间切换，
 状态保存在 viewport 快照（`Viewport.channel`，工作区/ Agent `setViewport` 共用），
-上屏层经 `presentation-channel.ts` 全局读取，切换的是同一帧的显示方式，
+上屏层从绑定的会话设置实时读取通道，切换的是同一帧的显示方式，
 不改源标签（`sourceColor`）、资源描述（`FrameDescription.color`）或 resolved plan，
 不按片源堆叠修正。
 

@@ -1892,8 +1892,7 @@ try {
   await check('GPU startup shares programs and reuses unchanged workspace presentation safely', async page => {
     const entry = path.join(temporary, 'gpu-startup.ts');
     await writeFile(entry, `export {initializeGpuPresentation,refreshGpuColorMode,disposeGpuPresentation,keepNativeGpuResource} from ${JSON.stringify(path.join(root, 'src/presentation/webgpu-presenter.ts'))};
-      export {setColorMode} from ${JSON.stringify(path.join(root, 'src/media/policy/color-mode.ts'))};
-      export {getColorOutput,setColorOutput} from ${JSON.stringify(path.join(root, 'shared/color/color-output.ts'))};
+      export {defaultPresentationSettings} from ${JSON.stringify(path.join(root, 'src/presentation/presentation-channel.ts'))};
       export {createExternalSurface} from ${JSON.stringify(path.join(root, 'src/presentation/webgpu-color-surface.mjs'))};`);
     const fixture = await buildFixture({ configFile:false, logLevel:'silent', build:{ write:false, minify:false,
       lib:{ entry, formats:['iife'], name:'GpuStartupFixture' }, rolldownOptions:{output:{codeSplitting:false}} } });
@@ -1901,7 +1900,7 @@ try {
     await page.route('**/gpu-startup-fixture', route => route.fulfill({ contentType:'text/html', body:'<!doctype html><body></body>' }));
     await page.goto(`${base}/gpu-startup-fixture`); await page.addScriptTag({ content:script });
     const result = await page.evaluate(async () => {
-      const {initializeGpuPresentation,refreshGpuColorMode,disposeGpuPresentation,keepNativeGpuResource,setColorMode,getColorOutput,setColorOutput,createExternalSurface} = GpuStartupFixture;
+      const {initializeGpuPresentation,refreshGpuColorMode,disposeGpuPresentation,keepNativeGpuResource,defaultPresentationSettings,createExternalSurface} = GpuStartupFixture;
       const stats = { devices:0, pipelines:0 }, devices = [];
       const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
       let blockNext;
@@ -1928,12 +1927,12 @@ try {
       const assert = (condition, message) => { if (!condition) throw Error(message); };
       const nodes = () => [...document.querySelectorAll('.frame-presentation')];
       try {
-        setColorMode('reference');
-        await initializeGpuPresentation(sources);
+        const settings = { ...defaultPresentationSettings(), colorMode: 'reference' };
+        await initializeGpuPresentation(sources, settings);
         assert(stats.devices===1 && stats.pipelines===6, 'eight SDR surfaces share one native/YUV program set');
         const before = nodes(); await refreshGpuColorMode();
         assert(stats.devices===1 && nodes().every((node,i)=>node===before[i]), 'unchanged restoration retains the device and canvases');
-        const output = getColorOutput(); setColorOutput({...output,hdrWhiteNits:250}); await refreshGpuColorMode();
+        const output = settings.colorOutput; settings.colorOutput = {...output, hdrWhiteNits: 250}; await refreshGpuColorMode();
         assert(stats.devices===2 && nodes().every(node=>!before.includes(node)), 'changed output rebuilds presentation');
         devices.at(-1).lose(); await until(()=>stats.devices===3 && nodes().length===8 && keepNativeGpuResource());
         devices.at(-1).lose(); await new Promise(r=>setTimeout(r,10));
@@ -1941,13 +1940,13 @@ try {
         await refreshGpuColorMode(); assert(stats.devices===4, 'an explicit refresh cannot reuse a lost device');
         disposeGpuPresentation();
         let gate = deferred(); blockNext=gate;
-        const startup = initializeGpuPresentation(sources); await until(()=>stats.devices===5);
+        const startup = initializeGpuPresentation(sources, settings); await until(()=>stats.devices===5);
         const joined = refreshGpuColorMode(); gate.resolve(); await Promise.all([startup,joined]);
         assert(stats.devices===5 && nodes().length===8, 'same-configuration restore joins the in-flight startup');
         disposeGpuPresentation(); gate=deferred(); blockNext=gate;
-        const stale = initializeGpuPresentation(sources); await until(()=>stats.devices===6);
+        const stale = initializeGpuPresentation(sources, settings); await until(()=>stats.devices===6);
         const staleCanvas=nodes()[0];
-        setColorOutput({...output,hdrWhiteNits:300}); await refreshGpuColorMode(); const current=nodes().filter(node=>node!==staleCanvas);
+        settings.colorOutput = {...output, hdrWhiteNits: 300}; await refreshGpuColorMode(); const current=nodes().filter(node=>node!==staleCanvas);
         gate.resolve(); await stale;
         assert(stats.devices===7 && nodes().length===8 && nodes().every((node,i)=>node===current[i]), 'late startup cannot overwrite a newer output configuration');
         const borrowed = makeDevice(); borrowed.fail=true;

@@ -1,4 +1,4 @@
-import {SessionConfiguration} from './session/configuration.ts';
+import { captureConfiguration, SessionConfiguration } from './session/configuration.ts';
 import type { PresentedFrameToken } from '../shared/analysis/bitstream/contract.ts';
 import type { BitstreamAnalysisService, DeepAnalysisState } from './analysis/bitstream/service.ts';
 import { AnalysisFailure } from '../shared/analysis/bitstream/failure.ts';
@@ -6,13 +6,11 @@ import { BitstreamSessionCoordinator, trackSourceVersion } from './session/bitst
 import { OpportunisticAudio } from './media/audio/opportunistic-audio.ts';
 import { mediaDiagnostic } from '../shared/media/io/media-errors.ts';
 import type { MediaDiagnostic } from '../shared/media/io/media-errors.ts';
-import { getPresentationChannel, setPresentationChannel } from './presentation/presentation-channel.ts';
 import { SessionResources } from './session/resources.ts';
 import { schedulePresentationTick } from './presentation/presentation-tick.ts';
-import { getColorMode, getReferenceDecode } from './media/policy/color-mode.ts';
 import { wasmThreadMode } from './media/policy/wasm-threads.ts';
 import { type ReferenceDecode, type ColorMode, type DecodeConfiguration } from '../shared/color/decode-policy-types.ts';
-import { getColorOutput, defaultColorOutput } from '../shared/color/color-output.ts';
+import { defaultColorOutput } from '../shared/color/color-output.ts';
 import type { ColorOutput } from '../shared/color/color-output.ts';
 import type { AnnotationDocument } from '../shared/review/annotation-record.ts';
 import { recordPresentedFrame, updateMediaInfo } from './media/state.ts';
@@ -26,7 +24,7 @@ import { Viewport } from '../shared/presentation/viewport.ts';
 import { SLOTS } from '../shared/review/model.ts';
 import { SessionAnnotations } from './session/annotations.ts';
 import { getTrackAnalysisCapabilities, locateTrackAnalysisSample, queryTrackAnalysis, rankTrackAnalysisFrame, resolveTrackAnalysisSeek } from './session/metadata-analysis.ts';
-import { currentColorEvidence, currentComparisonConditions, isSameColorConfiguration, persistColorConfiguration, validateColorTransition } from './session/color.ts';
+import { currentColorEvidence, currentComparisonConditions, isSameColorConfiguration, persistColorConfiguration } from './session/color.ts';
 import { offerSessionThumbnail } from './session/thumbnail.ts';
 import { decoderPressureKind, type DecoderPressure, FrameQueue, PlaybackMeasurements, PlaybackStarvationMonitor, VvcGrowthPolicy, vvcInputLimited } from './session/playback.ts';
 import { planBackwardStep, planForwardStep, slotValue, timeUs } from '../shared/review/model.ts';
@@ -100,15 +98,19 @@ export class ReviewSession {
     return source;
   }
   private openers=new WeakMap<MediaSource,SourceOpener>();
-  private configuration=new SessionConfiguration();
+  private readonly configuration: SessionConfiguration;
   private changingColor=false;
   onColorModeChange?:()=>Promise<void>;
   async setReferenceDecode(options:ReferenceDecode){const base=this.configuration.defaults();return this.setColorMode(base.colorMode??'reference',options,base.colorOutput);}
   async setColorOutput(options:ColorOutput){const base=this.configuration.defaults();return this.setColorMode(base.colorMode??'browser',base.referenceDecode,options);}
   async refreshColorOutput(){const base=this.configuration.defaults();return this.setColorMode(base.colorMode??'browser',base.referenceDecode,base.colorOutput,true);}
   async setColorMode(mode:ColorMode,decode:ReferenceDecode=this.configuration.defaults().referenceDecode,output:ColorOutput=this.configuration.defaults().colorOutput,force=false){
-    validateColorTransition(mode, decode, output, this.changingColor);
-    if (!force && !this.configuration.pending && isSameColorConfiguration(mode, decode, output)) return this.getState();
+    if (mode !== 'reference' && mode !== 'browser') throw new Error('未知色彩模式。');
+    if (this.changingColor) throw new Error('正在切换色彩模式。');
+    const requested = captureConfiguration({ colorMode: mode, referenceDecode: decode, colorOutput: output });
+    decode = requested.referenceDecode;
+    output = requested.colorOutput;
+    if (!force && !this.configuration.pending && isSameColorConfiguration(this.configuration.snapshot(), requested)) return this.getState();
     ++this.analysisIntentSeq;
     this.changingColor=true;
     try{await this.run('color-mode',{mode},(current, signal)=>this.configuration.run(async previousConfiguration=>{
@@ -124,7 +126,7 @@ export class ReviewSession {
         // Buffered frames belong to the old decoder/presentation contract, including
         // when an in-place reconfiguration later has to roll back.
         this.releaseReaders('color-mode', entries.map(([, track]) => track.source));
-        this.configuration.apply({colorMode:mode,referenceDecode:decode,colorOutput:output});
+        this.configuration.apply(requested);
         for(const [slot,track] of entries){
           const reusesSession=!!track.source.reconfigureColorMode;
           let source:MediaSource;
@@ -171,7 +173,7 @@ export class ReviewSession {
   /** Restore presentation independently per retained track; cancellation never commits a late frame. */
   private async rollbackPresentation(entries: [Slot, Track][], current: () => boolean, signal: AbortSignal,
     error: unknown, label: string, restoreSources: { slot: Slot; track: Track }[] = []) {
-    const previous = getColorMode(), previousDecode = getReferenceDecode();
+    const { colorMode: previous, referenceDecode: previousDecode } = this.configuration.snapshot();
     this.releaseReaders('rollback', entries.map(([, track]) => track.source));
     const rollbackErrors: Error[] = [];
     const isolate = (slot: Slot, track: Track, phase: 'source' | 'presentation' | 'redraw', cause: unknown) => {
@@ -295,7 +297,8 @@ export class ReviewSession {
     return this.bitstream.run(slot, signal, initial, run, intent, streamTarget);
   }
   private readonly presentationReady?: Promise<void>;
-  constructor(draw: (slot: Slot, frame: DecodedFrame) => void, presentationReady?: Promise<void>) {
+  constructor(draw: (slot: Slot, frame: DecodedFrame) => void, presentationReady?: Promise<void>, configuration = new SessionConfiguration()) {
+    this.configuration = configuration;
     this.presentationReady = presentationReady;
     this.draw=(slot,frame)=>{
       draw(slot,frame);
@@ -448,7 +451,8 @@ export class ReviewSession {
       mediaLoad: this.mediaLoad,
       playback: this.measurements?.snapshot() ?? null,
       resources: this.resources.snapshot(),
-      frameEvidence: 'decoded-and-drawn-to-canvas', audio: this.audioSlot ? 'opportunistic' : 'muted', audioSlot: this.audioSlot, audioStatus: this.audioOutput.status, audioPacketsPlayed: this.audioOutput.playedPackets, color: currentColorEvidence(),colorMode:getColorMode(),referenceDecode:getReferenceDecode(),colorOutput:getColorOutput(),
+      frameEvidence: 'decoded-and-drawn-to-canvas', audio: this.audioSlot ? 'opportunistic' : 'muted', audioSlot: this.audioSlot, audioStatus: this.audioOutput.status, audioPacketsPlayed: this.audioOutput.playedPackets,
+      color: currentColorEvidence(this.configuration.snapshot()), ...this.configuration.snapshot(),
       tracks: this.order.flatMap(slot => { const t = this.tracks.get(slot); return t ? [{ slot, ...t.source.info, frame: t.frame, visible: t.visible !== false, offsetUs:t.offsetUs, failure:t.failure,syncState:t.syncState, sourceGen:t.sourceGen }] : []; }),
     });
   }
@@ -1272,12 +1276,12 @@ export class ReviewSession {
       const current = () => sessionCurrent() && !signal.aborted;
       signal.throwIfAborted();
       const next = new Map<Slot, Track>(); let committed = false;
-      const previousChannel = getPresentationChannel();
+      const previousChannel = this.configuration.channel;
       const retained = [...this.tracks].filter(([, track]) => !track.failure);
       const selected = new Map<Slot, DecodedFrame>();
       try {
         if (document.comparison) this.configuration.apply({colorMode:document.comparison.colorMode,referenceDecode:document.comparison.referenceDecode,colorOutput:document.comparison.version===2?document.comparison.colorOutput:defaultColorOutput()});
-        setPresentationChannel(document.viewport.channel ?? 'rgb');
+        this.configuration.setChannel(document.viewport.channel ?? 'rgb');
         if (progressive) {
           // Publish the document without inventing tracks for unopened sources.
           this.catalog = new Map(document.media.map(info => [info.id, info]));
@@ -1361,7 +1365,7 @@ export class ReviewSession {
         }, selected, undefined, signal);
       } catch (error) {
         if (progressive) throw error; // Successfully presented peers remain usable after cancellation.
-        this.configuration.apply(previousConfiguration);setPresentationChannel(previousChannel);
+        this.configuration.apply(previousConfiguration);this.configuration.setChannel(previousChannel);
         const rollbackErrors = await this.rollbackPresentation(retained, current, signal, error, '工作区');
         if (rollbackErrors.length && !(error instanceof Error && error.name === 'AbortError'))
           throw new AggregateError([error, ...rollbackErrors], `${errorText(error)}；${rollbackErrors.map(errorText).join('；')}`);
@@ -1374,12 +1378,12 @@ export class ReviewSession {
     return this.getState();
   }
   private comparisonConditions(): ComparisonConditions {
-    return currentComparisonConditions();
+    return currentComparisonConditions(this.configuration.snapshot());
   }
   exportReview() {
     return structuredClone({ schema: 'voidplayer-web-review', version: 1, generatedAt: new Date().toISOString(),
       mediaIdentity: 'session-uuid-and-file-metadata-not-content-hash',
-      frameEvidence: 'decoded-and-drawn-to-canvas', color: currentColorEvidence(),
+      frameEvidence: 'decoded-and-drawn-to-canvas', color: currentColorEvidence(this.configuration.snapshot()),
       comparison: this.comparisonConditions(), comparisonScope: 'export-time', markComparisonConditions: 'not-recorded',
       alignment: [...this.tracks].map(([slot,t])=>({slot,mediaId:t.source.info.id,offsetUs:t.offsetUs})),
       timeMapping:'sessionUs = normalizedMediaUs + offsetUs; source PTS retained separately',

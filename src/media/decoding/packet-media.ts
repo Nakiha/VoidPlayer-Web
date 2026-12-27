@@ -22,7 +22,6 @@ import type { PacketInput } from '../../../shared/media/containers/flv-demux.ts'
 import type { PreparedFlv } from './flv-engine.ts';
 import type { PacketFrame } from './flv-decoder.ts';
 import { contextLog } from '../../logging/log.ts';
-import { getColorMode } from '../policy/color-mode.ts';
 import type { ColorMode, ReferenceDecode } from '../../../shared/color/decode-policy-types.ts';
 import { hdrTransfer } from '../../../shared/color/hdr-policy.ts';
 import { resolveYuvColor } from '../../../shared/color/yuv-color.ts';
@@ -117,7 +116,7 @@ export async function openPacketMedia(container: 'flv' | 'mp4' | JsPacketFormat,
     const info: MediaInfo = { id: jsPackets?deps.sourceVersion!:randomUUID(), name: meta.name, size: meta.size, lastModified: meta.lastModified,
       indexState: 'complete', indexKind: (container==='ts'||container==='matroska')?'packet-locators':'packet-offsets', seekStrategy: 'packet-anchor',
       ...details, ...(init.decoder === 'ffmpeg-wasm' ? { coreVariant: fallbackCoreVariant(selected) } : {}) };
-    let presentationMode: ColorMode = deps.rawNative ? 'reference' : deps.nativeColorMode ?? (getColorMode() === 'reference' ? 'reference' : 'browser');
+    let presentationMode: ColorMode = deps.rawNative ? 'reference' : deps.nativeColorMode ?? 'browser';
     let nativeWitnessReadback = false;
     let verifiedNativeYuv: MediaSource | undefined;
     let activateVerifiedNativeYuv = (_adapter: MediaSource) => {};
@@ -203,7 +202,7 @@ export async function openPacketMedia(container: 'flv' | 'mp4' | JsPacketFormat,
         close() { if (closed) return; closed = true; sample?.close(); if (!disposed && pixels) spare = pixels.buffer as ArrayBuffer; },
       } satisfies DecodedFrame);
       const rawForWitness = nativeWitnessReadback || verifiedNativeYuv !== undefined;
-      const decoded = rawForWitness || presentationMode === 'browser' ? rawFrame : await prepareYuvFrame(rawFrame, yuvPool, deps.preserveNativeSample);
+      const decoded = rawForWitness || presentationMode === 'browser' ? rawFrame : await prepareYuvFrame(rawFrame, yuvPool, deps.preserveNativeSample, presentationMode);
       if (disposed) { decoded.close(); throw new Error('媒体已释放。'); }
       if (!rawForWitness && presentationMode === 'reference' && (decoded.kind !== 'yuv' || !resolveYuvColor(decoded.description).supported)) {
         const hdr = isHdrTransfer(decoded.description.color.transfer) || isHdrTransfer(info.color?.transfer);

@@ -1,6 +1,6 @@
 // Browser color mode two-path on-screen check (Windows Chrome/Edge).
 // Native video-sample (browser-managed) vs real WASM yuv (profile-approximated)
-// painted through the production presenter with getColorMode()==='browser'.
+// painted through the production presenter with the session's browser color profile.
 // WASM raw bytes are verified against FFmpeg CLI reference, so a remaining RGB
 // gap isolates the yuv2rgb/browser-texture presentation difference, not decode.
 import assert from 'node:assert/strict';
@@ -123,15 +123,15 @@ try {
       });
       await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/browser-match`);
       entry.environment = await page.evaluate(async () => {
-        const { setColorMode, getColorMode } = await import('/src/media/policy/color-mode.ts');
-        setColorMode('browser');
+        const { defaultPresentationSettings } = await import('/src/presentation/presentation-channel.ts');
+        const settings = { ...defaultPresentationSettings(), colorMode: 'browser' };
         const { initializeGpuPresentation } = await import('/src/presentation/webgpu-presenter.ts');
-        await initializeGpuPresentation([...document.querySelectorAll('canvas')]);
+        await initializeGpuPresentation([...document.querySelectorAll('canvas')], settings);
         const { detectGpuProfile } = await import('/src/presentation/webgpu-calibration.ts');
         const profile = await detectGpuProfile().catch(() => null);
         const adapter = await navigator.gpu?.requestAdapter(), info = adapter?.info;
         const { buildInfo } = await import('/src/build-info.ts');
-        return { buildInfo, colorMode: getColorMode(), profile,
+        return { buildInfo, colorMode: settings.colorMode, profile,
           crossOriginIsolated, active: document.querySelectorAll('.frame-presentation').length === 2,
           userAgent: navigator.userAgent,
           adapter: info ? { vendor: info.vendor, architecture: info.architecture, device: info.device, description: info.description, isFallbackAdapter: info.isFallbackAdapter } : null };
@@ -151,7 +151,7 @@ try {
             const native = await openMedia(file, async () => {
               const { readLogs } = await import('/src/logging/log.ts');
               throw new Error(`Native decoder unavailable: ${JSON.stringify((await readLogs({ limit: 10 })).events)}`);
-            });
+            }, undefined, undefined, { colorMode: 'browser', referenceDecode: { decoder: 'hardware', depth: 2 } });
             if (native.info.decoder !== 'webcodecs') {
               const decoder = native.info.decoder;
               native.dispose();

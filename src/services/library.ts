@@ -31,6 +31,7 @@ export function mediaUrl(id: string, version?: string): string {
 }
 
 export async function openLibraryItem(entry: LibraryEntry, onProgress?: MediaOpenProgress, signal?: AbortSignal, configuration:DecodeConfiguration=captureDecodeConfiguration()): Promise<MediaSource> {
+  configuration = captureDecodeConfiguration(configuration);
   if (entry.state && entry.state !== 'ready') throw new Error(entry.state === 'pending' ? '片源仍在写入，请稍后重试。' : '片源已从媒体库移除。');
   contextLog().info('media', '从媒体库载入', { id: entry.id, name: entry.name, root: entry.root, size: entry.size });
   if(!entry.version){const current=await fetchLibraryItem(entry.id,signal);if(!current?.version)throw new Error('媒体库片源版本不可用。');entry=current;}

@@ -81,17 +81,16 @@ try {
       }
       let extended;
       if(requireWebGpu){
-        const {setColorOutput,defaultColorOutput}=await import('/shared/color/color-output.ts');
+        const {defaultColorOutput}=await import('/shared/color/color-output.ts');
         const {createExternalSurface}=await import('/src/presentation/webgpu-color-surface.mjs');
         const {yuvFixture}=await import('/test/helpers/yuv-fixture.ts');
         const {yuvToRgba}=await import('/shared/color/yuv-color.ts');
-        const {setColorMode,getColorMode}=await import('/src/media/policy/color-mode.ts');const previousMode=getColorMode();setColorMode('reference');
         const original=window.matchMedia;
         // Simulates capability only to exercise the extended canvas. These
         // readbacks do not certify the physical HDR display or measured nits.
         window.matchMedia=query=>query==='(dynamic-range: high)'?{matches:true}:original.call(window,query);
-        setColorOutput({...defaultColorOutput(),target:'hdr'});
-        const canvas=document.createElement('canvas');const surface=await createExternalSurface(canvas,undefined,'planes');
+        const settings = { colorMode: 'reference', channel: 'rgb', colorOutput: { ...defaultColorOutput(), target: 'hdr' } };
+        const canvas=document.createElement('canvas');const surface=await createExternalSurface(canvas,undefined,'planes', settings);
         try{
           if(surface.outputTarget!=='hdr')throw new Error('Extended canvas configuration unavailable');
           const f=yuvFixture(10,false,false,'bt2020-ncl',2,2);f.description.color.transfer='pq';
@@ -105,7 +104,7 @@ try {
           const captured=capture.getContext('2d').getImageData(0,0,2,2).data;
           const maxCapture=Math.max(...captured.map((v,i)=>Math.abs(v-expected[i])));
           if(maxPreview>1||maxCapture>1)throw new Error('HDR canvas SDR preview/capture differs from shared CPU transform');
-          const peer=await createExternalSurface(document.createElement('canvas'),surface.device,'planes');
+          const peer=await createExternalSurface(document.createElement('canvas'),surface.device,'planes', settings);
           try {
             const peerPixels=f.pixels.slice(),plane=f.description.yuv.planes[0],view=new DataView(peerPixels.buffer);
             for(let y=0;y<2;y++)for(let x=0;x<2;x++)view.setUint16(plane.offset+y*plane.stride+x*2,940,true);
@@ -130,20 +129,20 @@ try {
           finally{native.close();}
           const {renderThumbnailCanvas}=await import('/src/presentation/presenter.ts');const {hdrYuvToRgba}=await import('/shared/color/hdr-color.ts');
           const thumbFrame=yuvFixture(10,false,false,'bt2020-ncl',3,2);thumbFrame.description.color.transfer='pq';
-          setColorOutput({...defaultColorOutput(),target:'hdr',preview:{...HDR_PREVIEW_POLICY,sourcePeakNits:4000}});
+          settings.colorOutput = { ...defaultColorOutput(), target: 'hdr', preview: { ...HDR_PREVIEW_POLICY, sourcePeakNits: 4000 } };
           const thumb=renderThumbnailCanvas({kind:'yuv',...thumbFrame,width:3,height:2},3);
           if(!thumb)throw new Error('Managed HDR thumbnail was skipped');
           const thumbPixels=thumb.canvas.getContext('2d').getImageData(0,0,3,2).data,thumbExpected=hdrYuvToRgba(thumbFrame.description,thumbFrame.pixels);
           extended.thumbnailMax=Math.max(...thumbPixels.map((v,i)=>Math.abs(v-thumbExpected[i])));
           if(extended.thumbnailMax>1)throw new Error('HDR thumbnail must use the fixed default preview recipe');
         }finally{surface.dispose();}
-        setColorMode('browser');const browserSurface=await createExternalSurface(document.createElement('canvas'),undefined,'planes');
+        settings.colorMode = 'browser';const browserSurface=await createExternalSurface(document.createElement('canvas'),undefined,'planes', settings);
         try {
           if(browserSurface.outputTarget!=='hdr')throw Error('Browser color mode preserves the supported extended display target');
-          const copy=await createExternalSurface(document.createElement('canvas'),browserSurface.device,'copy');
+          const copy=await createExternalSurface(document.createElement('canvas'),browserSurface.device,'copy', settings);
           try{if(copy.outputTarget!=='sdr'||copy.outputFallbackReason!=='hdr-copy-mode-unavailable')throw Error('Copy-only resources must retain their explicit SDR fallback');}
           finally{copy.dispose();}
-        } finally{browserSurface.dispose();window.matchMedia=original;setColorOutput(defaultColorOutput());setColorMode(previousMode);}
+        } finally{browserSurface.dispose();window.matchMedia=original;}
       }
       return { vectors: vectors.length, policies: policies.length, gpu, extended };
     }, requireWebGpu);

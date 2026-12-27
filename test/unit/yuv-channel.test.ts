@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { yuvChannelGray, yuvToRgba } from '../../shared/color/yuv-color.ts';
 import { yuvFixture } from '../helpers/yuv-fixture.ts';
 import { Viewport } from '../../shared/presentation/viewport.ts';
-import { getPresentationChannel, setPresentationChannel, presentationChannelCode } from '../../src/presentation/presentation-channel.ts';
+import { SessionConfiguration } from '../../src/session/configuration.ts';
+import { presentationChannelCode } from '../../src/presentation/presentation-channel.ts';
 import type { PresentationChannel } from '../../src/presentation/presentation-channel.ts';
 import { parseWorkspace } from '../../shared/review/workspace-file.ts';
 
@@ -80,12 +81,13 @@ test('viewport channel defaults to rgb, validates and round-trips', () => {
 });
 
 test('presentation channel global validates codes', () => {
-  assert.equal(getPresentationChannel(), 'rgb');
+  const settings = new SessionConfiguration();
+  assert.equal(settings.channel, 'rgb');
   assert.deepEqual((['rgb', 'y', 'u', 'v'] as PresentationChannel[]).map(presentationChannelCode), [0, 1, 2, 3]);
-  setPresentationChannel('y');
-  assert.equal(getPresentationChannel(), 'y');
-  assert.throws(() => setPresentationChannel('alpha' as never));
-  setPresentationChannel('rgb');
+  settings.setChannel('y');
+  assert.equal(settings.channel, 'y');
+  assert.throws(() => settings.setChannel('alpha' as never));
+  settings.setChannel('rgb');
 });
 
 test('legacy workspaces without a channel restore as rgb', () => {

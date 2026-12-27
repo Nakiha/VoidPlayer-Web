@@ -89,7 +89,7 @@ async function openInput(input: RandomAccessInput, meta: MediaMeta, customSoftwa
       const { Input, BlobSource, UrlSource, ALL_FORMATS } = await import('mediabunny');
       loadAborted(signal);
       return openWebCodecsInput(new Input({ source: 'file' in input ? new BlobSource(input.file) : new UrlSource(input.url), formats: ALL_FORMATS }),
-        meta, signal, onProgress, input, reference);
+        meta, signal, onProgress, input, configuration.colorMode);
     };
     const native = async () => {
       nativeOpens++;
@@ -129,11 +129,13 @@ async function openInput(input: RandomAccessInput, meta: MediaMeta, customSoftwa
 export async function openMedia(file: File, openFallback: ((file: File) => Promise<MediaSource>) | undefined = undefined, onProgress?: MediaOpenProgress, signal?: AbortSignal, configuration:DecodeConfiguration=captureDecodeConfiguration()): Promise<MediaSource> {
   loadAborted(signal);
   if (!(file instanceof File) || file.size === 0) throw new MediaOpenError('input', '请选择非空的视频文件。');
+  configuration = captureDecodeConfiguration(configuration);
   return openInput({ file }, file, openFallback ? () => openFallback(file) : undefined, onProgress, signal, configuration);
 }
 
 export async function openMediaFromUrl(url: string, meta: MediaMeta, openFallback: ((url: string, meta: MediaMeta) => Promise<MediaSource>) | undefined = undefined, onProgress?: MediaOpenProgress, signal?: AbortSignal, library?:import('../../shared/media/io/library-reference-types.ts').LibraryIndexReference, configuration:DecodeConfiguration=captureDecodeConfiguration()): Promise<MediaSource> {
   loadAborted(signal);
+  configuration = captureDecodeConfiguration(configuration);
   if (!meta.size) {
     const head = await fetch(url, { method: 'HEAD', signal });
     if (!head.ok) throw new MediaOpenError('input', `读取媒体文件信息失败（${head.status}）。`);
@@ -144,7 +146,7 @@ export async function openMediaFromUrl(url: string, meta: MediaMeta, openFallbac
   return openInput({ url, size: meta.size, ...(library?{library}:{}) }, meta, openFallback ? () => openFallback(url, meta) : undefined, onProgress, signal, configuration);
 }
 
-async function openWebCodecsInput(input: Input, meta: MediaMeta, signal?: AbortSignal, onProgress?: MediaOpenProgress, access?:RandomAccessInput, rawNative=false): Promise<MediaSource> {
+async function openWebCodecsInput(input: Input, meta: MediaMeta, signal?: AbortSignal, onProgress?: MediaOpenProgress, access?: RandomAccessInput, colorMode: DecodeConfiguration['colorMode'] = null): Promise<MediaSource> {
   const detachAbort = onLoadAbort(signal, () => input.dispose());
   let primed: VideoSample | null = null;
   try {
@@ -179,7 +181,7 @@ async function openWebCodecsInput(input: Input, meta: MediaMeta, signal?: AbortS
           || (await track.getCodec()==='hevc'&&await hevcDisplayOrder(reader,configs,()=>onProgress?.('index')))) {
           input.dispose();
           const {openPacketMedia}=await import('./decoding/packet-media.ts');
-          return await openPacketMedia('mp4',access,meta,{signal,onProgress,rawNative});
+          return await openPacketMedia('mp4',access,meta,{ signal, onProgress, rawNative: colorMode === 'reference' });
         }
       } finally{detach();reader.close();}
     }
@@ -229,7 +231,7 @@ async function openWebCodecsInput(input: Input, meta: MediaMeta, signal?: AbortS
       durationUs: Math.round(sample.duration * 1e6),
       close: () => sample.close(),
       };
-      const frame=rawNative?nativeFrame:await prepareYuvFrame(nativeFrame,yuvPool);
+      const frame = colorMode === 'reference' ? nativeFrame : await prepareYuvFrame(nativeFrame, yuvPool, false, colorMode);
       if(disposed) {frame.close(); throw new DOMException("媒体已释放。", "AbortError");}
       return frame;
     };

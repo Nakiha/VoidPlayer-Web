@@ -1,8 +1,8 @@
 import { yuvKernel } from './webgpu-yuv-kernel.mjs';
 import { uploadPixelBuffer } from './pixel-upload.ts';
 import { resolveYuvColor, validateYuv, yuvCoefficients, chromaOffset } from '../../shared/color/yuv-color.ts';
-import { getPresentationChannel, presentationChannelCode } from './presentation-channel.ts';
-import { getColorOutput } from '../../shared/color/color-output.ts';
+import { defaultPresentationSettings, presentationChannelCode } from './presentation-channel.ts';
+import { captureColorOutput } from '../../shared/color/color-output.ts';
 import {hdrDisplayAvailable} from './display-capabilities.ts';
 import { hdrTransfer } from '../../shared/color/hdr-policy.ts';
 import { validateDescription } from '../../shared/media/frame-description.ts';
@@ -18,7 +18,8 @@ function submit(device,token,command){let batch=batches.get(device);if(!batch){b
 function retire(device,frame){if(!frame)return;const batch=batches.get(device);if(batch?.commands.length)batch.closes.push(()=>frame.close());else frame.close();}
 // Native frames use browser external textures; raw WASM planes use the selected
 // resource profile in WGSL. No playback readback; capture is demand-driven.
-export async function createExternalSurface(canvas, sharedDevice, mode = 'external') {
+export async function createExternalSurface(canvas, sharedDevice, mode = 'external', settings = defaultPresentationSettings()) {
+  const output = captureColorOutput(settings.colorOutput);
   if (!navigator.gpu) throw new Error('WebGPU unavailable');
   const adapter = sharedDevice ? null : await navigator.gpu.requestAdapter();
   if (!adapter && !sharedDevice) throw new Error('WebGPU adapter unavailable');
@@ -52,7 +53,7 @@ export async function createExternalSurface(canvas, sharedDevice, mode = 'extern
   try {
   context = canvas.getContext('webgpu');
   if (!context) { if(ownsDevice)device.destroy(); throw new Error('WebGPU canvas unavailable'); }
-  const output=getColorOutput(),sdrFormat=navigator.gpu.getPreferredCanvasFormat();
+  const sdrFormat=navigator.gpu.getPreferredCanvasFormat();
   const displayHdr=hdrDisplayAvailable();
   let hdrOutput=output.target==='hdr'&&displayHdr&&mode!=='copy';
   let outputFallbackReason=output.target!=='hdr'?null:!displayHdr?'hdr-display-unavailable':mode==='copy'?'hdr-copy-mode-unavailable':null;
@@ -135,7 +136,7 @@ export async function createExternalSurface(canvas, sharedDevice, mode = 'extern
     let rect=[0,0,texture.width,texture.height];
     if(geometry&&!capture){const g=geometry,w=g.imageWidth*g.zoom*g.dpr,h=g.imageHeight*g.zoom*g.dpr;rect=[((g.width-g.imageWidth*g.zoom)/2+g.offsetX)*g.dpr,((g.height-g.imageHeight*g.zoom)/2+g.offsetY)*g.dpr,w,h];}
     device.queue.writeBuffer(externalUniform,0,new Float32Array([...rect,angle,enhanced?.width??current.displayWidth,enhanced?.height??current.displayHeight,Number(linear)]));
-    if(isYuv){yuvParams[3]=presentationChannelCode(getPresentationChannel());yuvParams.set(rect,32);yuvParams[31]=angle;yuvParams[29]=Number(linear);yuvParams[45]=Number(hdrOutput&&(!capture||hdrCapture));yuvParams[46]=output.hdrWhiteNits;device.queue.writeBuffer(yuvUniform,0,yuvParams);}
+    if(isYuv){yuvParams[3]=presentationChannelCode(settings.channel);yuvParams.set(rect,32);yuvParams[31]=angle;yuvParams[29]=Number(linear);yuvParams[45]=Number(hdrOutput&&(!capture||hdrCapture));yuvParams[46]=output.hdrWhiteNits;device.queue.writeBuffer(yuvUniform,0,yuvParams);}
     const external=isYuv?null:copied?(enhanced??copiedTexture).createView():device.importExternalTexture({source:current,colorSpace:hdrOutput&&(!capture||hdrCapture)?'display-p3':'srgb'});
     const group=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:isYuv?[{binding:0,resource:{buffer:yuvBuffer}},{binding:1,resource:{buffer:yuvUniform}}]:[{binding:0,resource:external},{binding:1,resource:samplers.nearest},{binding:2,resource:{buffer:externalUniform}}]});
     const encoder=device.createCommandEncoder();
@@ -159,7 +160,7 @@ export async function createExternalSurface(canvas, sharedDevice, mode = 'extern
       if(canvas.width!==w)canvas.width=w;if(canvas.height!==h)canvas.height=h;
       const texture = context.getCurrentTexture(), target = screenSdr ? sdrFormat : format;
       const displayWidth = geometry ? geometry.imageWidth * geometry.zoom * geometry.dpr : w;
-      if (enhancement && screenSdr && enhancementCompatible && (!current.yuv || getPresentationChannel() === 'rgb')) {
+      if (enhancement && screenSdr && enhancementCompatible && (!current.yuv || settings.channel === 'rgb')) {
         const preview = enhancement;
         const enhanced = preview.paint(current, current.displayWidth, current.displayHeight, input => {
           render(input, 'rgba8unorm', input.width < current.displayWidth, true, false, null, 0);
@@ -205,14 +206,14 @@ export async function createExternalSurface(canvas, sharedDevice, mode = 'extern
       const isYuv=frame.kind==='yuv', isRgba=frame.kind==='rgba8';
       if (!isYuv && !isRgba && hdrTransfer(frame.colorSpace?.transfer) && !browserHdrBridge?.available) preview = true;
       if(isYuv){
-        const d=frame.description,l=d.yuv,plan=resolveYuvColor(d);validateYuv(d,frame.pixels.byteLength);
+        const d=frame.description,l=d.yuv,plan=resolveYuvColor(d, output.preview);validateYuv(d,frame.pixels.byteLength);
         if(mode==='webkit-planes'&&d.color.matrix==null){plan.matrix='bt709';plan.primaries=d.color.primaries??'bt709';}
         if(!plan.supported)throw new Error('Unsupported raw-plane color contract');
         const length=Math.ceil(frame.pixels.byteLength/4)*4;
         if(length>device.limits.maxStorageBufferBindingSize)throw new Error('YUV frame exceeds storage budget');
         if(yuvSize!==length){yuvBuffer?.destroy();yuvBuffer=device.createBuffer({size:length,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});yuvSize=length;}
         uploadPixelBuffer(device.queue,yuvBuffer,frame.pixels);
-        yuvParams=new Float32Array(48);yuvParams.set([d.width,d.height,plan.primaries==='bt2020'?3:mode==='hybrid'?(plan.primaries==='smpte170m'?1:plan.primaries==='bt470bg'?2:0):0,presentationChannelCode(getPresentationChannel()),d.visibleRect.x,d.visibleRect.y,2**l.subsampleX,2**l.subsampleY,l.bitDepth>8?2:1,l.bitShift,Number(l.semiplanar),2**l.bitDepth-1]);
+        yuvParams=new Float32Array(48);yuvParams.set([d.width,d.height,plan.primaries==='bt2020'?3:mode==='hybrid'?(plan.primaries==='smpte170m'?1:plan.primaries==='bt470bg'?2:0):0,presentationChannelCode(settings.channel),d.visibleRect.x,d.visibleRect.y,2**l.subsampleX,2**l.subsampleY,l.bitDepth>8?2:1,l.bitShift,Number(l.semiplanar),2**l.bitDepth-1]);
         l.planes.forEach((p,i)=>new Uint32Array(yuvParams.buffer).set([p.offset,p.stride,p.width,p.height],12+i*4));
         yuvParams.set([2**(l.bitDepth-8),Number(plan.fullRange),...yuvCoefficients(plan.matrix),mode==='hybrid'&&plan.transfer==='bt709'?1.961:0,0,Number(mode==='webkit-planes'&&l.bitDepth===8),0],24);
         yuvParams.set(chromaOffset(l),36);

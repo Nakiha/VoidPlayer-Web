@@ -120,16 +120,17 @@ try{
       }
       return adapter;
     };
-    const { setColorMode } = await import('/src/media/policy/color-mode.ts');setColorMode('reference');
+    const { defaultPresentationSettings } = await import('/src/presentation/presentation-channel.ts');
+    const settings = { ...defaultPresentationSettings(), colorMode: 'reference' };
     const gpu = await import('/src/presentation/webgpu-presenter.ts'), presenter = await import('/src/presentation/presenter.ts');
     const { yuvFixture } = await import('/test/helpers/yuv-fixture.ts');
     const source = document.getElementById('source'), f = yuvFixture();
     const frame = {kind:'yuv',description:f.description,pixels:f.pixels,width:5,height:3};
-    await gpu.initializeGpuPresentation([source]);
+    await gpu.initializeGpuPresentation([source], settings);
     presenter.setPresentationGeometry(source,{width:50,height:30,imageWidth:50,imageHeight:30,zoom:1,offsetX:0,offsetY:0,dpr:1});
     presenter.paintFrame(source,frame);
     const read = () => [...presenter.captureFrame(source).getContext('2d').getImageData(0,0,5,3).data];
-    window.realLoss = {source,presenter,expected:read(),read,commit:frame.presentedCommit};
+    window.realLoss = {source,settings,presenter,expected:read(),read,commit:frame.presentedCommit};
     f.pixels.fill(0);window.lossDevices[0].destroy();
   });
   await page.waitForFunction(() => window.lossDevices.length === 2 && window.realLoss.source.dataset.colorExecutor === 'webgpu-yuv'
@@ -151,7 +152,7 @@ try{
     const t=window.realLoss;await t.presenter.disposePresentation();
     const gpu=await import('/src/presentation/webgpu-presenter.ts');
     const {yuvFixture}=await import('/test/helpers/yuv-fixture.ts'),f=yuvFixture();
-    await gpu.initializeGpuPresentation([t.source]);
+    await gpu.initializeGpuPresentation([t.source], t.settings);
     t.presenter.setPresentationGeometry(t.source,{width:50,height:30,imageWidth:50,imageHeight:30,zoom:1,offsetX:0,offsetY:0,dpr:1});
     t.presenter.paintFrame(t.source,{kind:'yuv',description:f.description,pixels:f.pixels,width:5,height:3});
     window.lossDevices.at(-1).createBuffer({size:4,usage:0}); // Real validation error, not device loss.

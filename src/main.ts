@@ -8,7 +8,7 @@ import { t as tr, getLocale, onLanguageChange, msg } from './i18n.ts';
 import { isHdrTransfer } from './presentation/presentation-color.ts';
 import { updateColorFlow } from './ui/color-flow.ts';
 import { configureFrameResourceDemand } from './media/policy/frame-resources.ts';
-import { setColorOutput } from '../shared/color/color-output.ts';
+import { SessionConfiguration } from './session/configuration.ts';
 import { hdrDisplayAvailable } from './presentation/display-capabilities.ts';
 import { initializeGpuPresentation, keepNativeGpuResource } from './presentation/webgpu-presenter.ts';
 import { indexProgressLabel } from './ui/index-progress.ts';
@@ -70,7 +70,7 @@ import {installPageBridge} from './agent/page-bridge.ts';
 import { bindFileDrop, type LocalFileActions } from './ui/file-drop.ts';
 import { startupFileLaunch } from './startup/file-launch.ts';
 import type { FileLaunchOpener } from './startup/prepare-file.ts';
-import { savedStartupColorMode } from './startup/decode-preferences.ts';
+import { savedStartupColorMode, startupDecode } from './startup/decode-preferences.ts';
 import { installFileDropFeedback } from './ui/file-drop-feedback.ts';
 import { handleKey, saveFileHandle } from './services/file-handles.ts';
 import type { FsFileHandle } from './services/file-handles.ts';
@@ -78,7 +78,6 @@ import { exportLog, getLogSessions, log, operationContext, readLogs, traceOperat
 import { startBrowserLogging } from './logging/storage.ts';
 import { installLogPanel } from './ui/logging/panel.ts';
 import { paintFrame, captureFrame, disposePresentation, bindPresentationResources, redrawPresentationChannel } from './presentation/presenter.ts';
-import { setPresentationChannel } from './presentation/presentation-channel.ts';
 import { Viewport, ZOOM_PRESETS, ZOOM_MIN, ZOOM_MAX } from '../shared/presentation/viewport.ts';
 import type { ChannelMode, PixelSizeMode, ViewportSnapshot } from '../shared/presentation/viewport.ts';
 
@@ -100,16 +99,20 @@ $<HTMLButtonElement>('start-identity').onclick = () => settings.openPane('identi
 const removeBrandEffects = installBrandEffects($<HTMLButtonElement>('brand-about'),
   () => settings.openPane('about', $<HTMLElement>('brand-about')));
 const canvases = Object.fromEntries(SLOTS.map(slot => [slot, $<HTMLCanvasElement>(`canvas-${slot}`)])) as Record<Slot, HTMLCanvasElement>;
-try{const saved=localStorage.getItem('voidplayer.color-output');if(saved)setColorOutput(JSON.parse(saved));}catch{}
+const presentationSettings = new SessionConfiguration(startupDecode);
+try {
+  const saved = localStorage.getItem('voidplayer.color-output');
+  if (saved) presentationSettings.apply({ ...startupDecode, colorOutput: JSON.parse(saved) });
+} catch { /* Keep the default SDR output if preferences are unavailable or invalid. */ }
 // The shell can operate while WebGPU starts. Gate media admission in the session
 // so agent, OS file launch, URI restoration and UI loads share one cancellable wait.
 configureFrameResourceDemand(keepNativeGpuResource);
 let gpuStartupError: unknown;
-const gpuReady = initializeGpuPresentation(Object.values(canvases)).catch(error => {
+const gpuReady = initializeGpuPresentation(Object.values(canvases), presentationSettings).catch(error => {
   gpuStartupError = error;
   log.warn('media', 'WebGPU 初始化失败，视频显示不可用。', {error: String(error)});
 });
-const session = new ReviewSession((slot, frame) => paintFrame(canvases[slot], frame), gpuReady);
+const session = new ReviewSession((slot, frame) => paintFrame(canvases[slot], frame), gpuReady, presentationSettings);
 const framePositions = installFramePositions(session, uiEvents.signal);
 session.setBitstreamAnalysisConcurrency(analysisConcurrency());
 window.addEventListener(ANALYSIS_CONCURRENCY_EVENT, event => session.setBitstreamAnalysisConcurrency((event as CustomEvent<number>).detail), { signal: uiEvents.signal });
@@ -297,7 +300,7 @@ const uriState = installUriState(session, {
     if (document.enhancements) enhancement?.restore(document.enhancements);
     viewBindings.restoreViewport(document.viewport, document.panBasis);
     fitTask.schedule();
-    setPresentationChannel(viewport.channel);
+    presentationSettings.setChannel(viewport.channel);
     await workbench.restore(document.layout ?? workbench.getState());
     render();
   },
@@ -313,7 +316,7 @@ const pixelMenu = installChoiceMenu('pixel-size',() => [{value:'uniform',label:t
 },'monitor');
 const channelLabels = (): Record<ChannelMode, string> => ({ rgb: 'RGB', y: tr(msg("player.yChannel", "Y 通道")), u: tr(msg("player.uChannel", "U 通道")), v: tr(msg("player.vChannel", "V 通道")) });
 const channelMenu = installChoiceMenu('channel-select', () => (Object.keys(channelLabels()) as ChannelMode[]).map(value => ({ value, label: channelLabels()[value] })), value => {
-  viewport.setChannel(value as ChannelMode); setPresentationChannel(viewport.channel);
+  viewport.setChannel(value as ChannelMode); presentationSettings.setChannel(viewport.channel);
   log.info('ui', '切换 YUV 通道', { channel: viewport.channel, trigger: inputTrigger });
   channelMenu.sync(viewport.channel, channelLabels()[viewport.channel], true);
   void act(redrawPresentationChannel, 'channel.redraw', { channel: viewport.channel });
@@ -733,7 +736,7 @@ const api = {
     // UI 与 Agent 共用同一 viewport 行为：通道是纯视图状态，切换后同步上屏层；
     // 直接复用已上屏帧与 GPU 平面，不重新定位或解码，也不打断播放。
     if (viewport.channel !== before) {
-      setPresentationChannel(viewport.channel);
+      presentationSettings.setChannel(viewport.channel);
       redrawPresentationChannel();
       log.info('ui', '切换 YUV 通道', { channel: viewport.channel, trigger: 'api' });
     }
