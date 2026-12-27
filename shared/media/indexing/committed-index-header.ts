@@ -1,3 +1,4 @@
+import { isRecord, oneOf } from '../../utils/values.ts';
 import { avcGeometry } from '../codecs/avc-geometry.ts';
 import { hevcGeometry } from '../codecs/hevc-geometry.ts';
 import { flvIndexIntegrity } from '../containers/flv-demux.ts';
@@ -90,19 +91,19 @@ export function tsCommittedHeader(index: TsPacketIndex): CommittedIndexHeader {
 
 const integer = (n: unknown, min = 0, max = Number.MAX_SAFE_INTEGER): n is number => Number.isSafeInteger(n) && Number(n) >= min && Number(n) <= max;
 const tick = (n: unknown): n is string => typeof n === 'string' && /^-?(?:0|[1-9][0-9]{0,15})$/.test(n) && Number.isSafeInteger(Number(n));
-const object = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
 /** Reject unknown schemas/identities and malformed fields before emitting anything.
  * Callers additionally bind the envelope checksum, source and stored row counters. */
 export function validCommittedHeader(value: unknown, identity: MediaIndexIdentity, sourceVersion: string, size: number, count: number): value is CommittedIndexHeader {
-  if (!object(value)) return false;
+  if (!isRecord(value)) return false;
   const h = value;
   if (!Object.entries(semantics).every(([key, value]) => h[key] === value)) return false;
   if (h.schema !== COMMITTED_HEADER_SCHEMA || h.version !== COMMITTED_HEADER_VERSION || h.sourceVersion !== sourceVersion || h.size !== size
-    || !object(h.identity) || mediaIndexIdentityKey(h.identity as MediaIndexIdentity) !== mediaIndexIdentityKey(identity)
+    || !isRecord(h.identity) || h.identity.kind !== identity.kind || h.identity.streamKey !== identity.streamKey
+    || h.identity.schemaVersion !== identity.schemaVersion || h.identity.indexerBuild !== identity.indexerBuild
     || h.recordCount !== count || !integer(count, 1, identity.kind === 'flv' ? 2000000 : 250000)
     || !integer(h.payloadBytes, count) || !integer(h.keyCount, 0, count)
-    || !['server-scan', 'validated-upload'].includes(h.provenance)
-    || !['complete', 'prefix', 'recovered', 'unknown'].includes(h.integrity)
+    || !oneOf(h.provenance, ['server-scan', 'validated-upload'])
+    || !oneOf(h.integrity, ['complete', 'prefix', 'recovered', 'unknown'])
     || !integer(h.recoveredGapCount, 0, 16) || h.timeBaseNum !== 1
     || !(h.scannedBytes === null || integer(h.scannedBytes, 0, size))
     || !(h.truncatedAt === null || integer(h.truncatedAt, 0, size - 1))
@@ -110,25 +111,27 @@ export function validCommittedHeader(value: unknown, identity: MediaIndexIdentit
     || h.integrity === 'recovered' && !h.recoveredGapCount
     || h.integrity === 'complete' && (h.recoveredGapCount || h.provenance !== 'server-scan')
     || (h.provenance === 'validated-upload') !== (h.scannedBytes === null)
-    || !['configuration-unavailable', 'configuration-changes', 'configuration-budget', null].includes(h.geometryReason)) return false;
+    || h.geometryReason !== null && !oneOf(h.geometryReason, ['configuration-unavailable', 'configuration-changes', 'configuration-budget'])) return false;
   if (identity.kind === 'flv') {
     if (h.recordGranularity !== 'flv-video-tag-payload' || h.clockDomain !== 'cached-source-microseconds' || h.originBasis !== 'first-decode-packet-pts') return false;
     if (mediaIndexIdentityKey(identity) !== mediaIndexIdentityKey(FLV_MEDIA_INDEX_IDENTITY) || h.container !== 'FLV' || h.timeBaseDen !== 1000000 || h.pid !== null
-      || h.recovery !== null || !['h264', 'hevc', 'av1', 'vvc'].includes(h.codec) || !tick(h.originTick)) return false;
+      || h.recovery !== null || !oneOf(h.codec, ['h264', 'hevc', 'av1', 'vvc']) || !tick(h.originTick)) return false;
   } else if (identity.kind === 'js-ts') {
     if (h.recordGranularity !== 'js-demux-packet' || h.clockDomain !== 'original-pes-ticks' || h.originBasis !== 'not-established') return false;
     if (mediaIndexIdentityKey(identity) !== mediaIndexIdentityKey(JS_TS_MEDIA_INDEX_IDENTITY) || h.container !== 'MPEG-TS' || h.timeBaseDen !== 90000
-      || h.recoveredGapCount !== 0 || ![null, 'hevc-late-psi'].includes(h.recovery) || h.recovery && h.codec !== 'hevc'
-      || !integer(h.pid, 1, 8190) || !['h264', 'hevc', 'mpeg2video'].includes(h.codec) || h.originTick !== null || h.provenance !== 'server-scan') return false;
+      || h.recoveredGapCount !== 0 || (h.recovery !== null && h.recovery !== 'hevc-late-psi') || h.recovery && h.codec !== 'hevc'
+      || !integer(h.pid, 1, 8190) || !oneOf(h.codec, ['h264', 'hevc', 'mpeg2video']) || h.originTick !== null || h.provenance !== 'server-scan') return false;
   } else return false;
   for (const a of [h.pts, h.dts]) {
-    if (!object(a) || !integer(a.count, 0, count) || !integer(a.missing, 0, count) || a.count + a.missing !== count) return false;
+    if (!isRecord(a) || !integer(a.count, 0, count) || !integer(a.missing, 0, count) || a.count + a.missing !== count) return false;
     if (a.count ? !tick(a.minTick) || !tick(a.maxTick) || Number(a.minTick) > Number(a.maxTick) : a.minTick !== null || a.maxTick !== null) return false;
     if (identity.kind === 'js-ts' && a.count && (Number(a.minTick) < 0 || Number(a.maxTick) >= 2 ** 33)) return false;
   }
-  if (!object(h.effectivePtsUs) || !tick(h.effectivePtsUs.min) || !tick(h.effectivePtsUs.max) || Number(h.effectivePtsUs.min) > Number(h.effectivePtsUs.max)
+  if (!isRecord(h.effectivePtsUs) || !tick(h.effectivePtsUs.min) || !tick(h.effectivePtsUs.max) || Number(h.effectivePtsUs.min) > Number(h.effectivePtsUs.max)
     || !tick(h.indexedDurationUs) || Number(h.indexedDurationUs) < 0) return false;
-  if (h.geometry !== null && (!object(h.geometry) || !['width', 'height', 'codedWidth', 'codedHeight'].every(k => integer(h.geometry[k], 1, 65536))
-    || h.geometry.width > h.geometry.codedWidth || h.geometry.height > h.geometry.codedHeight || h.geometryReason !== null)) return false;
+  const geometry = h.geometry;
+  if (geometry !== null && (!isRecord(geometry) || !integer(geometry.width, 1, 65536) || !integer(geometry.height, 1, 65536)
+    || !integer(geometry.codedWidth, geometry.width, 65536) || !integer(geometry.codedHeight, geometry.height, 65536)
+    || h.geometryReason !== null)) return false;
   return h.geometry !== null || h.geometryReason !== null;
 }

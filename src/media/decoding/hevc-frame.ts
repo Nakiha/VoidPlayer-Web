@@ -9,12 +9,11 @@ import type {HevcGeometry} from '../../../shared/media/codecs/hevc-geometry.ts';
  * Every expected pixel is present there, so it is accepted with a diagnostic
  * instead of forcing software decoding. */
 export function verifyHevcFrame(frame: VideoFrame, geometry: HevcGeometry, diagnostic: (event: Record<string, unknown>) => void = () => {}): VideoFrame {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const rect = frame.visibleRect as any;
+  const rect = frame.visibleRect;
   const expected = { x: geometry.x, y: geometry.y, width: geometry.width, height: geometry.height };
   const displayWidth = Math.max(1, Math.round(geometry.width * geometry.sarNum / geometry.sarDen)), displayHeight = geometry.height;
   const rectWellFormed = !!rect && Number.isSafeInteger(rect.width) && Number.isSafeInteger(rect.height);
-  const rx = Number.isSafeInteger(rect?.x) ? rect.x : 0, ry = Number.isSafeInteger(rect?.y) ? rect.y : 0;
+  const rx = rect && Number.isSafeInteger(rect.x) ? rect.x : 0, ry = rect && Number.isSafeInteger(rect.y) ? rect.y : 0;
   const exactVisible = rectWellFormed && rx === expected.x && ry === expected.y && rect.width === expected.width && rect.height === expected.height;
   // 1. The decoded resource itself must be trustworthy. A coded mismatch that
   // cannot be explained (e.g. portrait reported as landscape) can never be

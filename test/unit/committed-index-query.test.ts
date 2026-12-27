@@ -105,7 +105,8 @@ test('missing, oversized, damaged and future headers are bounded unknowns; reads
     assert.deepEqual(f.db.prepare('SELECT * FROM media_index_manifests').all(), before);
   }
   const h = JSON.parse(saved).header;
-  for (const mutate of [(v: any) => v.version++, (v: any) => v.pts.count++, (v: any) => v.geometryReason = '/private/path']) {
+  for (const mutate of [(v: any) => v.version++, (v: any) => v.pts.count++,
+    (v: any) => v.identity.schemaVersion = String(v.identity.schemaVersion), (v: any) => v.geometryReason = '/private/path']) {
     const changed = structuredClone(h); mutate(changed);
     f.db.prepare('UPDATE media_index_manifests SET semantic_json=?').run(envelope(changed));
     const response = await read(); assert.equal(response.overview.state, 'unknown'); assert.equal(JSON.stringify(response).includes('/private/'), false);
