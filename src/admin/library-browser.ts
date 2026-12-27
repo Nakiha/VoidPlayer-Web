@@ -1,4 +1,4 @@
-import { onLanguageChange, t, msg } from '../i18n.ts';
+import { formatDate, onLanguageChange, t, msg } from '../i18n.ts';
 import { installLibraryColumns } from '../ui/library-columns.ts';
 import { installLibraryBrowser } from '../ui/library-browser.ts';
 import { createLibraryFileRow, installLibraryListing, installLibraryViews, librarySurfaceShell, patchLibraryRow } from '../ui/library-view.ts';
@@ -62,6 +62,16 @@ export function installAdminLibraryBrowser(signal: AbortSignal, notify: (message
     const disabled = !!offline || !item.library?.version || !!item.library?.state && item.library.state !== 'ready';
     const row = createLibraryFileRow(item, {home,offline,tooltip:item.name,readOnly:true,
       label:item.name, open:() => {}});
+    const modified = item.library?.lastModified && new Date(item.library.lastModified);
+    if (modified && Number.isFinite(modified.getTime())) {
+      const time = document.createElement('time');
+      time.className = 'source-meta-time admin-file-modified';
+      time.dateTime = modified.toISOString();
+      time.textContent = formatDate(modified);
+      time.dataset.tooltip = t(msg('adminLibrary.modifiedAt', '修改时间：{time}'), { time: time.textContent });
+      time.setAttribute('aria-label', time.dataset.tooltip);
+      row.querySelector('.source-meta-columns')!.append(time);
+    }
     if (!copyOnly) {
       rowEntries.set(row,item);
       thumbnails.attach(row,item);

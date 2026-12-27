@@ -294,6 +294,15 @@ try {
   assert.equal(await active.locator('.source-file .filename').innerText(),'nested.mp4');
   assert.equal(await active.locator('.source-file[aria-disabled], .source-file .source-open[aria-disabled]').count(), 0,
     'read-only rows do not expose disabled player buttons to assistive technology');
+  const detailedFile = active.locator('.source-file');
+  await detailedFile.locator('.source-annotation-count[data-count="0"]').waitFor();
+  assert.ok(await detailedFile.evaluate(row => {
+    const rect = selector => row.querySelector(selector)?.getBoundingClientRect();
+    const title = rect('.source-title'), size = rect('.source-size-value'), count = rect('.source-annotation-count');
+    const time = rect('.admin-file-modified');
+    return time?.width > 0 && title.right < size.left && size.right < count.left && count.right < time.left
+      && time.right <= row.getBoundingClientRect().right && Math.abs(title.top - time.top) < 5;
+  }), 'wide detail rows align the name, size, annotation total and modification time without overlapping');
   const compactButton=embedded.locator('#library-compact');
   assert.equal(await compactButton.getAttribute('data-compact'),'false');
   await managed.evaluate(() => {window.compactRow=document.querySelector('#source-list .library-list-view .source-file');});

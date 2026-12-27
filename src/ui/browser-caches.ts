@@ -2,7 +2,7 @@ import { elementsWithPrefix } from './require-element.ts';
 import { diagnosticMessage } from './diagnostic-message.ts';
 import { AnnotationStorage } from '../review/annotation-storage.ts';
 import { clearLocalThumbnailCache, localThumbnailCacheEntries } from '../thumbnails/local-store.ts';
-import { formatDate, formatNumber, msg, onLanguageChange, t, th } from '../i18n.ts';
+import { formatBytes, formatDate, msg, onLanguageChange, t, th } from '../i18n.ts';
 import { createIconButton } from './controls.ts';
 import { icon } from './icons.ts';
 import type { ToastStack } from './toast.ts';
@@ -12,10 +12,6 @@ const kinds = ['thumbnails', 'previews'] as const;
 type Kind = typeof kinds[number];
 type Entry = { key: string; name: string; bytes: number; updatedAt: number; protected?: boolean };
 const label = (kind: Kind) => kind === 'thumbnails' ? t(msg('admin.kindThumbs', '媒体缩略图')) : t(msg('admin.kindPreviews', '标注预览'));
-const sizeText = (value: number) => {
-  const unit = value >= 1024 ** 3 ? 3 : value >= 1024 ** 2 ? 2 : value >= 1024 ? 1 : 0;
-  return `${formatNumber(value / 1024 ** unit, { maximumFractionDigits: unit ? 1 : 0 })} ${['B', 'KiB', 'MiB', 'GiB'][unit]}`;
-};
 export function browserCachesShell() {
   return `<div class="settings-section"><div class="settings-section-heading browser-cache-heading"><h4 class="settings-section-title">${th(msg('admin.storageUsage', '存储占用'))}</h4>
     <button type="button" id="browser-cache-refresh" class="icon-button" aria-label="${th(msg('admin.refreshCaches', '刷新缓存'))}">${icon('refreshRegular')}</button></div>
@@ -38,16 +34,16 @@ export function installBrowserCaches(signal: AbortSignal, toasts: ToastStack) {
   function render() {
     for (const button of root.querySelectorAll<HTMLButtonElement>('button')) button.disabled = busy;
     const all = kinds.flatMap(kind => entries[kind]);
-    $('bytes').textContent = loaded ? sizeText(all.reduce((sum, entry) => sum + entry.bytes, 0)) : '—';
+    $('bytes').textContent = loaded ? formatBytes(all.reduce((sum, entry) => sum + entry.bytes, 0)) : '—';
     $('count').textContent = loaded ? count(all.length) : '—';
-    $('usage').textContent = quota?.usage !== undefined ? sizeText(quota.usage) : '—';
-    $('quota-label').textContent = quota?.quota ? t(msg('frontCache.quota', '可用配额 {bytes}'), { bytes: sizeText(quota.quota) }) : t(msg('frontCache.unavailable', '浏览器未提供容量估算'));
+    $('usage').textContent = quota?.usage !== undefined ? formatBytes(quota.usage) : '—';
+    $('quota-label').textContent = quota?.quota ? t(msg('frontCache.quota', '可用配额 {bytes}'), { bytes: formatBytes(quota.quota) }) : t(msg('frontCache.unavailable', '浏览器未提供容量估算'));
     const meter = $('quota'), used = quota?.quota ? Math.min(100, (quota.usage ?? 0) / quota.quota * 100) : 0;
     meter.hidden = !quota?.quota; meter.setAttribute('aria-valuenow', used.toFixed(1));
     meter.querySelector<HTMLElement>('span')!.style.width = `${used}%`;
     meter.setAttribute('aria-label', t(msg('frontCache.storage', '浏览器存储（估算）')));
     for (const type of kinds) {
-      $(`${type}-bytes`).textContent = loaded ? sizeText(entries[type].reduce((sum, entry) => sum + entry.bytes, 0)) : '—';
+      $(`${type}-bytes`).textContent = loaded ? formatBytes(entries[type].reduce((sum, entry) => sum + entry.bytes, 0)) : '—';
       $(`${type}-count`).textContent = loaded ? count(entries[type].length) : '—';
       root.querySelector(`[data-browser-cache-kind="${type}"]`)!.setAttribute('aria-pressed', String(type === kind));
     }
@@ -59,7 +55,7 @@ export function installBrowserCaches(signal: AbortSignal, toasts: ToastStack) {
     const rows = filtered.slice(0, limit).map(entry => {
       const row = document.createElement('div'); row.className = 'browser-cache-row'; row.dataset.cacheKey = entry.key;
       const name = document.createElement('span'); name.textContent = entry.name; name.title = entry.key;
-      const size = document.createElement('span'); size.textContent = sizeText(entry.bytes);
+      const size = document.createElement('span'); size.textContent = formatBytes(entry.bytes);
       const date = document.createElement('time'); date.textContent = entry.updatedAt ? formatDate(entry.updatedAt) : '—';
       const remove = createIconButton({ glyph: 'trash', label: t(msg('admin.clearCache', '清理缓存')), className: 'remove-track' });
       remove.disabled = busy || !!entry.protected;

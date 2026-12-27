@@ -1299,6 +1299,12 @@
     "source": "列表视图",
     "params": {}
   },
+  "adminLibrary.modifiedAt": {
+    "source": "修改时间：{time}",
+    "params": {
+      "time": "string | number"
+    }
+  },
   "adminLibrary.moveIndexPending": {
     "source": "文件操作已完成，目录索引尚未刷新，请重新扫描",
     "params": {}

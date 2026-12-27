@@ -6,7 +6,7 @@ import english, { diagnosticSources } from '../../src/i18n/generated/en.js';
 import { describeMediaMismatch } from '../../shared/media/io/media-identity.ts';
 import { mediaDiagnostic, MediaOpenError } from '../../shared/media/io/media-errors.ts';
 import { diagnosticMessage } from '../../src/ui/diagnostic-message.ts';
-import { setLanguage, t, th, msg, formatRecentDate } from '../../src/i18n.ts';
+import { setLanguage, t, th, msg, formatBytes, formatRecentDate } from '../../src/i18n.ts';
 import { formatTime } from '../../shared/review/model.ts';
 import { parseTimeInput } from '../../shared/review/time-input.ts';
 
@@ -142,6 +142,17 @@ function typedMessages() {
  msg('shell.trackActions','different source');
 }
 void typedMessages;
+
+test('file, disk and cache sizes use binary units even for small files', async () => {
+  for (const locale of ['zh-CN', 'en'] as const) {
+    await setLanguage(locale);
+    assert.equal(formatBytes(0), '0 B');
+    assert.equal(formatBytes(21), '21 B');
+    assert.equal(formatBytes(1536), '1.5 KiB');
+    assert.equal(formatBytes(1024 ** 2), '1 MiB');
+    assert.equal(formatBytes(2.5 * 1024 ** 4), '2.5 TiB');
+  }
+});
 
 test('recent dates omit only the current year and preserve hours minutes and seconds', async () => {
  await setLanguage('zh-CN');

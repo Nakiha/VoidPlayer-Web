@@ -298,6 +298,7 @@ export default {
   "admin.wsName": () => "Name",
   "adminLibrary.columnView": () => "Column view",
   "adminLibrary.listView": () => "List view",
+  "adminLibrary.modifiedAt": (d) => "Modified " + d.time,
   "adminLibrary.moveIndexPending": () => "The file operation is complete, but the directory index has not refreshed. Please scan again.",
   "adminLibrary.moveLimit": () => "Move up to 100 items at a time.",
   "adminLibrary.movePartial": (d) => "Moved " + d.moved + " items; " + d.failed + " failed.",

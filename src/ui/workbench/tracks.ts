@@ -1,7 +1,7 @@
 import { requireElement as $ } from '../require-element.ts';
 import { diagnosticMessage } from '../diagnostic-message.ts';
 import { createCodingFeatures } from './coding-features.ts';
-import { t, msg } from '../../i18n.ts';
+import { formatBytes, t, msg } from '../../i18n.ts';
 import { indexProgressLabel } from '../index-progress.ts';
 import { installTimeInput } from '../time-input.ts';
 import { parseTimeInput } from '../../../shared/review/time-input.ts';
@@ -14,7 +14,6 @@ import { markSymbol, identifyMark, bindMarkHover } from '../mark-symbol.ts';
 import { seekTarget, showSeekPreview } from '../seek-preview.ts';
 import { icon } from '../icons.ts';
 import { createIconButton } from '../controls.ts';
-import { sizeText } from '../library-view.ts';
 import { fileBasename } from '../filename.ts';
 import { createMiddleFilename } from '../middle-filename.ts';
 import { trackTimelineRatio } from '../track-timeline.ts';
@@ -302,7 +301,7 @@ export function createTracksPane(shared: WorkbenchShared) {
       else {
         const title = text('h3', t(msg('tracks.track', '轨道 {p0}'), { p0: selected.slot })); title.dataset.inspectorTitle = '';
         const file = document.createElement('dl'); file.dataset.fileProperties = '';
-        file.append(propertyRow(t(msg('tracks.fileSize', '大小')), text('dd', sizeText(selected.size))));
+        file.append(propertyRow(t(msg('tracks.fileSize', '大小')), text('dd', formatBytes(selected.size))));
         beforeFeatures.append(title, file);
         for (const group of propertyGroups(selected, state)) {
           const section = document.createElement('section'); section.dataset.metadataGroup = group.id;

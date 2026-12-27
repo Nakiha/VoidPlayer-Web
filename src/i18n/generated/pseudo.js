@@ -298,6 +298,7 @@ export default {
   "admin.wsName": () => "［N~a~m~e~ ········］",
   "adminLibrary.columnView": () => "［C~o~l~u~m~n~ v~i~e~w~ ········］",
   "adminLibrary.listView": () => "［L~i~s~t~ v~i~e~w~ ········］",
+  "adminLibrary.modifiedAt": (d) => "［M~o~d~i~f~i~e~d~ " + d.time + " ········］",
   "adminLibrary.moveIndexPending": () => "［T~h~e~ f~i~l~e~ o~p~e~r~a~t~i~o~n~ i~s~ c~o~m~p~l~e~t~e~, b~u~t~ t~h~e~ d~i~r~e~c~t~o~r~y~ i~n~d~e~x~ h~a~s~ n~o~t~ r~e~f~r~e~s~h~e~d~. P~l~e~a~s~e~ s~c~a~n~ a~g~a~i~n~. ········］",
   "adminLibrary.moveLimit": () => "［M~o~v~e~ u~p~ t~o~ 100 i~t~e~m~s~ a~t~ a~ t~i~m~e~. ········］",
   "adminLibrary.movePartial": (d) => "［M~o~v~e~d~ " + d.moved + " i~t~e~m~s~; " + d.failed + " f~a~i~l~e~d~. ········］",

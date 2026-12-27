@@ -1183,6 +1183,10 @@
     "source": "列表视图",
     "translation": "List view"
   },
+  "adminLibrary.modifiedAt": {
+    "source": "修改时间：{time}",
+    "translation": "Modified {time}"
+  },
   "adminLibrary.moveIndexPending": {
     "source": "文件操作已完成，目录索引尚未刷新，请重新扫描",
     "translation": "The file operation is complete, but the directory index has not refreshed. Please scan again."

@@ -53,6 +53,28 @@
 .admin-library-card > .library-pane { --viewport-chrome-fill: var(--admin-paper); height: 100%; border-radius: inherit; background: transparent; }
 .admin-library-card :is(.library-columns, .library-column, .library-horizontal-scrollbar) { background: transparent; }
 
+.admin-library-card .admin-file-modified { display: none; }
+.admin-library-card [data-library-density=comfortable] .source-file .source-open { container: admin-file / inline-size; }
+@container admin-file (min-width: 640px) {
+  .admin-library-card .source-info {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 7em 10em 14em;
+    place-content: center;
+    align-items: center;
+    gap: 0 14px;
+    padding-right: var(--admin-inset);
+  }
+  .admin-library-card .source-file :is(.source-meta-columns, .source-meta-size) { display: contents; }
+  .admin-library-card .source-title { grid-area: 1 / 1; }
+  .admin-library-card .source-meta-origin { grid-area: 2 / 1; }
+  .admin-library-card .source-size-value { grid-area: 1 / 2 / 3; text-align: right; }
+  .admin-library-card .source-annotation-count { grid-area: 1 / 3 / 3; max-width: 100%; gap: 6px; justify-self: end; }
+  .admin-library-card .source-annotation-count > span { display: none; }
+  .admin-library-card .source-annotation-count::after { content: attr(data-tooltip); overflow: hidden; text-overflow: ellipsis; }
+  .admin-library-card .source-annotation-count:not([data-count="0"]) { color: var(--accent); }
+  .admin-library-card .admin-file-modified { display: block; grid-area: 1 / 4 / 3; }
+}
+
 /* Cache management shares the overview's open layout, with rows instead of nested cards. */
 .cache-overview { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--admin-space); margin-bottom: var(--admin-space); }
 .cache-metric {

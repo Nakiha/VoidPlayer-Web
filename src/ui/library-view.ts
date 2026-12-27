@@ -1,6 +1,6 @@
 import { createMiddleFilename } from './middle-filename.ts';
 import { localOnly } from '../services/build-profile.ts';
-import { onLanguageChange, formatRecentDate, t, msg } from '../i18n.ts';
+import { onLanguageChange, formatBytes, formatRecentDate, t, msg } from '../i18n.ts';
 import type { LibraryPage, LibraryRoot } from '../services/library.ts';
 import type { SourceItem } from './source-catalog.ts';
 import { icon } from './icons.ts';
@@ -13,10 +13,9 @@ export type LibraryFileView = {
   tooltip: string; label?: string; blocked?: boolean; removeDisabled?: boolean; readOnly?: boolean; needsReselect?: boolean;
   open(): void; remove?(): void;
 };
-export const sizeText = (n: number) => n >= 2 ** 40 ? `${(n / 2 ** 40).toFixed(1)} TB` : n >= 2 ** 30 ? `${(n / 2 ** 30).toFixed(1)} GB` : `${(n / 2 ** 20).toFixed(1)} MB`;
 export const storageText = (root?: LibraryRoot) => root?.state === 'offline' ? t(msg('sources.storageOffline', '存储离线'))
   : root?.availableBytes != null && root.totalBytes != null
-    ? t(msg('sources.storageSpace', '{available} 可用 / 共 {total}'), { available: sizeText(root.availableBytes), total: sizeText(root.totalBytes) })
+    ? t(msg('sources.storageSpace', '{available} 可用 / 共 {total}'), { available: formatBytes(root.availableBytes), total: formatBytes(root.totalBytes) })
     : t(msg('sources.storageSpaceUnavailable', '空间信息不可用'));
 const text = (tag: string, value: string, className = '') => {
   const el = document.createElement(tag); el.textContent = value; el.className = className; return el;
@@ -52,8 +51,8 @@ function renderStorage(meta: Element, root?: LibraryRoot) {
     available = text('span','','source-storage-available'); total = text('span','','source-storage-total');
     meta.replaceChildren(available,document.createTextNode(' '),total);
   }
-  const free = t(msg('sources.storageAvailable','{available} 可用'),{available:sizeText(root.availableBytes!)});
-  const capacity = t(msg('sources.storageTotal','/ 共 {total}'),{total:sizeText(root.totalBytes!)});
+  const free = t(msg('sources.storageAvailable','{available} 可用'),{available:formatBytes(root.availableBytes!)});
+  const capacity = t(msg('sources.storageTotal','/ 共 {total}'),{total:formatBytes(root.totalBytes!)});
   if (available.textContent !== free) available.textContent = free;
   if (total.textContent !== capacity) total.textContent = capacity;
 }
@@ -108,7 +107,7 @@ export function createLibraryFileRow(item: SourceItem, state: LibraryFileView) {
     for (const slot of slots) { const badge = text('span', slot, `slot slot-${slot}`); badge.setAttribute('aria-hidden', 'true'); badges.append(badge); }
     if (state.home) status.append(badges); else size.append(badges);
   }
-  size.prepend(text('span', sizeText(item.size), 'source-size-value'));
+  size.prepend(text('span', formatBytes(item.size), 'source-size-value'));
   if (!localOnly && item.library?.version && item.library.state !== 'pending') {
     const count = text('span', '', 'source-annotation-count');
     count.dataset.annotationSource = item.library.id + '.' + item.library.version;

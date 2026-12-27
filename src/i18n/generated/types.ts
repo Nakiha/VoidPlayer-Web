@@ -296,6 +296,7 @@ export interface Sources {
   "admin.wsName": "名称";
   "adminLibrary.columnView": "分栏视图";
   "adminLibrary.listView": "列表视图";
+  "adminLibrary.modifiedAt": "修改时间：{time}";
   "adminLibrary.moveIndexPending": "文件操作已完成，目录索引尚未刷新，请重新扫描";
   "adminLibrary.moveLimit": "每次最多移动 100 个项目";
   "adminLibrary.movePartial": "已移动 {moved} 项，{failed} 项失败";
@@ -2270,6 +2271,7 @@ export interface MessageParameters {
   "admin.wsName": {  };
   "adminLibrary.columnView": {  };
   "adminLibrary.listView": {  };
+  "adminLibrary.modifiedAt": { "time": string | number };
   "adminLibrary.moveIndexPending": {  };
   "adminLibrary.moveLimit": {  };
   "adminLibrary.movePartial": { "failed": string | number; "moved": string | number };
