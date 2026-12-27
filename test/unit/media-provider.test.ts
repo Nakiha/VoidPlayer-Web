@@ -7,7 +7,75 @@ import os from 'node:os';
 import path from 'node:path';
 import { createMediaServer } from '../../server/app.ts';
 import { MediaLibraryIndex } from '../../server/library.ts';
+import { listProvider, PROVIDER_BLOCK, readProvider, verifyProvider } from '../../server/media-provider.ts';
 import { normalizeRoots } from '../../server/library-store.ts';
+
+const source = { provider: { endpoint: 'https://provider.invalid' }, objectId: 'object/key', revision: 'R1',
+  size: 2 * PROVIDER_BLOCK, lastModified: 0 };
+const protocolError = { status: 502, code: 'provider-invalid-response' };
+
+test('provider listings reject corrupt UTF-8, duplicates and cursor loops before publishing the offending page', async t => {
+  const page = (name: string) => ({ entries: [{ kind: 'directory', name }], nextCursor: 'same' });
+  const malformed = Buffer.from(JSON.stringify(page('X')));
+  malformed[malformed.indexOf('X')] = 255;
+  const responses = [new Response(malformed), Response.json(page('one')), Response.json(page('one')),
+    Response.json(page('two')), Response.json(page('three'))];
+  t.mock.method(globalThis, 'fetch', async () => responses.shift());
+  const list = () => listProvider(source.provider, '', new AbortController().signal);
+  await assert.rejects(list().next(), protocolError);
+  for (const name of ['one', 'two']) {
+    const items = list();
+    assert.deepEqual((await items.next()).value, page(name).entries);
+    await assert.rejects(items.next(), protocolError);
+  }
+  assert.equal(responses.length, 0);
+});
+
+test('provider range blocks require exact strong validators, bounds and body lengths, including split streams', { timeout: 5000 }, async t => {
+  const ranges: string[] = [];
+  let wrong = '', cancelled = 0;
+  t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
+    const headers = new Headers(init.headers);
+    assert.equal(headers.get('if-match'), '"R1"');
+    assert.equal(headers.get('accept-encoding'), 'identity');
+    assert.equal(url.searchParams.get('objectId'), source.objectId);
+    assert.equal(init.redirect, 'error');
+    const range = headers.get('range')!;
+    ranges.push(range);
+    const [, start, end] = /bytes=(\d+)-(\d+)/.exec(range)!;
+    const size = Number(end) - Number(start) + 1;
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array([17]));
+        controller.enqueue(new Uint8Array(size - 1 + Number(wrong === 'overflow')).fill(42));
+        if (!wrong) controller.close();
+      },
+      pull(controller) { if (wrong === 'length') controller.close(); },
+      cancel() { cancelled++; },
+    });
+    return new Response(body, { status: 206, headers: {
+      etag: wrong === 'weak' ? 'W/"R1"' : '"R1"',
+      'content-range': 'bytes ' + start + '-' + end + '/' + source.size,
+      ...(wrong === 'length' ? { 'content-length': String(size - 1) } : {}),
+    } });
+  });
+  const bytes = await readProvider(source, 5, PROVIDER_BLOCK + 2);
+  assert.deepEqual(ranges, ['bytes=5-1048580', 'bytes=1048581-1048582']);
+  assert.equal(bytes[0], 17);
+  assert.deepEqual([...bytes.slice(-3)], [42, 17, 42]);
+  for (wrong of ['weak', 'overflow', 'length']) await assert.rejects(readProvider(source, 0, 4), protocolError);
+  assert.ok(cancelled >= 2, 'unread and oversized streams are cancelled');
+  await assert.rejects(readProvider(source, source.size, 1), RangeError);
+});
+
+test('a cancelled provider read never issues another request or reports a valid snapshot', async t => {
+  const controller = new AbortController();
+  controller.abort();
+  const call = t.mock.method(globalThis, 'fetch', async () => Response.json(source));
+  await assert.rejects(verifyProvider(source, controller.signal), { name: 'AbortError' });
+  await assert.rejects(readProvider(source, 0, 0, controller.signal), { name: 'AbortError' });
+  assert.equal(call.mock.callCount(), 0);
+});
 
 test('provider pages, version witnesses, exact ranges and downstream cancellation cross the HTTP boundary', {timeout:20000}, async () => {
   const temp = await mkdtemp(path.join(os.tmpdir(),'vp-provider-'));

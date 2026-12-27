@@ -19,6 +19,7 @@ export function providerVersion(provider: ProviderConfig, file: ProviderFile) {
 
 async function request(config: ProviderConfig, operation: string, params: Record<string,string>, headers: Record<string,string>,
   signal: AbortSignal | undefined, consume: (response: Response) => Promise<Uint8Array>) {
+  signal?.throwIfAborted();
   const url = new URL(config.endpoint + '/v1/' + operation);
   url.search = new URLSearchParams(params).toString();
   if (config.tokenEnv) {
@@ -34,7 +35,9 @@ async function request(config: ProviderConfig, operation: string, params: Record
         throw new AdminError(response.status === 404 ? 404 : 409, '媒体对象不存在或版本已改变。', 'media-version-changed');
       if ([401,403].includes(response.status)) throw new AdminError(503, '媒体适配器拒绝读取。', 'provider-auth');
       if (!response.ok) throw new AdminError(503, '媒体适配器暂时不可用。', 'provider-unavailable');
-      return await consume(response);
+      const bytes = await consume(response);
+      signal?.throwIfAborted();
+      return bytes;
     } finally { await response.body?.cancel().catch(() => {}); }
   } catch (error) {
     signal?.throwIfAborted();
@@ -43,28 +46,41 @@ async function request(config: ProviderConfig, operation: string, params: Record
   }
 }
 
-async function boundedBody(response: Response, limit: number) {
-  if (!response.body || Number(response.headers.get('content-length')) > limit) throw invalid();
+/** Stream into the caller's exact range, or grow a bounded JSON buffer.
+ * Content-Length describes encoded bytes for a compressed JSON response. */
+async function boundedBody(response: Response, limit: number, target?: Uint8Array) {
+  const header = response.headers.get('content-length');
+  if (!response.body || header !== null && (!/^[0-9]+$/.test(header) || Number(header) > limit)) throw invalid();
+  const encoding = response.headers.get('content-encoding');
+  const expected = header !== null && (!encoding || encoding === 'identity') ? Number(header) : undefined;
+  if (target && expected !== undefined && expected !== target.length) throw invalid();
+  let bytes = target ?? new Uint8Array(expected ?? 0), length = 0;
   const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let length = 0;
   try {
     for (;;) {
       const part = await reader.read();
       if (part.done) break;
-      length += part.value.length;
-      if (length > limit) throw invalid();
-      chunks.push(part.value);
+      const end = length + part.value.length;
+      if (end > (expected ?? limit)) throw invalid();
+      if (end > bytes.length) {
+        const grown = new Uint8Array(Math.min(limit, Math.max(4096, 2 * bytes.length, end)));
+        grown.set(bytes);
+        bytes = grown;
+      }
+      bytes.set(part.value, length);
+      length = end;
     }
   } finally { reader.releaseLock(); }
-  return Buffer.concat(chunks,length);
+  if (expected !== undefined && length !== expected || target && length !== target.length) throw invalid();
+  return bytes.subarray(0, length);
 }
+
 async function json(config: ProviderConfig, operation: string, params: Record<string,string>, signal?: AbortSignal) {
   const bytes = await request(config,operation,params,{},signal,async response => {
     if (response.status !== 200) throw invalid();
     return boundedBody(response,1024 * 1024);
   });
-  try { return JSON.parse(Buffer.from(bytes).toString('utf8')); } catch { throw invalid(); }
+  try { return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); } catch { throw invalid(); }
 }
 export async function* listProvider(config: ProviderConfig, directory: string, signal: AbortSignal) {
   const cursors = new Set<string>(), names = new Set<string>();
@@ -94,20 +110,18 @@ export async function verifyProvider(source: ProviderSource, signal?: AbortSigna
 export async function readProvider(source: ProviderSource, offset: number, length: number, signal?: AbortSignal) {
   if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length < 0 || length > 64*1024*1024
     || offset > source.size - length) throw new RangeError('Invalid provider byte range');
+  signal?.throwIfAborted();
   const bytes = new Uint8Array(length);
   for (let filled = 0; filled < length;) {
     const start = offset + filled, count = Math.min(PROVIDER_BLOCK,length - filled), end = start + count - 1;
     const etag = '"' + source.revision + '"';
-    const part = await request(source.provider,'content',{objectId:source.objectId},{range:`bytes=${start}-${end}`,'if-match':etag,'accept-encoding':'identity'},signal,
+    await request(source.provider,'content',{objectId:source.objectId},{range:`bytes=${start}-${end}`,'if-match':etag,'accept-encoding':'identity'},signal,
       async response => {
         const encoding = response.headers.get('content-encoding');
         if (response.status !== 206 || (encoding && encoding !== 'identity') || response.headers.get('etag') !== etag
           || response.headers.get('content-range') !== `bytes ${start}-${end}/${source.size}`) throw invalid();
-        const body = await boundedBody(response,count);
-        if (body.length !== count) throw invalid();
-        return body;
+        return boundedBody(response, count, bytes.subarray(filled, filled + count));
       });
-    bytes.set(part,filled);
     filled += count;
   }
   return bytes;
