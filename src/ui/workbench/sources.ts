@@ -1,3 +1,4 @@
+import { diagnosticMessage } from '../diagnostic-message.ts';
 import { selectVideoInputs } from '../video-input.ts';
 import { localOnly } from '../../services/build-profile.ts';
 import { installLocalSourceBrowser } from '../local-source-browser.ts';
@@ -234,7 +235,7 @@ export function createSourcesPane(shared: WorkbenchShared) {
     const row = createLibraryFileRow(item, {
       slots, tooltip, home,
       loading:loadingSource?.key === item.key && loadingConfirmed ? loadingSource.status() : null,
-      failed:sourceLoadError?.key === item.key ? sourceLoadError.message : null,
+      failed:sourceLoadError?.key === item.key ? diagnosticMessage(sourceLoadError.message) : null,
       offline:libraryBrowser.page()?.roots.some(root => root.id === item.library?.rootId && root.state === 'offline'),
       removeDisabled:session.getViewState().busy || !!loadingSource, open:() => addToView(item), remove:() => removeFromView(item),
     });

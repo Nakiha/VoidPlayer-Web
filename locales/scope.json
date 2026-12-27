@@ -188,17 +188,11 @@
   ],
   "notCovered": [
     {
-      "area": "Raw diagnostics from server, session, codecs and import clients",
+      "area": "Raw server responses and external decoder or import errors",
       "files": [
-        "server/",
-        "src/session.ts",
-        "src/media/decoding/ffmpeg-media.ts",
-        "src/media/decoding/packet-media.ts",
-        "src/review/saved-workspaces.ts",
-        "shared/review/workspace-file.ts",
-        "src/services/library.ts"
+        "server/"
       ],
-      "reason": "Original underlying diagnostic reasons are retained alongside localized UI context. Stable root reason codes, cache display data, HTTP status/code metadata and measurement error codes cover server-owned admin summaries; codec reference capability errors retain their existing semantic codes."
+      "reason": "Service-owned messages and external diagnostics remain verbatim. Registered browser and shared diagnostics use locales/diagnostics.json at the display boundary."
     },
     {
       "area": "Raw diagnostic JSON, filenames, media titles, actors, comments and workspace content",

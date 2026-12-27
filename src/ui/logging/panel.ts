@@ -1,3 +1,4 @@
+import { diagnosticMessage } from '../diagnostic-message.ts';
 import { localOnly } from '../../services/build-profile.ts';
 import { mountLocalizedShell } from '../localized-shell.ts';
 import { t, th, onLanguageChange, formatDate, msg } from '../../i18n.ts';
@@ -113,7 +114,7 @@ export function installLogPanel(container: HTMLElement, toasts: ToastStack) {
     menu.setOptions(sessions); syncMenu();
     await snapshot(false, !reportDocument);
     const historyError = history.error;
-    if (historyError) message(() => t(msg("logPanel.unableToReadLogHistory", "历史日志读取异常：{p0}"), { p0: historyError }), true);
+    if (historyError) message(() => t(msg("logPanel.unableToReadLogHistory", "历史日志读取异常：{p0}"), { p0: diagnosticMessage(historyError) }), true);
   }
   const action = async (name: string, work: () => unknown | Promise<unknown>, record = true) => {
     if (busy) return;
@@ -122,7 +123,7 @@ export function installLogPanel(container: HTMLElement, toasts: ToastStack) {
     try { if (record) await traceOperation('ui', `logs.${name}`, { sessionId: selectedSession }, work); else await work(); }
     catch (error) {
       const text = error instanceof Error ? error.message : String(error);
-      if (name === 'upload') toast(text, true); else message(text, true);
+      if (name === 'upload') toast(text, true); else message(() => diagnosticMessage(text), true);
     }
     finally {
       busy = false;
@@ -148,7 +149,7 @@ export function installLogPanel(container: HTMLElement, toasts: ToastStack) {
     if (disposed || !dialog.open || pane.hidden) return;
     if (busy || syncing) { refreshRequested = true; return; }
     syncing = true; refreshRequested = false;
-    void refresh().catch(error => { if (!disposed && dialog.open && !pane.hidden) message(error instanceof Error ? error.message : String(error), true); }).finally(() => {
+    void refresh().catch(error => { if (!disposed && dialog.open && !pane.hidden) message(() => diagnosticMessage(error instanceof Error ? error.message : String(error)), true); }).finally(() => {
       syncing = false;
       if (!disposed) { controls(); if (refreshRequested && !busy) syncVisibleLogs(); }
     });

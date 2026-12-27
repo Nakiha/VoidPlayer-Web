@@ -1,3 +1,4 @@
+import { diagnosticMessage } from './diagnostic-message.ts';
 import { installAnnotationActivity } from './annotation-activity.ts';
 import { formatTime } from '../../shared/review/model.ts';
 import { mergeAnnotationEvents } from '../../shared/review/annotation-events.ts';
@@ -43,7 +44,7 @@ export function installAnnotationSync(session: ReviewSession, editing: () => boo
     const conflicts = drafts.filter(draft => own(draft) && draft.conflict);
     const queued = drafts.filter(draft => own(draft) && !draft.space.startsWith('local-'));
     const remote = available && (queued.length > 0 || session.getViewState().tracks.some(track => !!track.source));
-    const message = failure || (saving || pending.size ? t(msg('sync.savingLocal', '正在保存到本机…'))
+    const message = diagnosticMessage(failure) || (saving || pending.size ? t(msg('sync.savingLocal', '正在保存到本机…'))
       : conflicts.length ? t(msg('sync.pendingCount', '{n, plural, other {# 条标注需要处理}}'), { n: conflicts.length })
       : queued.length && remote ? t(msg('sync.savedPendingSync', '已存本机 · 等待同步'))
       : remote ? t(msg('sync.synced', '已同步')) : t(msg('sync.savedLocal', '已存本机')));
@@ -68,7 +69,7 @@ export function installAnnotationSync(session: ReviewSession, editing: () => boo
         target.textContent = [media.find(item => item.id === mark.mediaId)?.name, formatTime(mark.frame.ptsUs)].filter(Boolean).join(' · ');
         row.append(target);
       }
-      reason.textContent = draft.conflict ?? '';
+      reason.textContent = diagnosticMessage(draft.conflict ?? '');
       const actions = document.createElement('div');
       actions.className = 'sync-conflict-actions';
       const discard = document.createElement('button');

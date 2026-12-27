@@ -1,3 +1,4 @@
+import { diagnosticMessage } from './diagnostic-message.ts';
 import { t, onLanguageChange, msg } from '../i18n.ts';
 import { randomUUID } from '../../shared/utils/uuid.ts';
 import { captureFrame } from '../presentation/presenter.ts';
@@ -198,7 +199,7 @@ export function installDrawingEditor(session: ReviewSession, sources: Record<Slo
         else group.markId = session.addMark({ slot, ...value }).id;
       }
       $('drawing-status').textContent = t(msg("shell.recorded", "已记录")); error.hidden = true; thumbnails();
-    } catch (e) { error.hidden = false; error.textContent = e instanceof Error ? e.message : String(e); $('drawing-status').textContent = t(msg("drawing.notRecorded", "未记录")); }
+    } catch (e) { error.hidden = false; error.textContent = diagnosticMessage(e instanceof Error ? e.message : String(e)); $('drawing-status').textContent = t(msg("drawing.notRecorded", "未记录")); }
     finally { saving = false; }
   }
   function finishText() {

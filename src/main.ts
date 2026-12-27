@@ -191,7 +191,7 @@ let mixedColorToast: (() => void) | null = null;
 const identitySettings = localOnly ? { ready: Promise.resolve(), dispose() {} } : installIdentitySettings(actor => session.setActor(actor));
 const drawingEditor = installDrawingEditor(session, canvases);
 const markPreviewBackfill = installMarkPreviewBackfill(session, canvases, () => drawingEditor.active());
-const notify = (message: string) => { toasts.show(message); };
+const notify = (message: string) => { toasts.show(() => diagnosticMessage(message)); };
 const viewportChrome = installViewportChrome(document.querySelector<HTMLElement>('.viewport-surface')!,
   $<HTMLButtonElement>('toggle-chrome'), topbar, () => fitAll());
 const workbench = installWorkbench(session, act, openMarkDialog, notify, viewportChrome.setPanelOpen);

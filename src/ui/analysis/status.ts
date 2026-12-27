@@ -1,3 +1,4 @@
+import { diagnosticMessage } from '../diagnostic-message.ts';
 import type { ReviewSession } from '../../session.ts';
 import type { Slot } from '../../../shared/review/model.ts';
 import { getLocale, t, msg } from '../../i18n.ts';
@@ -170,7 +171,7 @@ export function installAnalysisStatus(options: {
       } else {
         wrap.title = t(msg("analysis.frameTitleBase", "轨道 {slot} 上屏帧：会话 PTS {pts}（{ptsUs} µs）"), { slot: entry.slot, pts: formatAxis(sessionPts), ptsUs: sessionPts })
           + (f != null ? t(msg("analysis.frameTitleSourcePts", " · 源 PTS {sourcePtsUs} µs"), { sourcePtsUs: f.sourcePtsUs }) : '')
-          + (hit?.note ? t(msg("analysis.frameTitleRankPending", " · 帧号 —（{note}）"), { note: hit.note }) : t(msg("analysis.frameTitleQuerying", " · 帧号查询中")));
+          + (hit?.note ? t(msg("analysis.frameTitleRankPending", " · 帧号 —（{note}）"), { note: diagnosticMessage(hit.note) }) : t(msg("analysis.frameTitleQuerying", " · 帧号查询中")));
       }
       items.push(wrap);
       summary.push(sessionPts == null || value == null ? `${entry.slot} —` : `${entry.slot} #${value}`);

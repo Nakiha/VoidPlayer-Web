@@ -111,7 +111,9 @@ async function initializeLocked(sources:HTMLCanvasElement[],token:number,key:str
       if(!gpuGuard.isCurrent(token)){cleanupPending();return;}
       const canvas=document.createElement('canvas');canvas.className='frame-presentation';canvas.hidden=true;
       canvas.setAttribute('role', 'img');
-      canvas.setAttribute('aria-label', source.getAttribute('aria-label') ?? '当前视频画面');
+      // The shell localizes the source in place. Keep that association after a language change.
+      if (source.id) canvas.setAttribute('aria-labelledby', source.id);
+      else if (source.ariaLabel) canvas.setAttribute('aria-label', source.ariaLabel);
       source.classList.add('frame-source');
       source.closest('.frame-stage')!.prepend(canvas);
       try{

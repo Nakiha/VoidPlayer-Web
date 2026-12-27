@@ -1,3 +1,4 @@
+import { diagnosticMessage } from './diagnostic-message.ts';
 import { t, th, msg, onLanguageChange } from '../i18n.ts';
 import { gpuApplyEnhancement } from '../presentation/webgpu-presenter.ts';
 import { createPresentationEnhancement } from '../presentation/enhancement.ts';
@@ -137,7 +138,7 @@ export function installEnhancement(canvases: Record<Slot, HTMLCanvasElement>, si
       case 'overloaded':
         output.textContent = t(msg('enhancement.overloaded', 'GPU 未能跟上播放，已回到原画。可降低倍率或重新应用增强。'));
         break;
-      case 'error': output.textContent = t(msg('enhancement.error', '当前画面增强失败。{reason}'), { reason: status.reason }); break;
+      case 'error': output.textContent = t(msg('enhancement.error', '当前画面增强失败。{reason}'), { reason: diagnosticMessage(status.reason) }); break;
       case 'off':
       case 'loading': output.textContent = ''; break;
     }

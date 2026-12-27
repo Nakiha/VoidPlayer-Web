@@ -1,4 +1,5 @@
 import zhCN from './i18n/generated/zh-CN.js';
+import { createDiagnosticTranslator } from './i18n/diagnostics.ts';
 import type { Sources, MessageParameters } from './i18n/generated/types.ts';
 import { createLocaleController, parseLanguagePreference, resolveLocale } from './i18n/locale.ts';
 import type { Locale, LanguagePreference } from './i18n/locale.ts';
@@ -26,6 +27,8 @@ export const getLocale=controller.getLocale;
 export const getLanguagePreference=controller.getPreference;
 export const getLocaleRevision=controller.getRevision;
 export const onLanguageChange=controller.subscribe;
+const translateDiagnostic = createDiagnosticTranslator(zhCN, controller.message);
+export function coreDiagnostic(raw: string) { return getLocale() === 'en' ? translateDiagnostic(raw) : raw; }
 export function t<K extends MessageKey>(descriptor: Descriptor<K>, ...args: Args<K>): string {
   return controller.message(descriptor as unknown as string,args[0] as Record<string,string|number> | undefined);
 }

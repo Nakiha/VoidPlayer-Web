@@ -1,5 +1,5 @@
 import type { MediaDiagnostic } from '../../shared/media/io/media-errors.ts';
-import { msg, t } from '../i18n.ts';
+import { coreDiagnostic, msg, t } from '../i18n.ts';
 import { classifyUserError } from '../session/errors.ts';
 
 function translateUserError(raw: string): string {
@@ -33,7 +33,7 @@ function translateUserError(raw: string): string {
     case 'empty-video-file':
       return t(msg('error.emptyVideoFile', '请选择非空的视频文件'));
     default:
-      return raw;
+      return coreDiagnostic(raw);
   }
 }
 

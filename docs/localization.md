@@ -4,6 +4,12 @@ The player shell, every settings pane, track controls and inspector, annotations
 
 Server-owned root restrictions and cache descriptions carry additive stable codes or structured display fields. Administration errors show localized actionable guidance plus their original cause; server API error text, statuses, enums and stored data remain compatible. Raw log JSON, filenames, metadata, actor/workspace/track names, shared-space names and annotation content stay unchanged. Transport/import/codec diagnostics are still original evidence beside their translated owning UI context. An older server lacking the additive display fields falls back to its original diagnostic strings; new UI and server versions are needed together for fully localized admin detail labels. Machine-facing tool names/descriptions and service logs are stable diagnostic/protocol material, not language-dependent GUI labels.
 
+### Core diagnostics
+
+The core and shared modules keep their raw strings in errors, workers, logs, events and API responses. At display time the UI can translate an entire recognized diagnostic. `locales/diagnostics.json` gives each Chinese source a stable `diagnostic.*` ID. Extraction checks `src/` and `shared/` for new error constructors, container validation helpers and structured failure reasons. It rejects missing mappings, ambiguous patterns and unused entries. Existing session error codes retain their UI messages. External details on coded media errors stay alongside the localized guidance.
+
+Use simple named placeholders in source order. Only `cause`, `context` and `operation` may contain another diagnostic. `fields` is a list of changed file attributes. Filenames and arbitrary values stay literal. A unit test exercises every registered entry with distinct placeholder values. The lookup is initialized on the first English diagnostic, outside the worker and playback paths.
+
 ## Editing messages
 
 Keep a semantic, stable ID and readable Chinese default beside the UI that owns it:

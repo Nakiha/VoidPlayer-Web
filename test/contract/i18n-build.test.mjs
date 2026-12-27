@@ -101,6 +101,26 @@ test('scope completeness catches new hardcoded copy and does not mask unused exc
  }finally{rmSync(temp,{recursive:true});}
 });
 
+test('new core and shared diagnostics require registered translations, including parameters and seek failures', () => {
+  withCatalogProject(temp => {
+    mkdirSync(join(temp, 'shared'));
+    writeFileSync(join(temp, 'src/core.ts'), "throw new Error('操作暂不可用。');");
+    assert.throws(() => validateScope(temp), /Unregistered diagnostic.*core.ts/);
+    writeFileSync(join(temp, 'src/core.ts'), "log.warn('media', '诊断原文');throw new DOMException('已取消。', 'AbortError');");
+    writeFileSync(join(temp, 'shared/frame.ts'), "throw new MediaOpenError('decode', `画面 ${number} 不可用。`);");
+    assert.throws(() => validateScope(temp), /Unregistered diagnostic.*frame.ts/);
+    const registered = { 'diagnostic.frameUnavailable': '画面 {number} 不可用。' };
+    writeFileSync(join(temp, 'locales/diagnostics.json'), JSON.stringify(registered));
+    validateScope(temp);
+    assert.deepEqual(extract(temp)['diagnostic.frameUnavailable'].locations, ['shared/frame.ts:1']);
+    writeFileSync(join(temp, 'src/core.ts'), "const result = { reason: '定位失败。' };");
+    assert.throws(() => validateScope(temp), /Unregistered diagnostic.*定位失败/);
+    writeFileSync(join(temp, 'src/core.ts'), '');
+    writeFileSync(join(temp, 'shared/frame.ts'), '');
+    assert.throws(() => validateScope(temp), /Unused diagnostic/);
+  });
+});
+
 test('translation dependencies do not enter media/worker/presenter graphs or progress callbacks',()=>{
  checkMediaTranslationBoundary(root);
  for(const file of ['src/main.ts','src/ui/workbench/tracks.ts']){

@@ -1,3 +1,4 @@
+import { diagnosticMessage } from '../diagnostic-message.ts';
 import { msg, t } from '../../i18n.ts';
 import { formatTime } from '../../../shared/review/model.ts';
 import type { Slot } from '../../../shared/review/model.ts';
@@ -219,7 +220,7 @@ export function installAnalysisRangeEditor(deps: AnalysisRangeEditorDeps) {
             rangeError.hidden = true;
             return value;
           } catch (error) {
-            rangeError.textContent = error instanceof Error ? error.message : String(error);
+            rangeError.textContent = diagnosticMessage(error instanceof Error ? error.message : String(error));
             rangeError.hidden = false;
             throw error;
           }

@@ -1,3 +1,4 @@
+import { diagnosticMessage } from '../diagnostic-message.ts';
 import type { ReviewSession } from '../../session.ts';
 import type { Slot } from '../../../shared/review/model.ts';
 import type { AnalysisResult } from '../../../shared/analysis/metadata/types.ts';
@@ -150,7 +151,7 @@ export function installAnalysisGestures(options: {
         inspection.state.kbTrack = g.slot;
         void act(() => session.seek(resolved.sessionPtsUs), 'analysis.seek', { slot: g.slot, ptsUs: resolved.sessionPtsUs });
       } else {
-        live.textContent = t(msg("analysis.seekReason", "轨道 {slot}：{reason}"), { slot: g.slot, reason: resolved.reason });
+        live.textContent = t(msg("analysis.seekReason", "轨道 {slot}：{reason}"), { slot: g.slot, reason: diagnosticMessage(resolved.reason) });
       }
     } else if (picked && picked.kind === 'bucket') {
       const g = picked as BucketGlyph;
@@ -167,7 +168,7 @@ export function installAnalysisGestures(options: {
             inspection.state.kbTrack = g.slot;
             void act(() => session.seek(resolved.sessionPtsUs), 'analysis.seek', { slot: g.slot, ptsUs: resolved.sessionPtsUs });
           } else {
-            live.textContent = t(msg("analysis.seekReason", "轨道 {slot}：{reason}"), { slot: g.slot, reason: resolved.reason });
+            live.textContent = t(msg("analysis.seekReason", "轨道 {slot}：{reason}"), { slot: g.slot, reason: diagnosticMessage(resolved.reason) });
           }
         } else {
           // 慢路径：样本不在当前视口结果中，走 session 统一动作入口
@@ -185,7 +186,7 @@ export function installAnalysisGestures(options: {
             if ('sessionPtsUs' in res) {
               inspection.state.kbTrack = g.slot;
             } else if (res.reason !== '定位已被更新的请求取代。') {
-              live.textContent = t(msg("analysis.seekReason", "轨道 {slot}：{reason}"), { slot: g.slot, reason: res.reason });
+              live.textContent = t(msg("analysis.seekReason", "轨道 {slot}：{reason}"), { slot: g.slot, reason: diagnosticMessage(res.reason) });
             }
           }, 'analysis.seek', { slot: g.slot, sampleId: peakId });
         }
@@ -200,7 +201,7 @@ export function installAnalysisGestures(options: {
         if ('sessionPtsUs' in resolved) {
           inspection.state.kbTrack = target.slot;
           void act(() => session.seek(resolved.sessionPtsUs), 'analysis.seek', { slot: target.slot, sampleId: target.reference.sample.sampleId });
-        } else live.textContent = t(msg('analysis.seekReason', '轨道 {slot}：{reason}'), { slot: target.slot, reason: resolved.reason });
+        } else live.textContent = t(msg('analysis.seekReason', '轨道 {slot}：{reason}'), { slot: target.slot, reason: diagnosticMessage(resolved.reason) });
       }
     }
     // 单击不重绘底图；高亮随 hover 已在覆盖层更新。
@@ -296,7 +297,7 @@ export function installAnalysisGestures(options: {
       if (ref) {
         const resolved = session.resolveAnalysisSeek(focus, { effectivePtsUs: ref.sample.effectivePtsUs });
         if ('sessionPtsUs' in resolved) void act(() => session.seek(resolved.sessionPtsUs), 'analysis.seek', {});
-        else { live.textContent = resolved.reason; }
+        else { live.textContent = diagnosticMessage(resolved.reason); }
         return;
       }
       live.textContent = t(msg("analysis.noSampleAtTime", "轨道 {slot} 在该时间无可定位样本"), { slot: focus });

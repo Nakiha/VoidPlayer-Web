@@ -21,22 +21,81 @@ export function parameters(source) {
     for (const c of token.cases ?? []) walk(c.tokens);
   } } walk(parse(source)); return Object.fromEntries(Object.entries(result).sort());
 }
+// Error.message and reason fields cross worker, API and logging boundaries unchanged.
+// Link them to display-only catalog entries without importing the UI into either core.
+const diagnosticCalls = new Set([
+  'bad', 'invalid', 'invalidVideo', 'unsupported', 'damaged', 'fail', 'this.fail', 'packetDecodeError', 'validateMarkText',
+  'LocalDatabase', 'checkedHeap', 'warnings.push', 'reject',
+]);
+function diagnosticSource(node) {
+  if (ts.isStringLiteralLike(node)) return node.text;
+  if (ts.isTemplateExpression(node)) return node.head.text + node.templateSpans.map(span => '{}' + span.literal.text).join('');
+}
+function requiresTranslation(node, tree) {
+  let owner = node.parent;
+  while (owner && (ts.isBinaryExpression(owner) || ts.isConditionalExpression(owner)
+    || ts.isParenthesizedExpression(owner) || ts.isAsExpression(owner))) owner = owner.parent;
+  if (ts.isPropertyAssignment(owner)) return /^(reason|error|message|note|warning|indexWarning)$/.test(owner.name.getText(tree));
+  if (!(ts.isCallExpression(owner) || ts.isNewExpression(owner))) return false;
+  const name = owner.expression.getText(tree);
+  return /(?:Error|Failure)$/.test(name) || diagnosticCalls.has(name);
+}
+
 export function extract(root) {
-  const messages = {};
-  function scan(dir) { for (const entry of readdirSync(dir,{withFileTypes:true}).sort((a,b)=>a.name.localeCompare(b.name))) {
-    const file=resolve(dir,entry.name); if(entry.isDirectory()){if(entry.name !== 'generated')scan(file);continue;} if(!file.endsWith('.ts'))continue;
-    const source=readFileSync(file,'utf8'); const tree=parseSource(file, source);
-    function visit(node){
-      if(ts.isCallExpression(node)&&ts.isIdentifier(node.expression)&&node.expression.text==='msg'){
-        const [id,text]=node.arguments;
-        if(!id||!text||!ts.isStringLiteral(id)||!ts.isStringLiteral(text))throw new Error(`Descriptor must use literal id and source: ${sourcePath(root,file)}`);
-        const params=parameters(text.text);
-        if(messages[id.text]&&messages[id.text].source!==text.text)throw new Error(`Conflicting message ID: ${id.text}`);
-        const message=messages[id.text]??={source:text.text,params,locations:[]};
-        message.locations.push(`${sourcePath(root,file)}:${tree.getLineAndCharacterOfPosition(node.getStart()).line+1}`);
-      }ts.forEachChild(node,visit);
-    } visit(tree);
-  }}scan(resolve(root,'src'));return Object.fromEntries(Object.entries(messages).sort());
+  const messages = {}, diagnostics = new Map(), unregistered = [];
+  const location = resolve(root, 'locales/diagnostics.json');
+  const registered = existsSync(location) ? JSON.parse(readFileSync(location, 'utf8')) : {};
+  for (const [id, source] of Object.entries(registered)) {
+    if (!/^diagnostic\.[a-zA-Z][a-zA-Z0-9.]*$/.test(id)) throw new Error('Invalid diagnostic ID: ' + id);
+    const key = source.replace(/\{\w+\}/g, '{}');
+    if (key.replaceAll('{}', '').match(/[{}]/) || key.includes('{}{}') || diagnostics.has(key)) {
+      throw new Error('Ambiguous diagnostic: ' + id);
+    }
+    diagnostics.set(key, id);
+    messages[id] = { source, params: parameters(source), locations: [] };
+  }
+  function scan(dir) {
+    for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const file = resolve(dir, entry.name);
+      if (entry.isDirectory()) { if (entry.name !== 'generated') scan(file); continue; }
+      if (!file.endsWith('.ts')) continue;
+      const path = sourcePath(root, file), tree = parseSource(file, readFileSync(file, 'utf8'));
+      const core = !/^src\/(?:ui|admin|i18n)\//.test(path);
+      const at = node => path + ':' + (tree.getLineAndCharacterOfPosition(node.getStart()).line + 1);
+      function visit(node) {
+        if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'msg') {
+          const [id, text] = node.arguments;
+          if (!id || !text || !ts.isStringLiteral(id) || !ts.isStringLiteral(text)) {
+            throw new Error('Descriptor must use literal id and source: ' + path);
+          }
+          if (id.text.startsWith('diagnostic.') || (messages[id.text] && messages[id.text].source !== text.text)) {
+            throw new Error('Conflicting message ID: ' + id.text);
+          }
+          const message = messages[id.text] ??= { source: text.text, params: parameters(text.text), locations: [] };
+          message.locations.push(at(node));
+          return;
+        }
+        const raw = core && diagnosticSource(node);
+        if (raw && /\p{Script=Han}/u.test(raw)) {
+          const id = diagnostics.get(raw);
+          if (id) messages[id].locations.push(at(node));
+          else if (requiresTranslation(node, tree)) unregistered.push([at(node), raw]);
+        }
+        ts.forEachChild(node, visit);
+      }
+      visit(tree);
+    }
+  }
+  scan(resolve(root, 'src'));
+  if (existsSync(resolve(root, 'shared'))) scan(resolve(root, 'shared'));
+  // Session errors with existing semantic codes are already translated via error.* in the UI.
+  const known = new Set(Object.entries(messages).filter(([id]) => id.startsWith('error.')).map(([, m]) => m.source + '。'));
+  const missing = unregistered.filter(([, raw]) => !known.has(raw));
+  if (missing.length) throw new Error(missing.map(([at, raw]) => 'Unregistered diagnostic: ' + at + ': ' + raw).join('\n'));
+  for (const id of diagnostics.values()) {
+    if (!messages[id].locations.length) throw new Error('Unused diagnostic: ' + id);
+  }
+  return Object.fromEntries(Object.entries(messages).sort());
 }
 export function validate(messages,catalog) {
   for(const [id,message]of Object.entries(messages)){
@@ -52,7 +111,8 @@ export function validate(messages,catalog) {
   }
   for(const id of Object.keys(catalog))if(!messages[id])throw new Error(`Unknown catalog ID: ${id}`);
 }
-export function validateScope(root) {
+export function validateScope(root, inventory) {
+  if (!inventory) extract(root);
   const scope = JSON.parse(readFileSync(resolve(root,'locales/scope.json'),'utf8'));
   function classified(directory) {
     for(const entry of readdirSync(directory,{withFileTypes:true})) {
@@ -106,7 +166,7 @@ export function generate(root,mode='check') {
     writeFileSync(resolve(directory,'message-locations.json'),JSON.stringify(locations,null,2)+'\n');return messages;
   }
   validate(messages,catalog);
-  validateScope(root);
+  validateScope(root, extracted);
   const inventory=JSON.stringify(messages,null,2)+'\n';
   if(mode==='check' && readGenerated(resolve(root,'locales/messages.json'))!==inventory)throw new Error('Outdated message inventory; run npm run i18n:extract');
   const types='// Generated by scripts/i18n.mjs. Do not edit.\nexport interface Sources {\n'+Object.entries(messages).map(([id,m])=>`  ${JSON.stringify(id)}: ${JSON.stringify(m.source)};`).join('\n')+'\n}\nexport interface MessageParameters {\n'+Object.entries(messages).map(([id,m])=>`  ${JSON.stringify(id)}: { ${Object.entries(m.params).map(([n,t])=>`${JSON.stringify(n)}: ${t}`).join('; ')} };`).join('\n')+'\n}\n';

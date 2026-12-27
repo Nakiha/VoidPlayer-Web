@@ -1,3 +1,4 @@
+import { diagnosticMessage } from './diagnostic-message.ts';
 import { localOnly } from '../services/build-profile.ts';
 import { currentActor } from '../services/identity.ts';
 import { prepareOfflineUpdate } from './offline-app.ts';
@@ -275,7 +276,7 @@ export function installUriState(session: ReviewSession, options: {
       watchAddress(url);
     }
   }).catch(error => {
-    options.toasts.show((error as Error).message, { kind: 'error', durationMs: 0 });
+    options.toasts.show(() => diagnosticMessage((error as Error).message), { kind: 'error', durationMs: 0 });
   }).finally(() => { startupPending = false; opening = false; controls(); root.removeAttribute('data-workspace-opening'); options.openingChanged?.(); });
   controls();
   onLanguageChange(controls, life.signal);

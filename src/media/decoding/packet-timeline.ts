@@ -241,7 +241,7 @@ export class PacketTimeline {
         if (error instanceof DOMException && error.name === 'AbortError') throw error;
         // The timeline can no longer trust its cursor. Preserve the packet
         // context and cause without promoting a defect to a retryable stage.
-        this.failure = new Error(context + '失败：' + String(error), { cause: error });
+        this.failure = new Error(`${context}失败：${String(error)}`, { cause: error });
         throw this.failure;
       }
       const failure = packetDecodeError(error, context);

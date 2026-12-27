@@ -2988,6 +2988,2634 @@
     "source": "核对来源与指纹，按系统提示完成导入",
     "params": {}
   },
+  "diagnostic.analysis.awaitIndex": {
+    "source": "索引尚未建立，暂无分析数据。",
+    "params": {}
+  },
+  "diagnostic.analysis.axis": {
+    "source": "时间基准必须是 pts 或 dts。",
+    "params": {}
+  },
+  "diagnostic.analysis.bitrate": {
+    "source": "分析码率窗口无效。",
+    "params": {}
+  },
+  "diagnostic.analysis.curveInterval": {
+    "source": "分析曲线区间必须是整数微秒。",
+    "params": {}
+  },
+  "diagnostic.analysis.curveWidth": {
+    "source": "曲线像素宽度超出范围。",
+    "params": {}
+  },
+  "diagnostic.analysis.decoder": {
+    "source": "该片源的解码路径暂不支持码流分析。",
+    "params": {}
+  },
+  "diagnostic.analysis.enumerating": {
+    "source": "原生包元数据枚举中，数值为暂定。",
+    "params": {}
+  },
+  "diagnostic.analysis.interval": {
+    "source": "分析查询区间必须是整数微秒。",
+    "params": {}
+  },
+  "diagnostic.analysis.invalidRankTime": {
+    "source": "排名时间无效。",
+    "params": {}
+  },
+  "diagnostic.analysis.layout": {
+    "source": "分析布局无效。",
+    "params": {}
+  },
+  "diagnostic.analysis.noDts": {
+    "source": "该片源没有可用的 DTS 时间，无法按解码时间查看。",
+    "params": {}
+  },
+  "diagnostic.analysis.provisional": {
+    "source": "后台索引构建中，数值为暂定。",
+    "params": {}
+  },
+  "diagnostic.analysis.range": {
+    "source": "分析视图范围无效。",
+    "params": {}
+  },
+  "diagnostic.analysis.rankTime": {
+    "source": "排名时间必须是有限微秒数。",
+    "params": {}
+  },
+  "diagnostic.analysis.timeBase": {
+    "source": "分析时间基准无效。",
+    "params": {}
+  },
+  "diagnostic.analysis.unavailable": {
+    "source": "该解码路径暂不支持码流分析。",
+    "params": {}
+  },
+  "diagnostic.analysis.width": {
+    "source": "查询像素宽度超出范围。",
+    "params": {}
+  },
+  "diagnostic.analysis.window": {
+    "source": "码率滑窗必须为正整数微秒。",
+    "params": {}
+  },
+  "diagnostic.annexB.access": {
+    "source": "需要从随机访问画面开始。",
+    "params": {}
+  },
+  "diagnostic.annexB.emptyNal": {
+    "source": "NAL 单元为空。",
+    "params": {}
+  },
+  "diagnostic.annexB.index": {
+    "source": "裸码流画面索引无效或已释放。",
+    "params": {}
+  },
+  "diagnostic.annexB.indexVersion": {
+    "source": "裸码流索引版本不受支持。",
+    "params": {}
+  },
+  "diagnostic.annexB.missingStartCode": {
+    "source": "缺少起始码。",
+    "params": {}
+  },
+  "diagnostic.annexB.noIndex": {
+    "source": "找不到可用的画面索引。",
+    "params": {}
+  },
+  "diagnostic.annexB.noNal": {
+    "source": "缺少 NAL 单元。",
+    "params": {}
+  },
+  "diagnostic.annexB.noParameters": {
+    "source": "未找到 AVC、HEVC 或 VVC 参数集。",
+    "params": {}
+  },
+  "diagnostic.annexB.noPicture": {
+    "source": "未找到可播放画面。",
+    "params": {}
+  },
+  "diagnostic.annexB.order": {
+    "source": "画面顺序计数冲突。",
+    "params": {}
+  },
+  "diagnostic.annexB.parameters": {
+    "source": "参数集超出读取上限。",
+    "params": {}
+  },
+  "diagnostic.annexB.pictureLimit": {
+    "source": "裸码流画面数量超出索引上限。",
+    "params": {}
+  },
+  "diagnostic.annexB.pictureSize": {
+    "source": "单幅画面的码流超出读取上限。",
+    "params": {}
+  },
+  "diagnostic.annexB.released": {
+    "source": "裸码流已释放。",
+    "params": {}
+  },
+  "diagnostic.annexB.serverIndex": {
+    "source": "服务端裸码流播放索引不可用。",
+    "params": {}
+  },
+  "diagnostic.annexB.startCode": {
+    "source": "裸码流画面起始码与索引不一致。",
+    "params": {}
+  },
+  "diagnostic.benchmark.cancelled": {
+    "source": "性能检查已取消。",
+    "params": {}
+  },
+  "diagnostic.benchmark.duration": {
+    "source": "测试时长必须为 1000–30000 ms。",
+    "params": {}
+  },
+  "diagnostic.benchmark.load": {
+    "source": "请先载入视频并等待定位完成。",
+    "params": {}
+  },
+  "diagnostic.benchmark.running": {
+    "source": "性能检查正在运行。",
+    "params": {}
+  },
+  "diagnostic.benchmark.timeout": {
+    "source": "性能检查超时。",
+    "params": {}
+  },
+  "diagnostic.color.display": {
+    "source": "无效的显示目标或 HDR 参考白。",
+    "params": {}
+  },
+  "diagnostic.color.hdrCheck": {
+    "source": "此 HDR 视频未提供可核对的高位深 BT.2100 平面。请在“色彩与解码”中切换为“浏览器色彩”后重试。",
+    "params": {}
+  },
+  "diagnostic.color.hdrLabels": {
+    "source": "此 HDR 视频未提供标签明确的高位深 BT.2100 原始平面。请在“色彩与解码”中切换为“浏览器色彩”后重试。",
+    "params": {}
+  },
+  "diagnostic.color.hdrPlanes": {
+    "source": "自有色彩需要标签明确的高位深 BT.2100 原始平面，无法处理此 HDR 资源。请尝试“浏览器色彩”。",
+    "params": {}
+  },
+  "diagnostic.color.mode": {
+    "source": "未知色彩模式。",
+    "params": {}
+  },
+  "diagnostic.color.unsupported": {
+    "source": "自有色彩无法处理此视频的像素格式或颜色信息。请在“色彩与解码”中切换为“浏览器色彩”后重试。",
+    "params": {}
+  },
+  "diagnostic.connection.https": {
+    "source": "HTTPS 地址无效。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.analysisCount": {
+    "source": "FFmpeg 播放与分析索引记录数不一致。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.batchData": {
+    "source": "FFmpeg 索引记录 batch 内容无效。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.batchId": {
+    "source": "FFmpeg 索引包身份重复或跨批时间顺序无效。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.batchMemory": {
+    "source": "FFmpeg 索引 batch 内存分配失败。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.batchOrder": {
+    "source": "服务端 FFmpeg 索引 batch 破坏了呈现时间顺序。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.batchOwner": {
+    "source": "FFmpeg 索引 batch 不属于当前 build。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.beginImport": {
+    "source": "FFmpeg 无法开始渐进导入服务端索引。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.boundaryChanged": {
+    "source": "FFmpeg 索引损坏边界在续传期间改变。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.buildChanged": {
+    "source": "FFmpeg 索引 buildId 在续传期间改变。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.cacheLimit": {
+    "source": "FFmpeg 索引超过缓存上限。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.containerBinding": {
+    "source": "FFmpeg 索引尚未绑定到媒体容器上下文。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.damageBoundary": {
+    "source": "FFmpeg 索引损坏边界无效。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.finishImport": {
+    "source": "FFmpeg 无法完成服务端索引导入。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.firstFrame": {
+    "source": "FFmpeg 无法解出首个可显示画面。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.importCount": {
+    "source": "服务端 FFmpeg 索引帧数与导入结果不一致。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.importMemory": {
+    "source": "FFmpeg 索引导入内存分配失败。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.incompleteStream": {
+    "source": "FFmpeg 索引记录流在 complete 前缺少 batch。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.index": {
+    "source": "FFmpeg 索引失败。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.indexVersion": {
+    "source": "FFmpeg 索引版本不受支持。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.lastFrame": {
+    "source": "FFmpeg 索引 watermark 与记录末帧不匹配。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.manifest": {
+    "source": "FFmpeg 索引记录 manifest 无效。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.manifestChanged": {
+    "source": "FFmpeg 索引续传期间 manifest 身份发生改变。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.originChanged": {
+    "source": "服务端索引改变了首帧时间轴起点。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.packetExport": {
+    "source": "FFmpeg 包索引导出失败。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.packetMemory": {
+    "source": "FFmpeg 包索引内存分配失败。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.packetRecordId": {
+    "source": "FFmpeg 包索引身份无效或重复。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.packetRecordLength": {
+    "source": "FFmpeg 包索引记录长度无效。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.rebuilding": {
+    "source": "FFmpeg 索引重建期间无法安全续传已导入前缀。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.recordLength": {
+    "source": "FFmpeg 索引记录长度无效。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.recoveryApi": {
+    "source": "FFmpeg 损坏恢复接口版本不匹配。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.restarted": {
+    "source": "FFmpeg 索引 build 已重启，无法将新记录接到已导入前缀。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.seekCount": {
+    "source": "服务器索引的 seek anchor 数量不匹配，已停止这次解码。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.sequence": {
+    "source": "FFmpeg 完整包索引序号不连续。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.serverUnavailable": {
+    "source": "服务端 FFmpeg 播放索引不可用。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.streamLimit": {
+    "source": "FFmpeg 索引记录流超过缓存上限。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.streamMismatch": {
+    "source": "服务端索引元数据与当前解码流不匹配。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.timeLimit": {
+    "source": "FFmpeg 索引时间超出安全范围。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.timestamp": {
+    "source": "FFmpeg 时间戳超出安全范围。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.unsafeBatch": {
+    "source": "服务端 FFmpeg 索引 batch 无法安全导入。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.unsafeImport": {
+    "source": "服务器索引无法安全导入，已停止这次解码。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.unsafePrefix": {
+    "source": "FFmpeg 无法安全导入损坏前段索引。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.wasmBuild": {
+    "source": "FFmpeg WASM 无法建立该文件的帧索引。",
+    "params": {}
+  },
+  "diagnostic.ffmpeg.watermark": {
+    "source": "FFmpeg 索引记录 batch 序号或 watermark 无效。",
+    "params": {}
+  },
+  "diagnostic.file.blocked": {
+    "source": "文件句柄存储被其他页面阻塞。",
+    "params": {}
+  },
+  "diagnostic.file.changed": {
+    "source": "本地文件 {name} 已变化（{fields}），请重新选择。",
+    "params": {
+      "fields": "string | number",
+      "name": "string | number"
+    }
+  },
+  "diagnostic.file.denied": {
+    "source": "已拒绝访问本地文件 {p0}。",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.file.fieldName": {
+    "source": "文件名",
+    "params": {}
+  },
+  "diagnostic.file.fieldSize": {
+    "source": "大小",
+    "params": {}
+  },
+  "diagnostic.file.missingHandle": {
+    "source": "没有可恢复的本地文件句柄。",
+    "params": {}
+  },
+  "diagnostic.file.moved": {
+    "source": "本地文件 {p0} 已移动或删除，请重新选择。",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.file.permission": {
+    "source": "本地文件访问未获授权，请检查浏览器的网站权限后重试。",
+    "params": {}
+  },
+  "diagnostic.file.permissionSupport": {
+    "source": "当前浏览器不支持持久访问本地文件。",
+    "params": {}
+  },
+  "diagnostic.file.picker": {
+    "source": "系统文件选择器不可用。",
+    "params": {}
+  },
+  "diagnostic.file.restore": {
+    "source": "无法恢复本地文件 {p0}，请重新选择。",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.file.save": {
+    "source": "无法保存本地文件 {p0} 的恢复状态，请重试。",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.file.storage": {
+    "source": "当前环境不支持本地文件句柄存储。",
+    "params": {}
+  },
+  "diagnostic.file.transactionFailed": {
+    "source": "文件句柄事务失败。",
+    "params": {}
+  },
+  "diagnostic.file.transactionInterrupted": {
+    "source": "文件句柄事务中断。",
+    "params": {}
+  },
+  "diagnostic.flv.av1Header": {
+    "source": "AV1 配置头无效。",
+    "params": {}
+  },
+  "diagnostic.flv.avcHeader": {
+    "source": "AVC 配置头无效。",
+    "params": {}
+  },
+  "diagnostic.flv.codec": {
+    "source": "FLV 视频编码暂不支持（支持 AVC、HEVC、AV1、VVC）。",
+    "params": {}
+  },
+  "diagnostic.flv.codecChange": {
+    "source": "不支持文件中途切换视频编码。",
+    "params": {}
+  },
+  "diagnostic.flv.compositionTime": {
+    "source": "缺少 composition time。",
+    "params": {}
+  },
+  "diagnostic.flv.configKeyframe": {
+    "source": "新视频配置必须从关键帧开始。",
+    "params": {}
+  },
+  "diagnostic.flv.configLength": {
+    "source": "视频配置头长度无效。",
+    "params": {}
+  },
+  "diagnostic.flv.configLimit": {
+    "source": "FLV 视频配置数量或大小超过上限。",
+    "params": {}
+  },
+  "diagnostic.flv.configMemory": {
+    "source": "无法分配 FLV 配置头内存。",
+    "params": {}
+  },
+  "diagnostic.flv.configMissing": {
+    "source": "视频数据前缺少配置头。",
+    "params": {}
+  },
+  "diagnostic.flv.context": {
+    "source": "无法创建 FLV 解码上下文。",
+    "params": {}
+  },
+  "diagnostic.flv.coreVersion": {
+    "source": "WASM core 版本过旧，请同步带 FLV 压缩包接口的产物。",
+    "params": {}
+  },
+  "diagnostic.flv.damagedTag": {
+    "source": "标签损坏",
+    "params": {}
+  },
+  "diagnostic.flv.decode": {
+    "source": "WASM 无法解码 FLV 视频包。",
+    "params": {}
+  },
+  "diagnostic.flv.displayOrder": {
+    "source": "显示索引顺序回退。",
+    "params": {}
+  },
+  "diagnostic.flv.duplicatePacket": {
+    "source": "显示索引重复引用同一视频包。",
+    "params": {}
+  },
+  "diagnostic.flv.emptyPacket": {
+    "source": "视频包为空。",
+    "params": {}
+  },
+  "diagnostic.flv.emptyTag": {
+    "source": "视频标签为空。",
+    "params": {}
+  },
+  "diagnostic.flv.enhanced": {
+    "source": "暂不支持 Enhanced FLV 多轨或扩展包类型。",
+    "params": {}
+  },
+  "diagnostic.flv.enhancedHeader": {
+    "source": "Enhanced 视频头被截断。",
+    "params": {}
+  },
+  "diagnostic.flv.firstTagSize": {
+    "source": "首个 PreviousTagSize 无效。",
+    "params": {}
+  },
+  "diagnostic.flv.flags": {
+    "source": "不支持加密或扩展标签标志。",
+    "params": {}
+  },
+  "diagnostic.flv.frameRange": {
+    "source": "FLV 帧位置越界。",
+    "params": {}
+  },
+  "diagnostic.flv.frameType": {
+    "source": "视频帧类型无效。",
+    "params": {}
+  },
+  "diagnostic.flv.gaps": {
+    "source": "文件存在 {p0} 处损坏间隙，已跳过 {p1} 字节并重同步标签；首处偏移={p2}，长度={p3}。缺失的视频数据可能影响附近画面。",
+    "params": {
+      "p0": "string | number",
+      "p1": "string | number",
+      "p2": "string | number",
+      "p3": "string | number"
+    }
+  },
+  "diagnostic.flv.headerSize": {
+    "source": "文件头长度无效。",
+    "params": {}
+  },
+  "diagnostic.flv.hevcHeader": {
+    "source": "HEVC 配置头无效。",
+    "params": {}
+  },
+  "diagnostic.flv.incompleteServer": {
+    "source": "服务端 FLV 索引未能完成，请检查索引服务或升级服务端；网络媒体库不会改为客户端全文件扫描。",
+    "params": {}
+  },
+  "diagnostic.flv.incompleteTag": {
+    "source": "标签不完整",
+    "params": {}
+  },
+  "diagnostic.flv.index": {
+    "source": "FLV 帧索引格式或范围无效。",
+    "params": {}
+  },
+  "diagnostic.flv.indexLimit": {
+    "source": "FLV 帧索引超过安全上限。",
+    "params": {}
+  },
+  "diagnostic.flv.indexVersion": {
+    "source": "FLV 索引版本不受支持。",
+    "params": {}
+  },
+  "diagnostic.flv.noKeyframe": {
+    "source": "没有带配置头和起始关键帧的有效视频。",
+    "params": {}
+  },
+  "diagnostic.flv.notReady": {
+    "source": "FLV 原生解码器尚未就绪。",
+    "params": {}
+  },
+  "diagnostic.flv.packetPosition": {
+    "source": "FLV {p0} {p1} 第 {p2} 帧（包位置 {p3}）",
+    "params": {
+      "p0": "string | number",
+      "p1": "string | number",
+      "p2": "string | number",
+      "p3": "string | number"
+    }
+  },
+  "diagnostic.flv.packetType": {
+    "source": "未知视频包类型。",
+    "params": {}
+  },
+  "diagnostic.flv.previousTagSize": {
+    "source": "PreviousTagSize 与标签长度不一致。",
+    "params": {}
+  },
+  "diagnostic.flv.recovered": {
+    "source": "恢复点之前的依赖帧已跳过，从可独立解码的画面恢复播放。",
+    "params": {}
+  },
+  "diagnostic.flv.recoveryAbsent": {
+    "source": "未找到可独立解码的恢复帧",
+    "params": {}
+  },
+  "diagnostic.flv.recoveryLimit": {
+    "source": "恢复搜索达到上限",
+    "params": {}
+  },
+  "diagnostic.flv.sequenceEnd": {
+    "source": "序列结束标签包含多余的视频数据。",
+    "params": {}
+  },
+  "diagnostic.flv.serverIndex": {
+    "source": "服务端 FLV 播放索引不可用。",
+    "params": {}
+  },
+  "diagnostic.flv.signature": {
+    "source": "不是有效的 FLV 1 文件。",
+    "params": {}
+  },
+  "diagnostic.flv.stale": {
+    "source": "服务端 FLV 索引与源文件首包不一致，请清理旧索引后重试。",
+    "params": {}
+  },
+  "diagnostic.flv.startChanged": {
+    "source": "FLV 索引的起始包发生变化。",
+    "params": {}
+  },
+  "diagnostic.flv.streamId": {
+    "source": "标签 @{p0} 的 stream ID 无效。",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.flv.tagType": {
+    "source": "标签 @{p0} 的类型或标志无效。",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.flv.truncated": {
+    "source": "文件尾部不完整或损坏，已保留有效视频前缀；偏移 {offset} 之后的内容未恢复，原因：{cause}。",
+    "params": {
+      "cause": "string | number",
+      "offset": "string | number"
+    }
+  },
+  "diagnostic.flv.videoHeader": {
+    "source": "视频头被截断。",
+    "params": {}
+  },
+  "diagnostic.flv.workerInit": {
+    "source": "FLV index is not ready (worker 未初始化)",
+    "params": {}
+  },
+  "diagnostic.frame.crop": {
+    "source": "解码帧裁剪区域越界。",
+    "params": {}
+  },
+  "diagnostic.frame.description": {
+    "source": "解码帧描述包含无效的尺寸或长度。",
+    "params": {}
+  },
+  "diagnostic.frame.rgba": {
+    "source": "RGBA 像素长度、行跨度与实际输出尺寸不一致。",
+    "params": {}
+  },
+  "diagnostic.gpu.channel": {
+    "source": "WebGPU 通道画面不可用。",
+    "params": {}
+  },
+  "diagnostic.gpu.legacy": {
+    "source": "已移除 legacy 视频呈现，请移除 colorPipeline=legacy 参数。",
+    "params": {}
+  },
+  "diagnostic.gpu.readback": {
+    "source": "WebGPU 当前画面不可读取。",
+    "params": {}
+  },
+  "diagnostic.gpu.render": {
+    "source": "WebGPU 视频呈现失败。",
+    "params": {}
+  },
+  "diagnostic.gpu.required": {
+    "source": "视频显示需要可用的 WebGPU，请使用受支持的浏览器、系统和显卡，并检查安全连接。",
+    "params": {}
+  },
+  "diagnostic.gpu.restart": {
+    "source": "WebGPU 视频呈现不可用，请刷新页面或重启浏览器。",
+    "params": {}
+  },
+  "diagnostic.gpu.unavailable": {
+    "source": "WebGPU 视频呈现不可用。",
+    "params": {}
+  },
+  "diagnostic.hevc.codedMismatch": {
+    "source": "HEVC 解码输出编码尺寸与 SPS 不一致：期望 coded={p0}×{p1}、期望可见 {p2}×{p3}，实际 coded={p4}×{p5}, visible={p6}×{p7}, display={p8}×{p9}。",
+    "params": {
+      "p0": "string | number",
+      "p1": "string | number",
+      "p2": "string | number",
+      "p3": "string | number",
+      "p4": "string | number",
+      "p5": "string | number",
+      "p6": "string | number",
+      "p7": "string | number",
+      "p8": "string | number",
+      "p9": "string | number"
+    }
+  },
+  "diagnostic.hevc.cropMismatch": {
+    "source": "HEVC 解码输出裁剪尺寸与 SPS 不一致：期望 {p0}×{p1}，实际 coded={p2}×{p3}, visible={p4}×{p5}, display={p6}×{p7}。",
+    "params": {
+      "p0": "string | number",
+      "p1": "string | number",
+      "p2": "string | number",
+      "p3": "string | number",
+      "p4": "string | number",
+      "p5": "string | number",
+      "p6": "string | number",
+      "p7": "string | number"
+    }
+  },
+  "diagnostic.hevc.irregularTimeline": {
+    "source": "HEVC 图片顺序与容器时间不一致，但无法从非等距时间线恢复显示时间。",
+    "params": {}
+  },
+  "diagnostic.hevc.pictureOrder": {
+    "source": "容器未记录图片重排时间，已按 HEVC 图片顺序恢复等距时间线。",
+    "params": {}
+  },
+  "diagnostic.hevc.unsafeCrop": {
+    "source": "HEVC 解码可见区域无法安全修正：期望 {p0},{p1} {p2}×{p3}，实际 coded={p4}×{p5}, visible={p6},{p7} {p8}×{p9}, display={p10}×{p11}。",
+    "params": {
+      "p0": "string | number",
+      "p1": "string | number",
+      "p10": "string | number",
+      "p11": "string | number",
+      "p2": "string | number",
+      "p3": "string | number",
+      "p4": "string | number",
+      "p5": "string | number",
+      "p6": "string | number",
+      "p7": "string | number",
+      "p8": "string | number",
+      "p9": "string | number"
+    }
+  },
+  "diagnostic.identity.username": {
+    "source": "用户名设置失败。",
+    "params": {}
+  },
+  "diagnostic.index.cache": {
+    "source": "无法操作帧索引缓存。",
+    "params": {}
+  },
+  "diagnostic.index.cacheLimit": {
+    "source": "索引缓存超过上限。",
+    "params": {}
+  },
+  "diagnostic.index.clear": {
+    "source": "请选择清理全部，或提供单个媒体 ID 和版本。",
+    "params": {}
+  },
+  "diagnostic.index.encoding": {
+    "source": "索引流分块编码无效。",
+    "params": {}
+  },
+  "diagnostic.index.http": {
+    "source": "索引请求失败（HTTP {p0}）。",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.index.identity": {
+    "source": "帧索引身份参数无效。",
+    "params": {}
+  },
+  "diagnostic.index.invalid": {
+    "source": "帧索引无效。",
+    "params": {}
+  },
+  "diagnostic.index.kind": {
+    "source": "未知帧索引类型。",
+    "params": {}
+  },
+  "diagnostic.index.nativeLimit": {
+    "source": "原生包索引超过上限。",
+    "params": {}
+  },
+  "diagnostic.index.notBound": {
+    "source": "索引尚未绑定到可播放媒体。",
+    "params": {}
+  },
+  "diagnostic.index.operation": {
+    "source": "索引操作参数无效。",
+    "params": {}
+  },
+  "diagnostic.index.originChanged": {
+    "source": "完整索引改变了首帧时间轴起点。",
+    "params": {}
+  },
+  "diagnostic.index.pagination": {
+    "source": "索引分页或搜索参数无效。",
+    "params": {}
+  },
+  "diagnostic.index.prerollLimit": {
+    "source": "视频预滚范围超过 128 帧探测上限。",
+    "params": {}
+  },
+  "diagnostic.index.progress": {
+    "source": "索引扫描 progress 无效。",
+    "params": {}
+  },
+  "diagnostic.index.startMissing": {
+    "source": "索引中找不到已展示的首帧时间戳。",
+    "params": {}
+  },
+  "diagnostic.index.unavailable": {
+    "source": "索引不可用。",
+    "params": {}
+  },
+  "diagnostic.index.unknownInput": {
+    "source": "未知索引输入",
+    "params": {}
+  },
+  "diagnostic.io.cancelled": {
+    "source": "媒体读取已取消。",
+    "params": {}
+  },
+  "diagnostic.io.emptyRange": {
+    "source": "Range 响应为空。",
+    "params": {}
+  },
+  "diagnostic.io.failure": {
+    "source": "读取媒体失败：{cause}",
+    "params": {
+      "cause": "string | number"
+    }
+  },
+  "diagnostic.io.length": {
+    "source": "媒体文件长度无效。",
+    "params": {}
+  },
+  "diagnostic.io.metadataLimit": {
+    "source": "单次 metadata 读取超过上限。",
+    "params": {}
+  },
+  "diagnostic.io.range": {
+    "source": "媒体读取范围越界。",
+    "params": {}
+  },
+  "diagnostic.io.rangeRequired": {
+    "source": "媒体服务必须提供正确的 HTTP Range 响应，且文件不能在播放中改变（{p0}）。",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.io.rangeTruncated": {
+    "source": "Range 响应被截断。",
+    "params": {}
+  },
+  "diagnostic.io.readLimit": {
+    "source": "单次媒体读取超过 64 MiB 上限。",
+    "params": {}
+  },
+  "diagnostic.io.responseOverflow": {
+    "source": "Range 响应超过请求范围。",
+    "params": {}
+  },
+  "diagnostic.io.responseSize": {
+    "source": "Range 响应长度与声明不一致。",
+    "params": {}
+  },
+  "diagnostic.io.timeout": {
+    "source": "媒体 Range 读取超时（offset={p0}, bytes={p1}）。",
+    "params": {
+      "p0": "string | number",
+      "p1": "string | number"
+    }
+  },
+  "diagnostic.io.truncated": {
+    "source": "文件读取被截断。",
+    "params": {}
+  },
+  "diagnostic.library.changed": {
+    "source": "媒体身份或内容版本已发生变化。",
+    "params": {}
+  },
+  "diagnostic.library.disconnected": {
+    "source": "媒体服务未连接。",
+    "params": {}
+  },
+  "diagnostic.library.identification": {
+    "source": "服务端媒体识别失败（{p0}）。",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.library.infoVersion": {
+    "source": "服务端媒体信息与当前版本不一致。",
+    "params": {}
+  },
+  "diagnostic.library.invalidRef": {
+    "source": "媒体库播放引用无效。",
+    "params": {}
+  },
+  "diagnostic.library.local": {
+    "source": "媒体库未连接，仍可添加本地文件",
+    "params": {}
+  },
+  "diagnostic.library.missingRef": {
+    "source": "缺少媒体库引用。",
+    "params": {}
+  },
+  "diagnostic.library.playbackLink": {
+    "source": "媒体库播放需要当前服务提供的版本化链接。",
+    "params": {}
+  },
+  "diagnostic.library.read": {
+    "source": "无法读取媒体库引用（HTTP {p0}）。",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.library.removed": {
+    "source": "片源已从媒体库移除。",
+    "params": {}
+  },
+  "diagnostic.library.scan": {
+    "source": "无法操作媒体扫描，请检查服务连接。",
+    "params": {}
+  },
+  "diagnostic.library.unavailable": {
+    "source": "媒体库中没有该文件，或服务未连接。",
+    "params": {}
+  },
+  "diagnostic.library.updated": {
+    "source": "媒体库已更新，请重新读取",
+    "params": {}
+  },
+  "diagnostic.library.upgrade": {
+    "source": "媒体服务需要升级，才能使用目录浏览",
+    "params": {}
+  },
+  "diagnostic.library.version": {
+    "source": "媒体库片源版本不可用。",
+    "params": {}
+  },
+  "diagnostic.library.versionLink": {
+    "source": "媒体库引用需要固定版本的内容链接。",
+    "params": {}
+  },
+  "diagnostic.library.writing": {
+    "source": "片源仍在写入，请稍后重试。",
+    "params": {}
+  },
+  "diagnostic.library.writingNamed": {
+    "source": "片源 {p0} 仍在写入，请稍后重试。",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.log.blocked": {
+    "source": "日志存储被其他页面阻塞。",
+    "params": {}
+  },
+  "diagnostic.log.config": {
+    "source": "logging 必须是对象。",
+    "params": {}
+  },
+  "diagnostic.log.configField": {
+    "source": "logging.{p0}.{p1} 无效。",
+    "params": {
+      "p0": "string | number",
+      "p1": "string | number"
+    }
+  },
+  "diagnostic.log.configObject": {
+    "source": "logging.{p0} 必须是对象。",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.log.count": {
+    "source": "日志条数必须是 1–2000。",
+    "params": {}
+  },
+  "diagnostic.log.cursor": {
+    "source": "日志游标超出本会话范围，请从 0 重新读取。",
+    "params": {}
+  },
+  "diagnostic.log.descriptionLimit": {
+    "source": "问题描述最多 {p0} 字。",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.log.expired": {
+    "source": "该日志会话不存在或已超过保留期限。",
+    "params": {}
+  },
+  "diagnostic.log.incomplete": {
+    "source": "本地日志记录不完整。",
+    "params": {}
+  },
+  "diagnostic.log.level": {
+    "source": "日志级别无效。",
+    "params": {}
+  },
+  "diagnostic.log.read": {
+    "source": "日志读取事务中断。",
+    "params": {}
+  },
+  "diagnostic.log.runtimeConfig": {
+    "source": "运行日志配置超出范围。",
+    "params": {}
+  },
+  "diagnostic.log.sequence": {
+    "source": "日志序号必须是非负整数。",
+    "params": {}
+  },
+  "diagnostic.log.session": {
+    "source": "日志会话不匹配。",
+    "params": {}
+  },
+  "diagnostic.log.sessionId": {
+    "source": "日志会话编号无效。",
+    "params": {}
+  },
+  "diagnostic.log.unknownSetting": {
+    "source": "未知 logging 配置项。",
+    "params": {}
+  },
+  "diagnostic.log.uploadConfig": {
+    "source": "上传日志配置超出范围。",
+    "params": {}
+  },
+  "diagnostic.log.write": {
+    "source": "日志保存事务中断。",
+    "params": {}
+  },
+  "diagnostic.mark.addContent": {
+    "source": "写点文字或在画面上画一笔即可保存。",
+    "params": {}
+  },
+  "diagnostic.mark.blocked": {
+    "source": "本机标注存储被其他页面阻塞。",
+    "params": {}
+  },
+  "diagnostic.mark.brush": {
+    "source": "画笔样式无效。",
+    "params": {}
+  },
+  "diagnostic.mark.changedDraft": {
+    "source": "草稿已更新，请重新选择处理方式。",
+    "params": {}
+  },
+  "diagnostic.mark.clientId": {
+    "source": "操作客户端标识无效。",
+    "params": {}
+  },
+  "diagnostic.mark.conflict": {
+    "source": "标注已被其他人修改或删除，草稿已保留。",
+    "params": {}
+  },
+  "diagnostic.mark.drawLimit": {
+    "source": "画笔内容过多。",
+    "params": {}
+  },
+  "diagnostic.mark.drawings": {
+    "source": "画笔内容无效。",
+    "params": {}
+  },
+  "diagnostic.mark.empty": {
+    "source": "标注不能为空。",
+    "params": {}
+  },
+  "diagnostic.mark.existingDraft": {
+    "source": "此页面已有这条标注的草稿，请先处理。",
+    "params": {}
+  },
+  "diagnostic.mark.id": {
+    "source": "标注 ID 不一致。",
+    "params": {}
+  },
+  "diagnostic.mark.immutableTarget": {
+    "source": "不能更改已有标注的媒体版本或帧位置。",
+    "params": {}
+  },
+  "diagnostic.mark.missing": {
+    "source": "标注不存在。",
+    "params": {}
+  },
+  "diagnostic.mark.missingSource": {
+    "source": "标注缺少目标片源。",
+    "params": {}
+  },
+  "diagnostic.mark.operation": {
+    "source": "标注操作无效。",
+    "params": {}
+  },
+  "diagnostic.mark.region": {
+    "source": "标注区域无效。",
+    "params": {}
+  },
+  "diagnostic.mark.regionBounds": {
+    "source": "标注区域必须位于画面内。",
+    "params": {}
+  },
+  "diagnostic.mark.removeReply": {
+    "source": "不能移除已有回复。",
+    "params": {}
+  },
+  "diagnostic.mark.reply": {
+    "source": "回复内容无效。",
+    "params": {}
+  },
+  "diagnostic.mark.replyId": {
+    "source": "回复 ID 重复。",
+    "params": {}
+  },
+  "diagnostic.mark.replyLength": {
+    "source": "回复需要 1–2000 个字符。",
+    "params": {}
+  },
+  "diagnostic.mark.replyLimit": {
+    "source": "每条批注最多保存 200 条回复。",
+    "params": {}
+  },
+  "diagnostic.mark.severity": {
+    "source": "严重度必须是 1–5。",
+    "params": {}
+  },
+  "diagnostic.mark.source": {
+    "source": "标注来源无效。",
+    "params": {}
+  },
+  "diagnostic.mark.status": {
+    "source": "批注状态无效。",
+    "params": {}
+  },
+  "diagnostic.mark.track": {
+    "source": "标注轨道不一致。",
+    "params": {}
+  },
+  "diagnostic.mark.unknownFields": {
+    "source": "标注操作包含未知字段。",
+    "params": {}
+  },
+  "diagnostic.mark.unsaved": {
+    "source": "本机标注未保存。",
+    "params": {}
+  },
+  "diagnostic.mark.version": {
+    "source": "标注需要有效的固定版本片源引用。",
+    "params": {}
+  },
+  "diagnostic.matroska.indexVersion": {
+    "source": "JS Matroska 索引版本不受支持。",
+    "params": {}
+  },
+  "diagnostic.matroska.serverIndex": {
+    "source": "服务端 Matroska 播放索引不可用。",
+    "params": {}
+  },
+  "diagnostic.media.configuration": {
+    "source": "无效的解码路径或缓冲深度。",
+    "params": {}
+  },
+  "diagnostic.media.damage": {
+    "source": "文件存在损坏，已跳过异常数据。",
+    "params": {}
+  },
+  "diagnostic.media.damagedContainer": {
+    "source": "封装损坏：仅保留已确认的有效前段。",
+    "params": {}
+  },
+  "diagnostic.media.damagedPrefix": {
+    "source": "文件存在损坏，仅播放已保留的有效前段；已舍弃损坏附近可能不完整的视频帧。",
+    "params": {}
+  },
+  "diagnostic.media.decoderClosed": {
+    "source": "解码器已关闭。",
+    "params": {}
+  },
+  "diagnostic.media.decoderError": {
+    "source": "解码器错误",
+    "params": {}
+  },
+  "diagnostic.media.duplicatePts": {
+    "source": "视频包有 {p0} 个重复 PTS；保留全部解码包，同一时刻只展示首个输出画面。首处 PTS={p1}，包偏移={p2}/{p3}。",
+    "params": {
+      "p0": "string | number",
+      "p1": "string | number",
+      "p2": "string | number",
+      "p3": "string | number"
+    }
+  },
+  "diagnostic.media.fallback": {
+    "source": "{context} 软件回退也未能打开：{cause}",
+    "params": {
+      "cause": "string | number",
+      "context": "string | number"
+    }
+  },
+  "diagnostic.media.inputRejected": {
+    "source": "解码器拒绝输入且没有可取出的帧。",
+    "params": {}
+  },
+  "diagnostic.media.missing": {
+    "source": "缺少媒体数据。",
+    "params": {}
+  },
+  "diagnostic.media.noFrames": {
+    "source": "没有可显示帧。",
+    "params": {}
+  },
+  "diagnostic.media.noOutput": {
+    "source": "解码器没有输出可显示帧。",
+    "params": {}
+  },
+  "diagnostic.media.onlyPreroll": {
+    "source": "视频只有预滚包，没有可显示的画面。",
+    "params": {}
+  },
+  "diagnostic.media.operation": {
+    "source": "{context}失败：{cause}",
+    "params": {
+      "cause": "string | number",
+      "context": "string | number"
+    }
+  },
+  "diagnostic.media.operationContext": {
+    "source": "解码操作 {p0}，目标 PTS={p1}，实际包 offset={p2}, bytes={p3}, PTS={p4}, DTS={p5}, originalPTS={p6}, config={p7}，实际输出 PTS={p8}",
+    "params": {
+      "p0": "string | number",
+      "p1": "string | number",
+      "p2": "string | number",
+      "p3": "string | number",
+      "p4": "string | number",
+      "p5": "string | number",
+      "p6": "string | number",
+      "p7": "string | number",
+      "p8": "string | number"
+    }
+  },
+  "diagnostic.media.outputOrder": {
+    "source": "解码输出显示顺序无效：{p0} < {p1}",
+    "params": {
+      "p0": "string | number",
+      "p1": "string | number"
+    }
+  },
+  "diagnostic.media.packetMemory": {
+    "source": "无法分配视频包内存。",
+    "params": {}
+  },
+  "diagnostic.media.released": {
+    "source": "媒体已释放。",
+    "params": {}
+  },
+  "diagnostic.media.stalled": {
+    "source": "解码超过 15 秒没有推进，请重新载入此轨道。",
+    "params": {}
+  },
+  "diagnostic.media.workerInit": {
+    "source": "Packet index is not ready (worker 未初始化 or closed)",
+    "params": {}
+  },
+  "diagnostic.mp4.boxEnd": {
+    "source": "box 末尾超出安全整数范围。",
+    "params": {}
+  },
+  "diagnostic.mp4.boxHeader": {
+    "source": "box 头被截断。",
+    "params": {}
+  },
+  "diagnostic.mp4.boxLength": {
+    "source": "box 长度越界。",
+    "params": {}
+  },
+  "diagnostic.mp4.boxLimit": {
+    "source": "MP4 box 数量超过上限。",
+    "params": {}
+  },
+  "diagnostic.mp4.chunkCount": {
+    "source": "chunk offset 数量无效。",
+    "params": {}
+  },
+  "diagnostic.mp4.codec": {
+    "source": "此 MP4 视频编码暂不支持。",
+    "params": {}
+  },
+  "diagnostic.mp4.codecSwitch": {
+    "source": "暂不支持 sample description 跨编码切换。",
+    "params": {}
+  },
+  "diagnostic.mp4.colr": {
+    "source": "colr 被截断。",
+    "params": {}
+  },
+  "diagnostic.mp4.configAccessPoint": {
+    "source": "MP4 配置切换缺少随机访问点。",
+    "params": {}
+  },
+  "diagnostic.mp4.configDecoder": {
+    "source": "多配置 MP4 需要按 sample description 切换解码器。",
+    "params": {}
+  },
+  "diagnostic.mp4.configMapLimit": {
+    "source": "MP4 配置映射超过上限。",
+    "params": {}
+  },
+  "diagnostic.mp4.cttsCount": {
+    "source": "CTTS 数量无效。",
+    "params": {}
+  },
+  "diagnostic.mp4.cttsLimit": {
+    "source": "MP4 CTTS 超过上限。",
+    "params": {}
+  },
+  "diagnostic.mp4.cttsRange": {
+    "source": "CTTS 样本数量越界。",
+    "params": {}
+  },
+  "diagnostic.mp4.cttsTotal": {
+    "source": "CTTS 样本数量不一致。",
+    "params": {}
+  },
+  "diagnostic.mp4.cutGop": {
+    "source": "文件尾部缺失：仅播放前 {p0} 个完整视频包；已舍弃末尾可能缺少参考帧的 GOP。",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.mp4.decodeTime": {
+    "source": "分片 MP4 decode 时间断裂或回退。",
+    "params": {}
+  },
+  "diagnostic.mp4.description": {
+    "source": "视频 sample description 暂不支持。",
+    "params": {}
+  },
+  "diagnostic.mp4.emptyConfig": {
+    "source": "MPEG-4 配置为空。",
+    "params": {}
+  },
+  "diagnostic.mp4.entrySize": {
+    "source": "sample entry 尺寸无效。",
+    "params": {}
+  },
+  "diagnostic.mp4.esBounds": {
+    "source": "ES descriptor 越界。",
+    "params": {}
+  },
+  "diagnostic.mp4.esTruncated": {
+    "source": "ES descriptor 被截断。",
+    "params": {}
+  },
+  "diagnostic.mp4.esUrl": {
+    "source": "ES URL 被截断。",
+    "params": {}
+  },
+  "diagnostic.mp4.esdsDepth": {
+    "source": "esds 嵌套越界。",
+    "params": {}
+  },
+  "diagnostic.mp4.esdsLength": {
+    "source": "esds 长度无效。",
+    "params": {}
+  },
+  "diagnostic.mp4.extendedHeader": {
+    "source": "扩展 box 头被截断。",
+    "params": {}
+  },
+  "diagnostic.mp4.fragmentCodec": {
+    "source": "分片的此视频编码尚未验证。",
+    "params": {}
+  },
+  "diagnostic.mp4.fragmentDescription": {
+    "source": "分片 MP4 仅支持单一 sample description。",
+    "params": {}
+  },
+  "diagnostic.mp4.fragmentEmpty": {
+    "source": "分片 MP4 没有完整视频 sample。",
+    "params": {}
+  },
+  "diagnostic.mp4.fragmentEncryption": {
+    "source": "加密分片 MP4 暂不支持。",
+    "params": {}
+  },
+  "diagnostic.mp4.fragmentFullBox": {
+    "source": "fragment FullBox 无效。",
+    "params": {}
+  },
+  "diagnostic.mp4.fragmentHandler": {
+    "source": "分片 MP4 track handler 无效。",
+    "params": {}
+  },
+  "diagnostic.mp4.fragmentInit": {
+    "source": "分片 MP4 需要自包含且前置的 init。",
+    "params": {}
+  },
+  "diagnostic.mp4.fragmentMapping": {
+    "source": "fragment packet 与 sample mapping 不一致。",
+    "params": {}
+  },
+  "diagnostic.mp4.fragmentMetadata": {
+    "source": "MP4 fragment metadata 超过上限。",
+    "params": {}
+  },
+  "diagnostic.mp4.fragmentOverlap": {
+    "source": "fragment sample 重叠。",
+    "params": {}
+  },
+  "diagnostic.mp4.fragmentRange": {
+    "source": "fragment sample 超出 mdat 范围。",
+    "params": {}
+  },
+  "diagnostic.mp4.fragmentSampleLimit": {
+    "source": "MP4 fragment sample 数量超过上限。",
+    "params": {}
+  },
+  "diagnostic.mp4.fragmentSize": {
+    "source": "fragment sample duration/size 必须非零。",
+    "params": {}
+  },
+  "diagnostic.mp4.fragmentStsz": {
+    "source": "分片 MP4 缺少空 stsz。",
+    "params": {}
+  },
+  "diagnostic.mp4.fragmentTime": {
+    "source": "fragment composition time 溢出。",
+    "params": {}
+  },
+  "diagnostic.mp4.fragmentTrack": {
+    "source": "分片 MP4 需要唯一视频轨道。",
+    "params": {}
+  },
+  "diagnostic.mp4.fragmentTruncated": {
+    "source": "分片 MP4 必须完整，不能恢复截断前缀。",
+    "params": {}
+  },
+  "diagnostic.mp4.fragmentUnique": {
+    "source": "fragment 需要唯一 {p0}。",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.mp4.frameRange": {
+    "source": "MP4 帧位置越界。",
+    "params": {}
+  },
+  "diagnostic.mp4.incomplete": {
+    "source": "MP4 文件不完整，无法安全恢复：{cause}",
+    "params": {
+      "cause": "string | number"
+    }
+  },
+  "diagnostic.mp4.indexVersion": {
+    "source": "MP4 播放索引版本不受支持。",
+    "params": {}
+  },
+  "diagnostic.mp4.initialKeyframe": {
+    "source": "MP4 缺少起始关键帧。",
+    "params": {}
+  },
+  "diagnostic.mp4.mdatEnd": {
+    "source": "mdat 声明超出文件末尾；已确认视频样本完整，按实际文件范围读取。",
+    "params": {}
+  },
+  "diagnostic.mp4.mdatRange": {
+    "source": "样本不在声明的 mdat 范围内。",
+    "params": {}
+  },
+  "diagnostic.mp4.mfhd": {
+    "source": "mfhd 无效。",
+    "params": {}
+  },
+  "diagnostic.mp4.missingBox": {
+    "source": "缺少 {p0}。",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.mp4.missingDsi": {
+    "source": "缺少 MPEG-4 DecoderSpecificInfo。",
+    "params": {}
+  },
+  "diagnostic.mp4.missingTrun": {
+    "source": "视频 traf 缺少 trun。",
+    "params": {}
+  },
+  "diagnostic.mp4.mixedSamples": {
+    "source": "暂不支持普通 samples 与 fragments 混合。",
+    "params": {}
+  },
+  "diagnostic.mp4.moov": {
+    "source": "缺少 moov。",
+    "params": {}
+  },
+  "diagnostic.mp4.multipleConfigs": {
+    "source": "多配置样本表不完整。",
+    "params": {}
+  },
+  "diagnostic.mp4.multipleDescriptions": {
+    "source": "暂不支持多个视频 sample description。",
+    "params": {}
+  },
+  "diagnostic.mp4.multipleTraf": {
+    "source": "同一 moof 存在多个视频 traf。",
+    "params": {}
+  },
+  "diagnostic.mp4.namedBoxLength": {
+    "source": "{p0} box 长度越界。",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.mp4.noIntactGop": {
+    "source": "MP4 损坏前没有可确认完整的 GOP。",
+    "params": {}
+  },
+  "diagnostic.mp4.noSample": {
+    "source": "没有完整的视频样本。",
+    "params": {}
+  },
+  "diagnostic.mp4.noVideo": {
+    "source": "MP4 没有视频轨道。",
+    "params": {}
+  },
+  "diagnostic.mp4.notReady": {
+    "source": "MP4 原生解码器尚未就绪。",
+    "params": {}
+  },
+  "diagnostic.mp4.overlap": {
+    "source": "样本偏移回退或重叠。",
+    "params": {}
+  },
+  "diagnostic.mp4.packetCount": {
+    "source": "MP4 包数量与 sample 表不一致。",
+    "params": {}
+  },
+  "diagnostic.mp4.packetLimit": {
+    "source": "MP4 包索引超过上限。",
+    "params": {}
+  },
+  "diagnostic.mp4.partialFile": {
+    "source": "文件尾部缺失：仅播放前 {p0} 个完整视频包（声明 {p1} 个）；时长按有效前缀计算。",
+    "params": {
+      "p0": "string | number",
+      "p1": "string | number"
+    }
+  },
+  "diagnostic.mp4.pasp": {
+    "source": "pasp 长度无效。",
+    "params": {}
+  },
+  "diagnostic.mp4.profile": {
+    "source": "此颜色 profile 尚未接入压缩包路径。",
+    "params": {}
+  },
+  "diagnostic.mp4.rotation": {
+    "source": "MP4 旋转角度不受支持。",
+    "params": {}
+  },
+  "diagnostic.mp4.sampleConfig": {
+    "source": "sample description 配置无效。",
+    "params": {}
+  },
+  "diagnostic.mp4.sampleGap": {
+    "source": "缺失样本之后又出现有效样本。",
+    "params": {}
+  },
+  "diagnostic.mp4.sampleGrouping": {
+    "source": "分片 MP4 加密/样本分组暂不支持。",
+    "params": {}
+  },
+  "diagnostic.mp4.sampleLength": {
+    "source": "MP4 sample 长度与包索引不一致。",
+    "params": {}
+  },
+  "diagnostic.mp4.sampleOffset": {
+    "source": "sample offset 越界。",
+    "params": {}
+  },
+  "diagnostic.mp4.sampleRange": {
+    "source": "样本偏移或长度无效。",
+    "params": {}
+  },
+  "diagnostic.mp4.serverMismatch": {
+    "source": "服务端 MP4 播放索引无效或与媒体版本不一致。",
+    "params": {}
+  },
+  "diagnostic.mp4.serverUnavailable": {
+    "source": "服务端 MP4 播放索引不可用。",
+    "params": {}
+  },
+  "diagnostic.mp4.stscCount": {
+    "source": "stsc 数量无效。",
+    "params": {}
+  },
+  "diagnostic.mp4.stscMapping": {
+    "source": "stsc 配置映射越界。",
+    "params": {}
+  },
+  "diagnostic.mp4.stscTotal": {
+    "source": "stsc 样本总数不一致。",
+    "params": {}
+  },
+  "diagnostic.mp4.stsd": {
+    "source": "缺少 stsd。",
+    "params": {}
+  },
+  "diagnostic.mp4.stsdCount": {
+    "source": "stsd 项数量无效。",
+    "params": {}
+  },
+  "diagnostic.mp4.stszCount": {
+    "source": "stsz 数量无效。",
+    "params": {}
+  },
+  "diagnostic.mp4.sttsCount": {
+    "source": "STTS 数量无效。",
+    "params": {}
+  },
+  "diagnostic.mp4.sttsLimit": {
+    "source": "MP4 STTS 超过上限。",
+    "params": {}
+  },
+  "diagnostic.mp4.sttsOverflow": {
+    "source": "STTS 时间溢出。",
+    "params": {}
+  },
+  "diagnostic.mp4.sttsRange": {
+    "source": "STTS 样本数量越界。",
+    "params": {}
+  },
+  "diagnostic.mp4.sttsTotal": {
+    "source": "STTS 样本数量不一致。",
+    "params": {}
+  },
+  "diagnostic.mp4.tableLength": {
+    "source": "sample 表长度越界。",
+    "params": {}
+  },
+  "diagnostic.mp4.tfdtTruncated": {
+    "source": "tfdt 被截断。",
+    "params": {}
+  },
+  "diagnostic.mp4.tfdtVersion": {
+    "source": "tfdt 长度或版本无效。",
+    "params": {}
+  },
+  "diagnostic.mp4.tfhd": {
+    "source": "tfhd 隐式跨 traf 基址或 flags 暂不支持。",
+    "params": {}
+  },
+  "diagnostic.mp4.tfhdBase": {
+    "source": "tfhd base 被截断。",
+    "params": {}
+  },
+  "diagnostic.mp4.tfhdLength": {
+    "source": "tfhd 长度或 description index 无效。",
+    "params": {}
+  },
+  "diagnostic.mp4.tfhdTruncated": {
+    "source": "tfhd 被截断。",
+    "params": {}
+  },
+  "diagnostic.mp4.timestamps": {
+    "source": "MP4 包时间戳无效。",
+    "params": {}
+  },
+  "diagnostic.mp4.tkhd": {
+    "source": "tkhd 被截断。",
+    "params": {}
+  },
+  "diagnostic.mp4.trackMissing": {
+    "source": "未找到对应的视频轨道。",
+    "params": {}
+  },
+  "diagnostic.mp4.trailingData": {
+    "source": "文件末尾存在异常数据；已验证并保留完整的视频样本。",
+    "params": {}
+  },
+  "diagnostic.mp4.trex": {
+    "source": "trex 长度或 flags 无效。",
+    "params": {}
+  },
+  "diagnostic.mp4.trexDuplicate": {
+    "source": "trex track 重复。",
+    "params": {}
+  },
+  "diagnostic.mp4.trexMissing": {
+    "source": "分片 MP4 缺少视频 trex。",
+    "params": {}
+  },
+  "diagnostic.mp4.trunCount": {
+    "source": "trun 数量或长度无效。",
+    "params": {}
+  },
+  "diagnostic.mp4.trunFlags": {
+    "source": "trun flags 或版本无效。",
+    "params": {}
+  },
+  "diagnostic.mp4.trunTruncated": {
+    "source": "trun 被截断。",
+    "params": {}
+  },
+  "diagnostic.mp4.truncatedBox": {
+    "source": "{p0} 被截断。",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.mp4.unreadable": {
+    "source": "不是可通过 MP4 索引读取的文件。",
+    "params": {}
+  },
+  "diagnostic.mp4.unsafeInteger": {
+    "source": "{p0} 超出安全整数范围。",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.mp4.videoParameters": {
+    "source": "视频参数越界。",
+    "params": {}
+  },
+  "diagnostic.mp4.visualDescriptor": {
+    "source": "MPEG-4 Visual decoder descriptor 无效。",
+    "params": {}
+  },
+  "diagnostic.mp4.vvcConfig": {
+    "source": "vvcC 配置无效。",
+    "params": {}
+  },
+  "diagnostic.mp4.vvcEntry": {
+    "source": "VVC sample entry 无效。",
+    "params": {}
+  },
+  "diagnostic.mp4.vvcTrack": {
+    "source": "未找到对应的 VVC 视频轨道。",
+    "params": {}
+  },
+  "diagnostic.native.avcProbe": {
+    "source": "此 AVC 配置需要保守软件重排/隔行解码，浏览器能力探测不足以保证完整输出。",
+    "params": {}
+  },
+  "diagnostic.native.avcSoftware": {
+    "source": "此 AVC 配置需要保守软件重排/隔行解码。",
+    "params": {}
+  },
+  "diagnostic.native.chroma": {
+    "source": "需要位深一致的可读取 4:2:0 平面。",
+    "params": {}
+  },
+  "diagnostic.native.chromaMismatch": {
+    "source": "色度采样位置不一致。",
+    "params": {}
+  },
+  "diagnostic.native.colorMismatch": {
+    "source": "色彩条件不一致或不受支持。",
+    "params": {}
+  },
+  "diagnostic.native.configSwitch": {
+    "source": "浏览器不支持 AVC 带内配置切换。",
+    "params": {}
+  },
+  "diagnostic.native.configuration": {
+    "source": "已识别 {p0} / {p1}，但当前浏览器不支持该编码配置的解码。",
+    "params": {
+      "p0": "string | number",
+      "p1": "string | number"
+    }
+  },
+  "diagnostic.native.cropMismatch": {
+    "source": "裁剪区域不一致。",
+    "params": {}
+  },
+  "diagnostic.native.decoderQueue": {
+    "source": "浏览器 {p0} 解码器，队列 {p1}",
+    "params": {
+      "p0": "string | number",
+      "p1": "string | number"
+    }
+  },
+  "diagnostic.native.depthMismatch": {
+    "source": "硬件帧无法提供色彩标签与位深一致的原始平面。",
+    "params": {}
+  },
+  "diagnostic.native.describe": {
+    "source": "浏览器输出描述",
+    "params": {}
+  },
+  "diagnostic.native.fallback": {
+    "source": "浏览器无法解码 {p0}，将尝试软件回退。",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.native.firstFrame": {
+    "source": "硬件原始平面未通过软件首帧核对：{cause}",
+    "params": {
+      "cause": "string | number"
+    }
+  },
+  "diagnostic.native.formatChanged": {
+    "source": "硬件输出格式或色彩标签发生变化，请切换软件解码。",
+    "params": {}
+  },
+  "diagnostic.native.hevcReorder": {
+    "source": "无法确定 HEVC 配置的帧重排上限。",
+    "params": {}
+  },
+  "diagnostic.native.hiddenFormat": {
+    "source": "浏览器未公开此帧的像素格式，无法读取自有色彩所需的原始 YUV 平面。",
+    "params": {}
+  },
+  "diagnostic.native.idr": {
+    "source": "浏览器 AVC 起播需要 IDR；该恢复点需要软件解码。",
+    "params": {}
+  },
+  "diagnostic.native.inBand": {
+    "source": "AVC 带内参数集需要软件解码。",
+    "params": {}
+  },
+  "diagnostic.native.newConfiguration": {
+    "source": "浏览器不支持切换后的 {p0} 视频配置。",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.native.planeLayout": {
+    "source": "YUV 平面布局无效。",
+    "params": {}
+  },
+  "diagnostic.native.ptsMismatch": {
+    "source": "源 PTS 不一致。",
+    "params": {}
+  },
+  "diagnostic.native.queueLimit": {
+    "source": "浏览器解码输出超过队列上限：{p0}",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.native.rawPlanes": {
+    "source": "需要可读取的原始 YUV 平面。",
+    "params": {}
+  },
+  "diagnostic.native.readbackDeserialize": {
+    "source": "硬件平面读回 Worker 消息无法反序列化。",
+    "params": {}
+  },
+  "diagnostic.native.readbackPlane": {
+    "source": "硬件平面读回 Worker 平面无效。",
+    "params": {}
+  },
+  "diagnostic.native.readbackPlaneError": {
+    "source": "硬件平面读回 Worker 平面无效：{cause}",
+    "params": {
+      "cause": "string | number"
+    }
+  },
+  "diagnostic.native.readbackReply": {
+    "source": "硬件平面读回 Worker 回复无效。",
+    "params": {}
+  },
+  "diagnostic.native.readbackSend": {
+    "source": "硬件平面读回 Worker 发送失败：{cause}",
+    "params": {
+      "cause": "string | number"
+    }
+  },
+  "diagnostic.native.readbackWorker": {
+    "source": "硬件平面读回 Worker 失败。",
+    "params": {}
+  },
+  "diagnostic.native.requirements": {
+    "source": "当前浏览器不支持 WebCodecs。请通过 localhost 或 HTTPS，在支持的桌面浏览器中打开。",
+    "params": {}
+  },
+  "diagnostic.native.sampleMismatch": {
+    "source": "平面 {p0} 的可见样本不一致（列 {p1}，行 {p2}）。",
+    "params": {
+      "p0": "string | number",
+      "p1": "string | number",
+      "p2": "string | number"
+    }
+  },
+  "diagnostic.native.timeout": {
+    "source": "浏览器解码输出超时：{p0}",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.native.unavailable": {
+    "source": "当前浏览器不支持 WebCodecs。",
+    "params": {}
+  },
+  "diagnostic.native.validate": {
+    "source": "浏览器输出校验",
+    "params": {}
+  },
+  "diagnostic.resource.size": {
+    "source": "无效资源大小。",
+    "params": {}
+  },
+  "diagnostic.seek.frameNumber": {
+    "source": "帧号必须是非负整数。",
+    "params": {}
+  },
+  "diagnostic.seek.frameRange": {
+    "source": "帧号超出当前视频范围。",
+    "params": {}
+  },
+  "diagnostic.seek.indexing": {
+    "source": "帧索引仍在构建，请稍后再试。",
+    "params": {}
+  },
+  "diagnostic.seek.noTime": {
+    "source": "该样本没有可展示时间，无法定位。",
+    "params": {}
+  },
+  "diagnostic.seek.orderUnsupported": {
+    "source": "该片源的解码路径暂不支持展示序查询。",
+    "params": {}
+  },
+  "diagnostic.seek.preroll": {
+    "source": "该样本位于轨道开始之前（预滚），没有可展示画面。",
+    "params": {}
+  },
+  "diagnostic.seek.pts": {
+    "source": "展示时间必须是整数微秒。",
+    "params": {}
+  },
+  "diagnostic.seek.sampleId": {
+    "source": "样本身份无效。",
+    "params": {}
+  },
+  "diagnostic.seek.sampleMissing": {
+    "source": "该样本不在当前索引中（可能已换片或索引尚未覆盖）。",
+    "params": {}
+  },
+  "diagnostic.seek.sampleUnsupported": {
+    "source": "该片源的解码路径暂不支持按样本定位。",
+    "params": {}
+  },
+  "diagnostic.seek.superseded": {
+    "source": "定位已被更新的请求取代。",
+    "params": {}
+  },
+  "diagnostic.seek.unsupported": {
+    "source": "该片源的解码路径暂不支持按帧号定位。",
+    "params": {}
+  },
+  "diagnostic.session.color": {
+    "source": "色彩模式",
+    "params": {}
+  },
+  "diagnostic.session.rollback": {
+    "source": "{context}回滚失败（{phase}）：{cause}",
+    "params": {
+      "cause": "string | number",
+      "context": "string | number",
+      "phase": "string | number"
+    }
+  },
+  "diagnostic.session.rollbackPresentation": {
+    "source": "{context}回滚失败（presentation）：{cause}",
+    "params": {
+      "cause": "string | number",
+      "context": "string | number"
+    }
+  },
+  "diagnostic.session.workspace": {
+    "source": "工作区",
+    "params": {}
+  },
+  "diagnostic.source.changed": {
+    "source": "片源 {p0} 已发生变化，与工作区记录不一致（{p1}）。请重新选择片源并检查标注。",
+    "params": {
+      "p0": "string | number",
+      "p1": "string | number"
+    }
+  },
+  "diagnostic.source.dropCount": {
+    "source": "请拖入一到八个视频文件。",
+    "params": {}
+  },
+  "diagnostic.source.emptyTracks": {
+    "source": "空轨道不足：当前有 {p0} 条空轨道，无法添加 {p1} 个视频。请先关闭部分视频。",
+    "params": {
+      "p0": "string | number",
+      "p1": "string | number"
+    }
+  },
+  "diagnostic.source.fileTime": {
+    "source": "「{p0}」修改时间与工作区记录不一致，已按同名同大小文件恢复；如内容被替换请重新检查标注。",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.source.firstFrame": {
+    "source": "视频没有可解码的首帧。",
+    "params": {}
+  },
+  "diagnostic.source.firstTime": {
+    "source": "首个可解码画面不在有效时间范围内。",
+    "params": {}
+  },
+  "diagnostic.source.format": {
+    "source": "无法识别文件封装：当前原型不支持此格式，或文件已损坏。",
+    "params": {}
+  },
+  "diagnostic.source.info": {
+    "source": "读取媒体文件信息失败（{p0}）。",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.source.libraryDown": {
+    "source": "无法打开「{p0}」：媒体库暂不可用",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.source.localOnly": {
+    "source": "此版本仅支持本地文件。",
+    "params": {}
+  },
+  "diagnostic.source.noFrame": {
+    "source": "时间 {p0} µs 没有可解码的画面。",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.source.noVideo": {
+    "source": "已识别 {p0}，但未找到当前媒体库可读取的视频轨道。可能没有视频，也可能轨道编码尚不支持。",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.source.reload": {
+    "source": "当前片源无法重新载入。",
+    "params": {}
+  },
+  "diagnostic.source.removed": {
+    "source": "无法打开「{p0}」：文件已移除",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.source.staleTime": {
+    "source": "片源 {p0} 的时长或偏移已不适用。",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.source.timeRange": {
+    "source": "无法确定视频的有效时间范围。",
+    "params": {}
+  },
+  "diagnostic.source.unsupportedCodec": {
+    "source": "已识别 {p0}，但当前网页媒体库尚未接入 {p1} 视频编码。",
+    "params": {
+      "p0": "string | number",
+      "p1": "string | number"
+    }
+  },
+  "diagnostic.source.versionChange": {
+    "source": "无法打开「{p0}」：文件版本已变化",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.thumbnail.blocked": {
+    "source": "缩略图存储被其他页面阻塞。",
+    "params": {}
+  },
+  "diagnostic.thumbnail.dimensions": {
+    "source": "图片尺寸超出缩略图范围。",
+    "params": {}
+  },
+  "diagnostic.thumbnail.jpeg": {
+    "source": "不是可识别的 JPEG 图片。",
+    "params": {}
+  },
+  "diagnostic.thumbnail.mismatch": {
+    "source": "声明尺寸与图片实际尺寸不一致。",
+    "params": {}
+  },
+  "diagnostic.thumbnail.sizeLimit": {
+    "source": "图片超过单张上限。",
+    "params": {}
+  },
+  "diagnostic.thumbnail.transaction": {
+    "source": "缩略图事务中断。",
+    "params": {}
+  },
+  "diagnostic.time.format": {
+    "source": "请输入秒数或时间码，例如 3.3、00:03.300。",
+    "params": {}
+  },
+  "diagnostic.time.nonnegative": {
+    "source": "时间必须是非负整数微秒。",
+    "params": {}
+  },
+  "diagnostic.time.parts": {
+    "source": "时间码的分、秒需小于 60。",
+    "params": {}
+  },
+  "diagnostic.time.range": {
+    "source": "时间超出可用范围。",
+    "params": {}
+  },
+  "diagnostic.tool.arguments": {
+    "source": "{p0}不符合工具参数约定。",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.track.audio": {
+    "source": "此片源暂不支持顺带音频。",
+    "params": {}
+  },
+  "diagnostic.track.direction": {
+    "source": "逐帧方向必须是 -1 或 1。",
+    "params": {}
+  },
+  "diagnostic.track.emptyRange": {
+    "source": "偏移后没有可播放的时间范围。",
+    "params": {}
+  },
+  "diagnostic.track.inactive": {
+    "source": "轨道尚未载入或已停用。",
+    "params": {}
+  },
+  "diagnostic.track.notLoaded": {
+    "source": "轨道尚未载入。",
+    "params": {}
+  },
+  "diagnostic.track.occupied": {
+    "source": "轨道 {p0} 已有视频，不能覆盖；请使用空轨道。",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.track.offsetRange": {
+    "source": "偏移超出可用时间范围。",
+    "params": {}
+  },
+  "diagnostic.track.offsetUnit": {
+    "source": "偏移必须是整数微秒。",
+    "params": {}
+  },
+  "diagnostic.track.order": {
+    "source": "排序必须包含每个已载入轨道且不重复。",
+    "params": {}
+  },
+  "diagnostic.track.slot": {
+    "source": "轨道必须是 {p0} 到 {p1} 之间的字母。",
+    "params": {
+      "p0": "string | number",
+      "p1": "string | number"
+    }
+  },
+  "diagnostic.track.visibility": {
+    "source": "轨道显示状态无效。",
+    "params": {}
+  },
+  "diagnostic.ts.broadcast": {
+    "source": "广播采集恢复：保留原始时钟；部分尾包，画面身份未验证。",
+    "params": {}
+  },
+  "diagnostic.ts.codec": {
+    "source": "MPEG-TS 声明的视频编码：{p0}。浏览器与当前软件解码器均未能打开；可能是编码/配置不受支持，或码流不完整。",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.ts.indexVersion": {
+    "source": "JS TS 索引版本不受支持。",
+    "params": {}
+  },
+  "diagnostic.ts.prefix": {
+    "source": "TS 完整索引与已播放前段不一致。",
+    "params": {}
+  },
+  "diagnostic.ts.serverMismatch": {
+    "source": "服务端 TS 播放索引与媒体不一致。",
+    "params": {}
+  },
+  "diagnostic.ts.workerInit": {
+    "source": "TS packet index is not ready (worker 未初始化 or closed)",
+    "params": {}
+  },
+  "diagnostic.uri.abi": {
+    "source": "不支持此 URI ABI。",
+    "params": {}
+  },
+  "diagnostic.uri.binary": {
+    "source": "二进制 URI 内容无效。",
+    "params": {}
+  },
+  "diagnostic.uri.compressed": {
+    "source": "压缩 URI 内容无效。",
+    "params": {}
+  },
+  "diagnostic.uri.compressedTrack": {
+    "source": "压缩 URI 轨道无效。",
+    "params": {}
+  },
+  "diagnostic.uri.compressedViewport": {
+    "source": "压缩 URI 视口无效。",
+    "params": {}
+  },
+  "diagnostic.uri.linkLimit": {
+    "source": "分享链接过大。",
+    "params": {}
+  },
+  "diagnostic.uri.localFile": {
+    "source": "本地文件不能生成远端分享链接。",
+    "params": {}
+  },
+  "diagnostic.uri.localRef": {
+    "source": "本地片源引用无效。",
+    "params": {}
+  },
+  "diagnostic.uri.markId": {
+    "source": "URI 标注编号无效。",
+    "params": {}
+  },
+  "diagnostic.uri.origin": {
+    "source": "片源服务地址必须是 HTTP(S) Origin。",
+    "params": {}
+  },
+  "diagnostic.uri.panReference": {
+    "source": "平移参考尺寸需要二进制分享编码。",
+    "params": {}
+  },
+  "diagnostic.uri.reference": {
+    "source": "URI 片源引用无效。",
+    "params": {}
+  },
+  "diagnostic.uri.sourceAddress": {
+    "source": "片源服务地址无效。",
+    "params": {}
+  },
+  "diagnostic.uri.state": {
+    "source": "URI 状态过大或轨道无效。",
+    "params": {}
+  },
+  "diagnostic.uri.viewport": {
+    "source": "URI 视口无效。",
+    "params": {}
+  },
+  "diagnostic.viewport.arrangement": {
+    "source": "排列方式必须是 horizontal 或 grid。",
+    "params": {}
+  },
+  "diagnostic.viewport.channel": {
+    "source": "通道模式必须是 rgb、y、u 或 v。",
+    "params": {}
+  },
+  "diagnostic.viewport.layout": {
+    "source": "布局模式必须是 side-by-side 或 split。",
+    "params": {}
+  },
+  "diagnostic.viewport.pan": {
+    "source": "平移偏移无效。",
+    "params": {}
+  },
+  "diagnostic.viewport.panReference": {
+    "source": "平移参考尺寸无效。",
+    "params": {}
+  },
+  "diagnostic.viewport.pixelSize": {
+    "source": "像素尺寸模式必须是 uniform 或 fill。",
+    "params": {}
+  },
+  "diagnostic.viewport.zoom": {
+    "source": "缩放比例无效。",
+    "params": {}
+  },
+  "diagnostic.wasm.blockLimit": {
+    "source": "WASM 请求的读取块过大。",
+    "params": {}
+  },
+  "diagnostic.wasm.context": {
+    "source": "无法创建 WASM 解码上下文。",
+    "params": {}
+  },
+  "diagnostic.wasm.decoderError": {
+    "source": "WASM 解码器错误",
+    "params": {}
+  },
+  "diagnostic.wasm.decoderInit": {
+    "source": "WASM 无法初始化 {p0} 解码器。",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.wasm.download": {
+    "source": "WASM 下载失败：{p0}",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.wasm.endSignal": {
+    "source": "解码结束信号",
+    "params": {}
+  },
+  "diagnostic.wasm.fileLimit": {
+    "source": "文件超过 WASM 回退解码的 {p0} MiB 内存上限。",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.wasm.frameApi": {
+    "source": "WASM core 缺少完整帧描述接口，请同步当前锁定版本。",
+    "params": {}
+  },
+  "diagnostic.wasm.framePtr": {
+    "source": "WASM 帧描述指针越界。",
+    "params": {}
+  },
+  "diagnostic.wasm.frameVersion": {
+    "source": "WASM 帧描述版本不兼容。",
+    "params": {}
+  },
+  "diagnostic.wasm.heap": {
+    "source": "WASM {operation}时内存范围无效（offset={p1}, bytes={p2}, heap={p3}），请重新载入片源。",
+    "params": {
+      "operation": "string | number",
+      "p1": "string | number",
+      "p2": "string | number",
+      "p3": "string | number"
+    }
+  },
+  "diagnostic.wasm.init": {
+    "source": "WASM core 未调用内存初始化接口。",
+    "params": {}
+  },
+  "diagnostic.wasm.isolation": {
+    "source": "此封装的 WASM 按需读取需要跨源隔离，请启用服务的 COOP / COEP 响应头。",
+    "params": {}
+  },
+  "diagnostic.wasm.memory": {
+    "source": "WASM core 必须提供唯一的线性内存。",
+    "params": {}
+  },
+  "diagnostic.wasm.memoryLimit": {
+    "source": "文件超过 WASM 回退解码的内存上限。",
+    "params": {}
+  },
+  "diagnostic.wasm.open": {
+    "source": "软件解码器未能打开视频轨道：封装、编码可能不受支持，或文件数据不完整。",
+    "params": {}
+  },
+  "diagnostic.wasm.packet": {
+    "source": "视频包",
+    "params": {}
+  },
+  "diagnostic.wasm.pixelBounds": {
+    "source": "WASM 输出像素范围越界。",
+    "params": {}
+  },
+  "diagnostic.wasm.pixelFormat": {
+    "source": "WASM 输出像素格式无效。",
+    "params": {}
+  },
+  "diagnostic.wasm.pixelRatio": {
+    "source": "WASM 输出像素宽高比无效。",
+    "params": {}
+  },
+  "diagnostic.wasm.planeApi": {
+    "source": "WASM core 缺少借用平面接口，请同步当前锁定版本。",
+    "params": {}
+  },
+  "diagnostic.wasm.planeInterface": {
+    "source": "WASM 输出平面接口不完整。",
+    "params": {}
+  },
+  "diagnostic.wasm.planePointer": {
+    "source": "WASM 输出像素平面指针无效。",
+    "params": {}
+  },
+  "diagnostic.wasm.preroll": {
+    "source": "软件解码器无法解析视频预滚帧。",
+    "params": {}
+  },
+  "diagnostic.wasm.range": {
+    "source": "WASM Range 参数无效（offset={p0}, end={p1}, size={p2}）。",
+    "params": {
+      "p0": "string | number",
+      "p1": "string | number",
+      "p2": "string | number"
+    }
+  },
+  "diagnostic.wasm.rangeBounds": {
+    "source": "WASM Range 请求越界。",
+    "params": {}
+  },
+  "diagnostic.wasm.rangeResponse": {
+    "source": "WASM Range 响应长度错误（offset={p0}, expected={p1}, actual={p2}）。",
+    "params": {
+      "p0": "string | number",
+      "p1": "string | number",
+      "p2": "string | number"
+    }
+  },
+  "diagnostic.wasm.readLimit": {
+    "source": "WASM 单次读取超过 64 MiB 上限（offset={p0}, bytes={p1}）。",
+    "params": {
+      "p0": "string | number",
+      "p1": "string | number"
+    }
+  },
+  "diagnostic.wasm.recoveryContext": {
+    "source": "无法创建线程恢复解码器。",
+    "params": {}
+  },
+  "diagnostic.wasm.recoveryExport": {
+    "source": "无法导出线程恢复所需的索引。",
+    "params": {}
+  },
+  "diagnostic.wasm.recoveryExportShort": {
+    "source": "线程恢复索引导出不完整。",
+    "params": {}
+  },
+  "diagnostic.wasm.recoveryFrame": {
+    "source": "线程恢复未命中原始索引帧。",
+    "params": {}
+  },
+  "diagnostic.wasm.recoveryImport": {
+    "source": "线程恢复索引导入不完整。",
+    "params": {}
+  },
+  "diagnostic.wasm.recoveryIntegrity": {
+    "source": "线程恢复未能保留索引完整性状态。",
+    "params": {}
+  },
+  "diagnostic.wasm.recoveryMemory": {
+    "source": "线程恢复索引内存分配失败。",
+    "params": {}
+  },
+  "diagnostic.wasm.recoveryOpen": {
+    "source": "线程恢复解码器无法打开当前片源。",
+    "params": {}
+  },
+  "diagnostic.wasm.recoveryStream": {
+    "source": "线程恢复时片源流信息发生变化。",
+    "params": {}
+  },
+  "diagnostic.wasm.recoveryTarget": {
+    "source": "线程恢复需要完整索引和有效目标帧。",
+    "params": {}
+  },
+  "diagnostic.wasm.serverImport": {
+    "source": "WASM core 不支持导入服务端播放索引。",
+    "params": {}
+  },
+  "diagnostic.wasm.startTime": {
+    "source": "WASM 解码器未提供有效的首帧时间基准。",
+    "params": {}
+  },
+  "diagnostic.wasm.stride": {
+    "source": "WASM 像素平面范围或行跨度无效。",
+    "params": {}
+  },
+  "diagnostic.wasm.submit": {
+    "source": "WASM 无法提交{operation}（返回值 {p1}）。",
+    "params": {
+      "operation": "string | number",
+      "p1": "string | number"
+    }
+  },
+  "diagnostic.wasm.targetFrame": {
+    "source": "WASM 解码未能命中索引帧 {p0}（结果 {p1}）。",
+    "params": {
+      "p0": "string | number",
+      "p1": "string | number"
+    }
+  },
+  "diagnostic.wasm.timeout": {
+    "source": "WASM {p0} 超时（{p1} ms）",
+    "params": {
+      "p0": "string | number",
+      "p1": "string | number"
+    }
+  },
+  "diagnostic.wasm.timestamp": {
+    "source": "WASM 输出帧时间戳超出安全范围。",
+    "params": {}
+  },
+  "diagnostic.wasm.unavailable": {
+    "source": "WASM 解码 core 不可用。",
+    "params": {}
+  },
+  "diagnostic.wasm.workerClosed": {
+    "source": "WASM worker 已释放。",
+    "params": {}
+  },
+  "diagnostic.wasm.workerError": {
+    "source": "WASM 解码 worker 异常：{cause}",
+    "params": {
+      "cause": "string | number"
+    }
+  },
+  "diagnostic.wasm.writeConfig": {
+    "source": "写入配置头",
+    "params": {}
+  },
+  "diagnostic.wasm.writePacket": {
+    "source": "写入压缩视频包",
+    "params": {}
+  },
+  "diagnostic.worker.decoder": {
+    "source": "压缩包 worker 未能初始化解码器。",
+    "params": {}
+  },
+  "diagnostic.worker.deserialize": {
+    "source": "Invalid worker reply (反序列化失败)",
+    "params": {}
+  },
+  "diagnostic.worker.messageType": {
+    "source": "未知消息类型: {p0}",
+    "params": {
+      "p0": "string | number"
+    }
+  },
+  "diagnostic.worker.packetInit": {
+    "source": "压缩包 worker 未初始化。",
+    "params": {}
+  },
+  "diagnostic.workspace.address": {
+    "source": "工作区片源必须使用 HTTP(S) 服务地址。",
+    "params": {}
+  },
+  "diagnostic.workspace.annotation": {
+    "source": "工作区标注引用或属性无效。",
+    "params": {}
+  },
+  "diagnostic.workspace.annotationId": {
+    "source": "工作区标注 ID 重复或为空。",
+    "params": {}
+  },
+  "diagnostic.workspace.comparison": {
+    "source": "标注对比片源不存在。",
+    "params": {}
+  },
+  "diagnostic.workspace.contents": {
+    "source": "工作区内容无效。",
+    "params": {}
+  },
+  "diagnostic.workspace.display": {
+    "source": "工作区显示目标不一致。",
+    "params": {}
+  },
+  "diagnostic.workspace.duplicateEnhancement": {
+    "source": "工作区画面增强轨道重复。",
+    "params": {}
+  },
+  "diagnostic.workspace.enhancement": {
+    "source": "工作区画面增强参数无效。",
+    "params": {}
+  },
+  "diagnostic.workspace.enhancementTrack": {
+    "source": "工作区画面增强轨道引用无效。",
+    "params": {}
+  },
+  "diagnostic.workspace.expandedLimit": {
+    "source": "工作区解压后超过 32 MiB。",
+    "params": {}
+  },
+  "diagnostic.workspace.fileLimit": {
+    "source": "工作区文件超过 32 MiB。",
+    "params": {}
+  },
+  "diagnostic.workspace.libraryLabel": {
+    "source": "工作区媒体库标签无效。",
+    "params": {}
+  },
+  "diagnostic.workspace.list": {
+    "source": "工作区列表无效或过大。",
+    "params": {}
+  },
+  "diagnostic.workspace.media": {
+    "source": "工作区媒体信息无效。",
+    "params": {}
+  },
+  "diagnostic.workspace.mediaId": {
+    "source": "工作区媒体 ID 重复或为空。",
+    "params": {}
+  },
+  "diagnostic.workspace.number": {
+    "source": "工作区数值无效。",
+    "params": {}
+  },
+  "diagnostic.workspace.options": {
+    "source": "工作区比较条件不受支持，请使用匹配的播放器版本。",
+    "params": {}
+  },
+  "diagnostic.workspace.reduce": {
+    "source": "工作区内容超过 32 MiB，请减少缩略图或标注。",
+    "params": {}
+  },
+  "diagnostic.workspace.source": {
+    "source": "工作区片源类型无效。",
+    "params": {}
+  },
+  "diagnostic.workspace.text": {
+    "source": "工作区文本字段无效。",
+    "params": {}
+  },
+  "diagnostic.workspace.thumbnail": {
+    "source": "工作区缩略图无效。",
+    "params": {}
+  },
+  "diagnostic.workspace.toggle": {
+    "source": "工作区开关无效。",
+    "params": {}
+  },
+  "diagnostic.workspace.track": {
+    "source": "工作区轨道重复。",
+    "params": {}
+  },
+  "diagnostic.workspace.trackRange": {
+    "source": "工作区轨道引用或时间范围无效。",
+    "params": {}
+  },
+  "diagnostic.workspace.version": {
+    "source": "不支持的工作区文件或版本。",
+    "params": {}
+  },
   "drawing.changed": {
     "source": "画面已变化，未将编辑写入其他帧",
     "params": {}

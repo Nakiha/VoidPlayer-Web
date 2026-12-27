@@ -1,3 +1,4 @@
+import { diagnosticMessage } from './diagnostic-message.ts';
 import { AnnotationStorage } from '../review/annotation-storage.ts';
 import { clearLocalThumbnailCache, localThumbnailCacheEntries } from '../thumbnails/local-store.ts';
 import { formatDate, formatNumber, msg, onLanguageChange, t, th } from '../i18n.ts';
@@ -82,7 +83,7 @@ export function installBrowserCaches(signal: AbortSignal, toasts: ToastStack) {
     if (busy || signal.aborted) return;
     busy = true; render();
     try { await action(); }
-    catch (error) { if (!signal.aborted) toasts.show(error instanceof Error ? error.message : String(error), { kind: 'error' }); }
+    catch (error) { if (!signal.aborted) toasts.show(() => diagnosticMessage(error instanceof Error ? error.message : String(error)), { kind: 'error' }); }
     finally { busy = false; if (!signal.aborted) render(); }
   }
   $('refresh').onclick = () => void act(read);

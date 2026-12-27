@@ -1,3 +1,4 @@
+import { diagnosticMessage } from './diagnostic-message.ts';
 import { t, onLanguageChange, msg } from '../i18n.ts';
 import { chooseInitialIdentity } from './identity-onboarding.ts';
 import { installChoiceMenu } from './choice-menu.ts';
@@ -62,7 +63,7 @@ export function installIdentitySettings(setActor: (actor: Actor | null) => void)
     busy = true; render();
     void chooseIdentity(choice).then(async actor => {
       rename = false; input.value = actor.name; $('message').textContent = ''; await refreshUsers();
-    }).catch(error => { $('message').textContent = error.message; }).finally(() => { busy = false; render(); });
+    }).catch(error => { $('message').textContent = diagnosticMessage(error.message); }).finally(() => { busy = false; render(); });
   }, { signal: life.signal });
   window.addEventListener('voidplayer-identity-change', () => { rename = false; input.value = currentActor()?.name ?? guestDefault(); defaultedGuest = !currentActor() || currentActor()?.kind === 'guest'; render(); }, { signal: life.signal });
   window.addEventListener('storage', event => { if (event.key === 'voidplayer.identity') void refresh(); }, { signal: life.signal });

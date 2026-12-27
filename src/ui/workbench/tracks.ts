@@ -1,3 +1,4 @@
+import { diagnosticMessage } from '../diagnostic-message.ts';
 import { createCodingFeatures } from './coding-features.ts';
 import { t, msg } from '../../i18n.ts';
 import { indexProgressLabel } from '../index-progress.ts';
@@ -124,7 +125,7 @@ export function createTracksPane(shared: WorkbenchShared) {
         t(track.annexBFrameRate.source === 'default'
           ? msg('tracks.annexBDefaultFps', '{fps} fps（默认）') : msg('tracks.annexBSourceFps', '{fps} fps（码流标称）'),
         { fps: Number(track.annexBFrameRate.fps.toFixed(3)) })]] : []),
-      ...(track.indexWarning ? [[t(msg("tracks.fileIntegrity", "文件完整性")), track.indexWarning]] : []),
+      ...(track.indexWarning ? [[t(msg("tracks.fileIntegrity", "文件完整性")), track.indexWarning.split(/(?<=。) /).map(part => diagnosticMessage(part)).join(' ')]] : []),
       ...(track.indexState ? [[t(msg("tracks.frameIndex", "帧索引")), track.indexState === 'building' ? t(msg("tracks.durationCoversIndexedPortion", "{p0} · 时长为已索引范围"), { p0: indexProgressLabel(track) }) : track.indexState === 'error' ? t(msg("tracks.indexFailed", "索引失败：{p0}"), { p0: track.indexError ?? '' }) : track.indexSource === 'server' ? t(msg("tracks.reusedServerCache", "已复用服务器缓存")) : t(msg("tracks.complete", "已完成"))]] : []),
       [t(msg("tracks.duration", "时长")), formatTime(track.durationUs)], [t(msg("colorFlow.decode", "解码")), track.decoder === 'webcodecs' ? 'WebCodecs' : 'FFmpeg WASM'],
       [t(msg("tracks.accelerationRequest", "加速请求")), acceleration],

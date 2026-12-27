@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createLocaleController, resolveLocale, parseLanguagePreference } from '../../src/i18n/locale.ts';
+import chinese from '../../src/i18n/generated/zh-CN.js';
+import english from '../../src/i18n/generated/en.js';
 import { mediaDiagnostic, MediaOpenError } from '../../shared/media/io/media-errors.ts';
 import { diagnosticMessage } from '../../src/ui/diagnostic-message.ts';
 import { setLanguage, t, th, msg, formatRecentDate } from '../../src/i18n.ts';
@@ -46,6 +48,31 @@ test('messages use compiled ICU, escape user content, preserve ASCII timecode an
  assert.equal(formatTime(62034567),'01:02.034');assert.equal(parseTimeInput('01:02.035','s'),62035000);
  await setLanguage('zh-CN',{persist:false});assert.equal(formatTime(62034567),'01:02.034');
  assert.equal(diagnosticMessage('请先打开视频。'),'请先打开视频');
+});
+test('core diagnostics translate at display time while raw payloads and file names stay intact', async () => {
+  const error = new Error('偏移后没有可播放的时间范围。');
+  await setLanguage('en', { persist: false });
+  try {
+    assert.equal(diagnosticMessage(error.message), 'The offset leaves no playable time range.');
+    assert.match(diagnosticMessage('WebGPU 视频呈现不可用，请刷新页面或重启浏览器。'), /WebGPU.*reload/i);
+    assert.equal(diagnosticMessage('本地文件 偏移超出可用时间范围。 已移动或删除，请重新选择。'),
+      'Local file 偏移超出可用时间范围。 was moved or deleted. Select it again.');
+    assert.equal(diagnosticMessage('读取媒体失败：文件读取被截断。'), 'Could not read the media: The file read was truncated.');
+    assert.equal(diagnosticMessage('MP4：缺少 moov。'), 'MP4: Missing moov.');
+    assert.equal(diagnosticMessage('前言 WebGPU 视频呈现失败。'), '前言 WebGPU 视频呈现失败。');
+    assert.equal(diagnosticMessage('读取媒体文件信息失败（503）。'), 'Could not read media file information (503).');
+    assert.equal(diagnosticMessage('轨道 A 已有视频，不能覆盖；请使用空轨道。'), 'Track A already has a video. Choose an empty track.');
+    assert.equal(diagnosticMessage('索引中没有某样本。'), '索引中没有某样本。');
+    assert.equal(diagnosticMessage('本地文件 预览.mp4 已变化（文件名、大小），请重新选择。'),
+      'Local file 预览.mp4 has changed (file name, size). Select it again.');
+    const values = new Proxy({}, { get: (_, name) => 'value-' + String(name) });
+    for (const id of Object.keys(chinese) as (keyof typeof chinese)[]) {
+      if (id.startsWith('diagnostic.')) assert.equal(diagnosticMessage(chinese[id]!(values)), english[id]!(values), id);
+    }
+  } finally {
+    await setLanguage('zh-CN', { persist: false });
+  }
+  assert.equal(diagnosticMessage(error.message), '偏移后没有可播放的时间范围。');
 });
 for (const count of [0, 1, 2]) {
  test(`admin count messages handle ${count} in English and Chinese`, async () => {

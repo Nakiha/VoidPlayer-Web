@@ -1,3 +1,4 @@
+import { diagnosticMessage } from './diagnostic-message.ts';
 import { chooseIdentity, currentActor, identityHealth } from '../services/identity.ts';
 import { onLanguageChange, t, th, msg } from '../i18n.ts';
 import { icon } from './icons.ts';
@@ -148,7 +149,7 @@ async function choose(signal: AbortSignal) {
     const choice = !value ? { guest: true as const } : existing ? { id: existing.id } : { name: value };
     busy = true; alert.textContent = ''; setExpanded(false); sync();
     try { await chooseIdentity(choice); void finish(); }
-    catch (error) { alert.textContent = (error as Error).message; }
+    catch (error) { alert.textContent = diagnosticMessage((error as Error).message); }
     finally { busy = false; sync(); }
   }
   welcome.querySelector('form')!.onsubmit = event => { event.preventDefault(); void enter(); };

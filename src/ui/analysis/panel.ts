@@ -1,3 +1,4 @@
+import { diagnosticMessage } from '../diagnostic-message.ts';
 import { chartData } from './chart-data.ts';
 import { diagramTime } from '../../../shared/analysis/bitstream/diagrams.ts';
 import { icon } from '../icons.ts';
@@ -901,7 +902,7 @@ export function installAnalysisPanel(session: ReviewSession, act: Action, hooks:
       })];
       if (cap?.hasSize === false) return [t(msg("analysis.trackUnsupported", "轨道 {slot}：当前片源路径暂不支持码流分析"), { slot: track.slot })];
       const error = queryErrors.get(track.slot);
-      if (error !== undefined) return [t(msg("analysis.queryFailed", "轨道 {slot} 查询失败：{error}"), { slot: track.slot, error })];
+      if (error !== undefined) return [t(msg("analysis.queryFailed", "轨道 {slot} 查询失败：{error}"), { slot: track.slot, error: diagnosticMessage(error) })];
       const untimed = results.get(track.slot)?.untimed;
       return untimed?.sampleCount ? [t(msg("analysis.untimedPackets", "轨道 {slot}：{count} 个包缺少时间戳（{bytes} 字节），无法计入时间轴码率"), { slot: track.slot, count: untimed.sampleCount, bytes: untimed.totalBytes })] : [];
     }).join('\n');

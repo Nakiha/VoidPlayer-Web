@@ -1,3 +1,4 @@
+import { diagnosticMessage } from './diagnostic-message.ts';
 import { indexProgressLabel } from './index-progress.ts';
 import { onLanguageChange, t, msg } from '../i18n.ts';
 import { loadStageLabel } from './media-progress.ts';
@@ -28,18 +29,18 @@ export function installSourceActivity(session: ReviewSession, signal: AbortSigna
   let timer: ReturnType<typeof setInterval> | undefined;
   function clock() {
     elapsed.hidden = !status;
-    if (!status) { durationText.textContent = ''; hint.textContent = trackFailure; hint.hidden = !trackFailure; return; }
+    if (!status) { durationText.textContent = ''; hint.textContent = diagnosticMessage(trackFailure); hint.hidden = !trackFailure; return; }
     const seconds = Math.max(0, Math.floor(((status.finishedAt ?? Date.now()) - status.startedAt) / 1000));
     const duration = seconds >= 60 ? t(msg("activity.durationMinutesSeconds", "{m} 分 {s} 秒"), { m: Math.floor(seconds / 60), s: seconds % 60 }) : t(msg("activity.durationSeconds", "{s} 秒"), { s: seconds });
     durationText.textContent = duration;
     elapsed.title = t(status.state === 'loading' ? msg("activity.elapsedWaiting", "已等待") : msg("activity.elapsedSpent", "用时"));
-    hint.textContent = status.state === 'error' ? t(msg("activity.loadFailedAtStage", "{stage}时失败：{error}"), { stage: loadStageLabel(status.stage), error: status.error ?? t(msg("activity.retryOrPickAnother", "请重试或选择其他片源")) }) : status.state === 'loading' && seconds >= 10 ? t(msg("activity.stillWorking", "仍在处理，可取消或选择其他视频")) : '';
+    hint.textContent = status.state === 'error' ? t(msg("activity.loadFailedAtStage", "{stage}时失败：{error}"), { stage: loadStageLabel(status.stage), error: status.error ? diagnosticMessage(status.error) : t(msg("activity.retryOrPickAnother", "请重试或选择其他片源")) }) : status.state === 'loading' && seconds >= 10 ? t(msg("activity.stillWorking", "仍在处理，可取消或选择其他视频")) : '';
     if (status.state === 'loading' && status.targetPtsUs !== undefined && ['index', 'synchronize'].includes(status.stage)) {
       // Index progress lives in the track circle; keep the hint line empty so
       // the panel height stays put while it advances.
       hint.textContent = '';
     }
-    if (trackFailure) hint.textContent = trackFailure;
+    if (trackFailure) hint.textContent = diagnosticMessage(trackFailure);
     hint.hidden = !hint.textContent && status.state !== 'loading';
   }
   function revealSelected() {
