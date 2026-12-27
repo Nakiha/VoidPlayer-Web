@@ -1,4 +1,4 @@
-import {analysisFiles} from './core-artifacts.mjs';
+import { analysisFiles, coreSource } from './core-artifacts.mjs';
 import {verifyCoreCapabilities} from './core-capabilities.mjs';
 import { pathToFileURL } from 'node:url';
 import { checkPredictionAbi } from '../shared/analysis/bitstream/predictions.ts';
@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import assert from "node:assert/strict";
 const root = path.resolve(import.meta.dirname, ".."),
-  source = path.resolve(process.argv[2]),
+  source = coreSource(root, 'analysis', process.argv[2]),
   target = path.resolve(
     process.argv[3] ?? path.join(root, "public/vendor/voidplayer-analysis"),
   );

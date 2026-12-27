@@ -6,6 +6,8 @@
   "type": "module",
   "scripts": {
     "dev": "node scripts/dev.ts",
+    "sync-wasm-core": "node scripts/core-artifacts.mjs",
+    "sync-analysis-core": "node scripts/prepare-analysis-core.mjs",
     "build": "npm run i18n:check && npm run check:boundaries && npm run check:shared && npm run check:environments && tsc --noEmit && node scripts/build-frontend.mjs",
     "publish:frontend": "node scripts/publish-frontend.mjs",
     "icons:generate": "node scripts/make-icons.mjs",

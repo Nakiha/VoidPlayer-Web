@@ -32,6 +32,16 @@ export async function verifyCoreArtifact(directory, lock, schema, required) {
   return provenance;
 }
 
+/** Resolve the same sibling build from PowerShell, Bash and CI, without
+ * requiring a shell to read the release lock or quote user paths. */
+export function coreSource(root, kind, argument, env = process.env, ffmpegRef) {
+  assert.ok(kind === 'analysis' || kind === 'playback' && ffmpegRef, 'Unknown core or missing FFmpeg ref');
+  const analysis = kind === 'analysis';
+  const folder = analysis ? 'voidplayer-analysis' : 'voidplayer-ffmpeg-wasm-' + ffmpegRef;
+  const configured = analysis ? env.ANALYSIS_CORE_DIR : env.WASM_CORE_DIR;
+  return path.resolve(argument || configured || path.join(root, '..', 'VoidPlayer-FFmpeg-Build', 'dist', folder));
+}
+
 /** Stage the complete selected variant set; never leave an older MT/provenance behind. */
 export async function syncPlaybackCore(source, target, lock) {
   source = path.resolve(source); target = path.resolve(target);
@@ -80,5 +90,6 @@ export async function syncPlaybackCore(source, target, lock) {
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
   const root = path.resolve(import.meta.dirname, '..');
   const lock = JSON.parse(await readFile(path.join(root, 'scripts/release-core.json'), 'utf8'));
-  await syncPlaybackCore(process.argv[2], process.argv[3] ?? path.join(root, 'public/vendor/voidplayer-core'), lock);
+  const source = coreSource(root, 'playback', process.argv[2], process.env, lock.ffmpegRef);
+  await syncPlaybackCore(source, process.argv[3] ?? path.join(root, 'public/vendor/voidplayer-core'), lock);
 }

@@ -84,13 +84,15 @@ VoidPlayer Web 是一个视频评审工具，适合对比不同编码或处理�
 
 ```sh
 npm ci
-bash scripts/sync-wasm-core.sh
-bash scripts/sync-analysis-core.sh
+npm run sync-wasm-core
+npm run sync-analysis-core
 cp voidplayer.config.example.json voidplayer.config.json
 npm run dev
 ```
 
-同步脚本默认从相邻的解码器仓库读取产物，也可分别通过 `WASM_CORE_DIR`、`ANALYSIS_CORE_DIR` 指定目录。配置中的 `mediaRoots` 指向本机媒体目录；默认 QA 样片目录可通过 `bash scripts/sync-samples.sh` 填充。
+两个同步命令都可以直接在 PowerShell 和 Bash 中运行。默认从相邻的解码器仓库读取产物，也可通过 `WASM_CORE_DIR`、`ANALYSIS_CORE_DIR` 指定目录，或在命令后加 `-- "目录路径"`。原有 Bash 入口继续可用。
+
+配置中的 `mediaRoots` 指向本机媒体目录；默认 QA 样片目录可通过 `bash scripts/sync-samples.sh` 填充。
 
 开发页面默认位于 `http://127.0.0.1:5178/`，媒体 API 位于 `5180`。
 

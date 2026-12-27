@@ -602,6 +602,18 @@ test('draft staging refuses moved tags, published versions, changed notes and re
   }
 });
 
+test('core sync locates both sibling builds and treats configured directories as literal paths', async () => {
+  const { coreSource } = await import('../../scripts/core-artifacts.mjs');
+  const root = path.resolve('workspace', 'player');
+  const sibling = path.resolve('workspace', 'VoidPlayer-FFmpeg-Build', 'dist');
+  assert.equal(coreSource(root, 'analysis', undefined, {}), path.join(sibling, 'voidplayer-analysis'));
+  assert.equal(coreSource(root, 'playback', undefined, {}, 'ref'), path.join(sibling, 'voidplayer-ffmpeg-wasm-ref'));
+  const env = { WASM_CORE_DIR: 'playback test', ANALYSIS_CORE_DIR: 'analysis test' };
+  assert.equal(coreSource(root, 'analysis', undefined, env), path.resolve('analysis test'));
+  assert.equal(coreSource(root, 'playback', '', env, 'ref'), path.resolve('playback test'));
+  assert.equal(coreSource(root, 'analysis', 'cli', env), path.resolve('cli'));
+});
+
 test('analysis preparation rejects provenance claiming references when actual exports are absent', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vp-analysis-abi-'));
   try {
@@ -686,7 +698,7 @@ test('raw upstream MT sync renames its unsuffixed build manifest',async()=>{
 
 test('release rebuild sources include host type configurations and the editable offline app assets', async () => {
   const {selectReleaseSources}=await import('../../scripts/tools/release/source-files.mjs');
-  const required=['deploy/sites.md','scripts/tools/release/notices.mjs','shared/analysis/bitstream/runner.ts','shared/media/containers/flv-demux.ts','src/media/source.ts','server/app.ts','tsconfig.shared.json','tsconfig.json','package-lock.json',
+  const required=['.gitattributes', '.bun-version', 'deploy/sites.md','scripts/tools/release/notices.mjs','shared/analysis/bitstream/runner.ts','shared/media/containers/flv-demux.ts','src/media/source.ts','server/app.ts','tsconfig.shared.json','tsconfig.json','package-lock.json',
     'tsconfig.browser.json','tsconfig.server.json','scripts/pwa/worker.js','public/manifest.webmanifest','public/icon-maskable-512.png','public/icon-foreground.svg',
     'design/VoidPlayer.icon/icon.json','design/VoidPlayer.icon/Assets/Ocean.svg','design/VoidPlayer.icon/Assets/Play.svg'];
   const privateFiles=['.env','.run/data/library.sqlite','fixtures/video/private.mp4','artifacts/release.tar.gz','logs/report.json',
