@@ -68,7 +68,7 @@ export class MediaLibraryIndex {
   private cancelGeneration = 0;
   private stopped = false;
   private closed = false;
-  private configuring = false;
+  private configuring?: Promise<void>;
   private fileMutation?:Promise<LibraryFileResult>;
   private relocations?:LibraryRelocations;
   private inventoryCache?:{revision:number;media:number;pending:number};
@@ -652,8 +652,8 @@ export class MediaLibraryIndex {
       }
       let relocations:LibraryRelocations|undefined;
       try {
-        const mutation=await mutateLibraryFiles(this.definitions.filter(root => !root.provider),command,fileVersion,() => {
-          relocations=new LibraryRelocations(this.store.db,command);
+        const mutation=await mutateLibraryFiles(this.definitions.filter(root => !root.provider),command,fileVersion,planned => {
+          relocations = new LibraryRelocations(this.store.db, planned);
         }, ref => {
           const row = this.store.db.prepare('SELECT version,fingerprint FROM media WHERE root_id=? AND path=?').get(ref.rootId,ref.path);
           if (!row || row.version !== ref.version) throw new AdminError(409,'文件版本已改变。','library-file-changed');
@@ -689,6 +689,7 @@ export class MediaLibraryIndex {
     this.providerLifetime.abort();
     await closeResources('Media execution shutdown incomplete',[
       ['library file operations',()=>this.fileMutation?.catch(()=>{})],
+      ['library configuration', () => this.configuring],
       ['cover generation',()=>this.thumbnailJobs.close()],
       ['scan scheduling',()=>this.stop()],['library scan',()=>this.pending?.catch(()=>{})],
       ['storage reads',async()=>{await Promise.allSettled([...this.storageReads,...this.providerProbes]);}],
@@ -705,10 +706,11 @@ export class MediaLibraryIndex {
   async reconfigure(roots: MediaRoot[], persist: () => Promise<() => Promise<void>>) {
     if (this.closed || this.configuring || this.fileMutation) throw new AdminError(409,'媒体目录配置正在更新、文件操作未完成或服务已关闭。');
     const definitions = normalizeRoots(roots);
-    this.configuring = true;
+    let drained!: () => void;
+    this.configuring = new Promise(resolve => { drained = resolve; });
     const restart = this.started;
-    this.stop();
     try {
+      this.stop();
       await this.drainPriorScan();
       const rollback = await persist();
       try { this.store.configure(definitions); }
@@ -717,7 +719,8 @@ export class MediaLibraryIndex {
       this.definitions.splice(0, this.definitions.length, ...definitions);
       this.roots.splice(0, this.roots.length, ...definitions.map(r => r.path));
     } finally {
-      this.configuring = false;
+      this.configuring = undefined;
+      drained();
       if (restart && !this.closed) this.start();
     }
   }

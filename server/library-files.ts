@@ -6,6 +6,10 @@ import {LIBRARY_FILE_BATCH_LIMIT} from '../shared/service/library-files.ts';
 import type {LibraryFileCommand,LibraryFileRef,LibraryFileResult} from '../shared/service/library-files.ts';
 
 type Root = {id:string; path:string};
+export type RelocationPlan = {
+  canonical: LibraryFileRef;
+  destination?: { rootId: string; path: string };
+};
 const bad = (message:string) => new AdminError(400,message,'invalid-library-file-command');
 const pathKey = (name: string) => process.platform === 'win32' ? name.toLowerCase() : name;
 const within = (directory: string, name: string) => {
@@ -50,7 +54,8 @@ export function parseLibraryFileCommand(body:unknown):LibraryFileCommand {
 /** No symlink traversal, no mount-root mutation, no overwrite or implicit retry.
  * App-owned writes are serialized by MediaLibraryIndex. Other filesystem writers
  * are not locked; verify source identity again immediately before each write. */
-export async function mutateLibraryFiles(roots:readonly Root[], command:LibraryFileCommand, version:(stat:Stats)=>string, beforeWrite?:()=>void, expectedFingerprint?:(ref:LibraryFileRef)=>string) {
+export async function mutateLibraryFiles(roots: readonly Root[], command: LibraryFileCommand, version: (stat: Stats) => string,
+  beforeWrite?: (items: readonly RelocationPlan[]) => void, expectedFingerprint?: (ref: LibraryFileRef) => string) {
   const sources=command.operation==='rename'?[command.source]:command.sources;
   const rootPaths=new Map<string,string>();
   const rootPath=async (id:string) => {
@@ -70,7 +75,10 @@ export async function mutateLibraryFiles(roots:readonly Root[], command:LibraryF
       if ((await fs.lstat(absolute)).isSymbolicLink()) throw new AdminError(409,'文件操作不跟随符号链接。','library-file-symlink');
     }
     // Canonical spelling also resolves short Windows aliases after the link checks.
-    return fs.realpath(absolute);
+    const resolved = await fs.realpath(absolute);
+    const relativePath = path.relative(root, resolved);
+    if (path.isAbsolute(relativePath) || relativePath === '..' || relativePath.startsWith('..' + path.sep)) throw bad('无效的媒体库相对路径。');
+    return resolved;
   };
   const occupied=async (absolute:string) => {
     try {await fs.lstat(absolute);return true;} catch (error) {if((error as NodeJS.ErrnoException).code==='ENOENT')return false;throw error;}
@@ -88,6 +96,9 @@ export async function mutateLibraryFiles(roots:readonly Root[], command:LibraryF
   }
   for (const source of sources) {
     const absolute=await resolve(source.rootId,source.path),stat=await fs.lstat(absolute);
+    // Preserve request spelling in the receipt. Index lookups and rescans use
+    // the catalog spelling recovered by realpath, including parent directories.
+    const canonical = { ...source, path: relative(path.relative(await rootPath(source.rootId), absolute).split(path.sep).join('/')) };
     for (const mounted of mounts) {
       if (within(absolute, mounted)) throw new AdminError(409,'不能移动、改名或删除已配置的媒体库挂载目录。','library-mount-protected');
     }
@@ -98,7 +109,7 @@ export async function mutateLibraryFiles(roots:readonly Root[], command:LibraryF
         if (await directory.read()) throw new AdminError(409, '删除非空目录需要明确指定 recursive。', 'library-directory-not-empty');
       } finally { await directory.close(); }
     }
-    if (source.version&&version(stat)!==(expectedFingerprint?.(source)??source.version)) throw new AdminError(409,'文件已变化，请刷新目录后重试。','library-file-changed');
+    if (source.version&&version(stat)!==(expectedFingerprint?.(canonical)??source.version)) throw new AdminError(409,'文件已变化，请刷新目录后重试。','library-file-changed');
     let destination:{rootId:string;path:string}|undefined, target:string|undefined;
     if (command.operation!=='delete') {
       const directory=command.operation==='move'?command.target.directory:path.posix.dirname(source.path).replace(/^\.$/,'');
@@ -114,12 +125,12 @@ export async function mutateLibraryFiles(roots:readonly Root[], command:LibraryF
       if (within(absolute, target)) throw bad('不能把目录移入自身或子目录。');
       destination={rootId,path:path.relative(await rootPath(rootId),target).split(path.sep).join('/')};
     }
-    planned.push({source,absolute,stat,target,destination});
+    planned.push({source,canonical,absolute,stat,target,destination});
   }
   for (const a of planned) for (const b of planned) {
     if (a !== b && within(a.absolute, b.absolute)) throw bad('操作列表包含重复项目或父子目录。');
   }
-  beforeWrite?.();
+  beforeWrite?.(planned);
   const results:LibraryFileResult['results']=[];
   const relocatedFiles:{source:LibraryFileRef;destination:{rootId:string;path:string};sourceVersion:string;version:string}[]=[];
   for (const item of planned) {
@@ -159,7 +170,7 @@ export async function mutateLibraryFiles(roots:readonly Root[], command:LibraryF
       results.push({source:item.source,...(item.destination?{destination:item.destination}:{}),ok:false,error:code==='EXDEV'?'跨磁盘移动文件夹暂不支持，原目录已保留。':(error as Error).message});
     }
   }
-  const scopes=planned.flatMap(item => [{rootId:item.source.rootId,directory:path.posix.dirname(item.source.path).replace(/^\.$/,'')},
+  const scopes=planned.flatMap(item => [{rootId:item.source.rootId,directory:path.posix.dirname(item.canonical.path).replace(/^\.$/,'')},
     ...(item.destination?[{rootId:item.destination.rootId,directory:path.posix.dirname(item.destination.path).replace(/^\.$/,'')}]:[])]);
   return {results,scopes,relocatedFiles};
 }

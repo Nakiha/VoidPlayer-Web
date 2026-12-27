@@ -175,6 +175,45 @@ test('a failed scan reports its own error without poisoning a waiting file opera
   } finally { await index.close(); }
 }));
 
+test('file and directory relocation use on-disk spelling for both source and destination identities', async () => fixture(async (_, media) => {
+  const index = new MediaLibraryIndex([{ id: 'a', path: media }], { watch: false });
+  const actual = 'Takes', alias = process.platform === 'win32' ? 'TAKES' : actual;
+  await mkdir(path.join(media, actual, 'Original'), { recursive: true });
+  await mkdir(path.join(media, 'Final'));
+  await writeFile(path.join(media, actual, 'Original', 'cut.mp4'), 'a');
+  try {
+    await index.refresh();
+    const original = index.browse({ recursive: true }).entries[0];
+    const result = await index.mutateFiles({
+      operation: 'move', sources: [{ rootId: 'a', path: alias + '/Original', kind: 'directory' }],
+      target: { rootId: 'a', directory: process.platform === 'win32' ? 'FINAL' : 'Final' },
+    });
+    assert.equal(result.results[0].source.path, alias + '/Original');
+    assert.equal(result.results[0].ok, true);
+    assert.equal(index.describe(original.id)?.name, 'Final/Original/cut.mp4');
+    const file = process.platform === 'win32' ? 'FINAL/ORIGINAL/CUT.MP4' : 'Final/Original/cut.mp4';
+    await index.mutateFiles({ operation: 'rename', name: 'edited.mp4',
+      source: { rootId: 'a', path: file, kind: 'file', version: original.version } });
+    assert.equal(index.describe(original.id)?.name, 'Final/Original/edited.mp4');
+    assert.equal(index.describe(original.id)?.version, original.version);
+  } finally { await index.close(); }
+}));
+
+test('shutdown retains the database while a root configuration persistence callback is in flight', async () => fixture(async (_, media) => {
+  const index = new MediaLibraryIndex([media], { watch: false });
+  let entered!: () => void, release!: () => void, closed = false;
+  const started = new Promise<void>(resolve => { entered = resolve; }), gate = new Promise<void>(resolve => { release = resolve; });
+  const config = index.reconfigure([], async () => { entered(); await gate; return async () => {}; });
+  await started;
+  const closing = index.close().then(() => { closed = true; });
+  await new Promise(resolve => setImmediate(resolve));
+  const premature = closed;
+  release();
+  await Promise.all([config, closing]);
+  assert.equal(premature, false);
+  assert.equal(closed, true);
+}));
+
 test('a folder relocation drains a prior scan and preserves non-BMP paths across witness pages', async () => fixture(async (_, media) => {
   const name = '镜头🎬', source = path.join(media, name);
   await mkdir(source);
