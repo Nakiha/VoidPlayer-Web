@@ -170,6 +170,25 @@ try {
           cases.push({sampling:size,x,pixel:[...pixel],expected,max:Math.abs(pixel[0]-expected)});
         }
       }
+      // Rotating source rows into stripes gives an independent filter oracle.
+      // Include margins so the viewport can be larger than a downscaled image.
+      for (const rotation of [90, 270]) for (const [width, height, zoom] of [[8, 2, 2], [2, 8, .5]]) {
+        const pixels = new Uint8ClampedArray(width * height * 4);
+        for (let i = 0; i < pixels.length / 4; i++) pixels.set([Math.floor(i / width) % 2 * 255, 0, 0, 255], i * 4);
+        const view = { width: zoom > 1 ? 6 : 18, height: width * zoom, imageWidth: height, imageHeight: width, zoom, offsetX: 0, offsetY: 0, dpr: 1 };
+        setPresentationGeometry(source, view);
+        paintFrame(source, { kind: 'rgba8', description: rgbaDescription(width, height), width, height, pixels, rotation });
+        const submitted = gpu.gpuDrain(source);
+        const screen = new OffscreenCanvas(view.width, view.height).getContext('2d');
+        screen.drawImage(document.querySelector('.frame-presentation'), 0, 0);
+        const start = (view.width - 4) / 2;
+        const red = data => Array.from({ length: 4 }, (_, x) => data[4 * (start + x)]);
+        const expected = zoom < 1 ? [128, 128, 128, 128] : rotation === 90 ? [255, 255, 0, 0] : [0, 0, 255, 255];
+        const presented = red(screen.getImageData(0, 0, view.width, 1).data);
+        await submitted;
+        const captured = red(await gpu.gpuCaptureViewport(source));
+        cases.push({ rotation, zoom, presented, captured, expected, max: Math.max(delta(presented, expected), delta(captured, expected)) });
+      }
       setPresentationGeometry(source,geometry);
       paintFrame(source,{kind:'rgba8',description:rgbaDescription(1,1),width:1,height:1,pixels:new Uint8ClampedArray([255,0,0,128])});
       // Flush the command batch and consume the swap texture in the same turn.

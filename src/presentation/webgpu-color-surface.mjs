@@ -155,7 +155,7 @@ export async function createExternalSurface(canvas, sharedDevice, mode = 'extern
     }
     return group;
   }
-  function render(texture, target, linear=false, capture=false, hdrCapture=false, enhanced=null, angle=rotation) {
+  function render(texture, target, { capture = false, hdrCapture = false, enhanced = null, angle = rotation } = {}) {
     if (resourceError) throw resourceError;
     if (disposed || lost || !current) throw new Error('No live GPU/frame resource');
     beforeWrite(device,token);
@@ -174,6 +174,11 @@ export async function createExternalSurface(canvas, sharedDevice, mode = 'extern
       params[index + 2] = texture.width;
       params[index + 3] = texture.height;
     }
+    // The shader maps a rotated image rectangle, which can be narrower or
+    // wider than the output attachment. Use that same rectangle for readback.
+    const inputWidth = enhanced?.width ?? current.displayWidth;
+    const inputHeight = enhanced?.height ?? current.displayHeight;
+    const linear = params[index + 2] < (angle === 90 || angle === 270 ? inputHeight : inputWidth);
     let group;
     if (isYuv) {
       yuvParams[3] = presentationChannelCode(settings.channel);
@@ -185,8 +190,8 @@ export async function createExternalSurface(canvas, sharedDevice, mode = 'extern
       group = planeGroup(pipeline);
     } else {
       externalParams[4] = angle;
-      externalParams[5] = enhanced?.width ?? current.displayWidth;
-      externalParams[6] = enhanced?.height ?? current.displayHeight;
+      externalParams[5] = inputWidth;
+      externalParams[6] = inputHeight;
       externalParams[7] = Number(linear);
       device.queue.writeBuffer(externalUniform, 0, externalParams);
       // Imported textures are tied to a VideoFrame; enhancement textures belong
@@ -221,15 +226,13 @@ export async function createExternalSurface(canvas, sharedDevice, mode = 'extern
       const w=geometry?Math.max(1,Math.round(geometry.width*geometry.dpr)):canvas.width,h=geometry?Math.max(1,Math.round(geometry.height*geometry.dpr)):canvas.height;
       if(canvas.width!==w)canvas.width=w;if(canvas.height!==h)canvas.height=h;
       const texture = context.getCurrentTexture(), target = screenSdr ? sdrFormat : format;
-      const displayWidth = geometry ? geometry.imageWidth * geometry.zoom * geometry.dpr : w;
       if (enhancement && screenSdr && enhancementCompatible && (!current.yuv || settings.channel === 'rgb')) {
         const preview = enhancement;
         const enhanced = preview.paint(current, current.displayWidth, current.displayHeight, input => {
-          render(input, 'rgba8unorm', input.width < current.displayWidth, true, false, null, 0);
+          render(input, 'rgba8unorm', { capture: true, angle: 0 });
           flush(device);
         }, outputTexture => {
-          const rotated = rotation === 90 || rotation === 270;
-          render(texture, target, displayWidth < (rotated ? outputTexture.height : outputTexture.width), false, false, outputTexture);
+          render(texture, target, { enhanced: outputTexture });
           flush(device);
         }, () => {
           if (enhancement === preview && current && this.available) {
@@ -238,7 +241,7 @@ export async function createExternalSurface(canvas, sharedDevice, mode = 'extern
         });
         if (enhanced) return;
       } else if (enhancement) enhancement.unsupported();
-      render(texture, target, displayWidth < current.displayWidth);
+      render(texture, target);
     },
     attachEnhancement(preview) {
       enhancement?.dispose();
@@ -341,7 +344,7 @@ export async function createExternalSurface(canvas, sharedDevice, mode = 'extern
       const scratch=captureCanvas,ctx=captureContext??=scratch.getContext('webgpu');
       ctx.configure({device,format:sdrFormat,colorSpace:'srgb',alphaMode:'premultiplied'});
       try{
-        render(ctx.getCurrentTexture(),sdrFormat,false,true);flush(device);
+        render(ctx.getCurrentTexture(), sdrFormat, { capture: true });flush(device);
         out.clearRect(0,0,w,h);out.drawImage(scratch,0,0);
         // Canvas2D may defer consuming the WebGPU swap texture. Complete this
         // explicit capture before unconfiguring its temporary GPU context.
@@ -358,6 +361,7 @@ export async function createExternalSurface(canvas, sharedDevice, mode = 'extern
         if(!viewport)return target.getContext('2d').getImageData(0,0,target.width,target.height).data;
         const scaled=new OffscreenCanvas(canvas.width,canvas.height),ctx=scaled.getContext('2d');
         const g=geometry,w=g?g.imageWidth*g.zoom*g.dpr:canvas.width,h=g?g.imageHeight*g.zoom*g.dpr:canvas.height;
+        ctx.imageSmoothingEnabled = w < target.width;
         ctx.drawImage(target,g?((g.width-g.imageWidth*g.zoom)/2+g.offsetX)*g.dpr:0,g?((g.height-g.imageHeight*g.zoom)/2+g.offsetY)*g.dpr:0,w,h);
         return ctx.getImageData(0,0,scaled.width,scaled.height).data;
       }
@@ -366,7 +370,7 @@ export async function createExternalSurface(canvas, sharedDevice, mode = 'extern
       const texture=device.createTexture({size:[width,height],format:'rgba8unorm',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC});
       const buffer=device.createBuffer({size:row*height,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
       try {
-        render(texture,'rgba8unorm',viewport&&width<current.displayWidth,!viewport);
+        render(texture, 'rgba8unorm', { capture: !viewport });
         const encoder=device.createCommandEncoder();encoder.copyTextureToBuffer({texture},{buffer,bytesPerRow:row},[width,height]);submit(device,token,encoder.finish());
         flush(device);await buffer.mapAsync(GPUMapMode.READ);
         const mapped=new Uint8Array(buffer.getMappedRange()),pixels=new Uint8ClampedArray(width*height*4);
@@ -382,7 +386,7 @@ export async function createExternalSurface(canvas, sharedDevice, mode = 'extern
       const row=Math.ceil(width*8/256)*256,texture=device.createTexture({size:[width,height],format:'rgba16float',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC});
       const buffer=device.createBuffer({size:row*height,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
       try{
-        render(texture,'rgba16float',false,true,true);
+        render(texture, 'rgba16float', { capture: true, hdrCapture: true });
         const encoder=device.createCommandEncoder();encoder.copyTextureToBuffer({texture},{buffer,bytesPerRow:row},[width,height]);submit(device,token,encoder.finish());flush(device);
         await buffer.mapAsync(GPUMapMode.READ);const raw=new Uint16Array(buffer.getMappedRange()),out=new Float32Array(width*height*4);
         const half=v=>{const sign=v&32768?-1:1,exponent=(v>>10)&31,fraction=v&1023;return sign*(exponent===0?fraction*2**-24:exponent===31?fraction?NaN:Infinity:(1+fraction/1024)*2**(exponent-15));};
