@@ -253,3 +253,31 @@ test('repeated return stays prompt after the first cancelled next settles while 
   assert.ok(f.samples.every(sample=>sample.closed===1));
  }finally{f.wrapped.dispose();await returning;}
 });
+
+for (const following of [true, false]) test(`native framesAfter bounds upstream reads and conversions (following=${following})`, async t => {
+  const f = converterFixture(t, 1, false);
+  let reads = 0, returned = 0;
+  async function* stream(start: number) {
+    try {
+      for (let pts = start; pts < 10; pts++) { reads++; yield f.frame(pts); }
+    } finally { returned++; }
+  }
+  f.source.framesFrom = pts => { assert.ok(!following, 'must resume from framesFollowing'); return stream(pts); };
+  if (following) f.source.framesFollowing = pts => stream(pts + 1);
+  const wrapped = nativeYuvSource(f.source, 4, 1, false);
+  t.after(() => wrapped.dispose());
+  assert.deepEqual(await wrapped.framesAfter(3, 0), []);
+  assert.equal(reads, 0);
+  const pending = wrapped.framesAfter(3, 2);
+  pending.catch(() => {});
+  await tick();
+  const copies = f.workers.filter(worker => worker.requests.length);
+  assert.equal(copies.length, 2);
+  for (const worker of copies) worker.reply();
+  const frames = await pending;
+  assert.deepEqual(frames.map(frame => frame.ptsUs), [4, 5]);
+  assert.equal(reads, following ? 2 : 3);
+  assert.equal(returned, 1);
+  frames.forEach(frame => frame.close());
+  assert.ok(f.samples.every(sample => sample.closed === 1));
+});
