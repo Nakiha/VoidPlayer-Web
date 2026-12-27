@@ -2,7 +2,7 @@ import { localMediaSkip } from '../helpers/media-prerequisite.ts';
 import { copyAnalysisCoreManifests } from '../helpers/analysis-core-manifests.ts';
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, readFile, symlink, access, copyFile, open, mkdir, unlink } from "node:fs/promises";
+import { mkdtemp, rm, readFile, readdir, symlink, access, copyFile, open, mkdir, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { execFile } from "node:child_process";
@@ -546,7 +546,7 @@ test('server viewport requests keep different windows separate and publish only 
   } finally { await scheduler.close(); await f.close(); await rm(media, { recursive: true, force: true }); }
 });
 
-test('continuous server stream pages GOP chunks, backpressures each consumer and keeps committed cache on cancellation', async () => {
+test('continuous server stream pages GOP chunks, backpressures each consumer and keeps committed cache on cancellation', async t => {
   const { execFileSync } = await import('node:child_process');
   const media = await mkdtemp(join(tmpdir(), 'vp-gop-stream-'));
   const name = 'stream.mp4';
@@ -556,6 +556,7 @@ test('continuous server stream pages GOP chunks, backpressures each consumer and
   const f = await fixture(media, name), scheduler = new AnalysisScheduler(f.library, coreDir, join(f.folder, 'analysis'));
   const streamTarget = { mode: 'stream' as const, sourceVersion: `${f.entry.id}@${f.entry.version}`, firstPtsUs: 0, durationUs: 4000000 };
   try {
+    const pages = t.mock.method(scheduler.store, 'putStreamPage');
     const a = await scheduler.submit(f.entry.id, f.entry.version!, streamTarget, 'one');
     const b = await scheduler.submit(f.entry.id, f.entry.version!, streamTarget, 'two');
     for (let n = 0; scheduler.status(a.requestId, 'one')!.published !== 32; n++) {
@@ -589,6 +590,44 @@ test('continuous server stream pages GOP chunks, backpressures each consumer and
       await new Promise(r => setTimeout(r, 10));
     }
     assert.equal(aus.size, 120); assert.equal(groups.size, 4);
+    await scheduler.streamStatus(b.requestId, 'two', cursor);
+    const firstPage = scheduler.store.streamPageFile(pages.mock.calls[0].arguments[0], 0);
+    // Constrain the real LRU by a single byte and leave one potential victim.
+    const onlyVictim = async (file: string) => {
+      const cache = Reflect.get(scheduler.store, 'files');
+      const quota = Reflect.get(cache, 'quota');
+      const names = await readdir(scheduler.store.directory);
+      const protectedFiles = new Set(names.map(name => join(scheduler.store.directory, name)));
+      assert.ok(protectedFiles.delete(file));
+      Reflect.set(cache, 'quota', Reflect.get(cache, 'total') + 1);
+      try {
+        await assert.rejects(scheduler.store.putQualityReport('a'.repeat(64), { pressure: true }, protectedFiles),
+          /cannot retain pending results/, 'the live stream still needs ' + file);
+      } finally { Reflect.set(cache, 'quota', quota); }
+    };
+    await onlyVictim(firstPage);
+    const late = await scheduler.submit(f.entry.id, f.entry.version!, streamTarget, 'late');
+    assert.equal(late.cacheHit, true);
+    await onlyVictim(scheduler.store.chunkFile(firstId));
+    const replay = await scheduler.streamStatus(late.requestId, 'late', 0);
+    assert.equal(replay?.chunks[0]?.id, firstId);
+    assert.equal(replay?.chunks.length, 32);
+    await scheduler.streamStatus(late.requestId, 'late', 32);
+    // An out-of-band deletion must not become a successful but unreadable hit.
+    await unlink(firstPage);
+    const repair = await scheduler.submit(f.entry.id, f.entry.version!, streamTarget, 'repair');
+    assert.equal(repair.cacheHit, false, 'a missing first page requires a fresh stream');
+    for (let n = 0; scheduler.status(repair.requestId, 'repair')!.published !== 32; n++) {
+      assert.ok(n < 500, 'replacement publishes a fresh first page');
+      await new Promise(r => setTimeout(r, 10));
+    }
+    const repaired = await scheduler.streamStatus(repair.requestId, 'repair', 0);
+    assert.equal(repaired?.chunks[0]?.id, firstId, 'repair preserves validated picture identities');
+    assert.notEqual(pages.mock.calls.at(-1)!.arguments[0], pages.mock.calls[0].arguments[0]);
+    assert.equal((await scheduler.streamStatus(late.requestId, 'late', 32))?.chunks[0]?.cursor, 33);
+    assert.equal(scheduler.status(b.requestId, 'two')?.state, 'complete');
+    scheduler.release(repair.requestId, 'repair');
+    scheduler.release(late.requestId, 'late');
     scheduler.release(b.requestId, 'two');
     const hit = await scheduler.submit(f.entry.id, f.entry.version!, target(f.entry), 'hit');
     assert.equal(hit.cacheHit, true, 'stream chunks reuse the same picture cache identity');

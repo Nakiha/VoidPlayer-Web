@@ -29,6 +29,7 @@ import type {
 import { libraryAnalysisIndex } from "./index.ts";
 import { QualityService } from './quality-service.ts';
 import { AnalysisStore } from "./store.ts";
+import { StreamReplay } from './stream-replay.ts';
 import {
   AnalysisFailure,
   failureInfo,
@@ -43,6 +44,7 @@ type Work = {
   counters?:import("../../../shared/analysis/bitstream/counters.ts").AnalysisCounters;
   plan?:DemandPlan;
   published: number;
+  replay?: StreamReplay;
   batchStart?: number;
   pending: StreamChunkRef[];
   page: StreamChunkRef[];
@@ -158,7 +160,9 @@ export class AnalysisScheduler {
     this.coreDir = coreDir;
     this.now = now;
     this.leaseMs = leaseMs;
-    this.store = new AnalysisStore(directory, undefined, () => this.protectedFiles());
+    this.store = new AnalysisStore(directory, undefined, () => this.protectedFiles(true), file => {
+      for (const work of this.work.values()) work.replay?.evicted(file);
+    });
     this.quality = new QualityService(library, this);
   }
   async buildIdentity() {
@@ -270,6 +274,11 @@ export class AnalysisScheduler {
       )
       .digest("hex");
     let work = this.work.get(id);
+    if (work?.replay && (work.state === 'complete' || work.state === 'running')) {
+      const current = work;
+      const reusable = await work.replay.canJoin(this.store, work.batchStart ?? work.published, ref => this.outputFile(current, ref.id));
+      if (!reusable || this.work.get(id) !== current) work = undefined;
+    }
     if (work?.state === "complete") {
       let valid = true;
       for (const chunk of work.chunks)
@@ -300,6 +309,7 @@ export class AnalysisScheduler {
         throw new Error("Invalid analysis cache identity");
       work = {
         published: 0, pending: [], page: [],
+        replay: 'mode' in target ? new StreamReplay(this.hasLivePages(id) ? randomUUID() : id) : undefined,
         id,
         mediaId,
         version,
@@ -378,7 +388,7 @@ export class AnalysisScheduler {
     const refs: StreamChunkRef[] = [];
     let cursor = after;
     while (cursor < published && refs.length < 32) {
-      const page = await this.store.streamPage(w.id, Math.floor(cursor / 32));
+      const page = await this.store.streamPage(w.replay!.id, Math.floor(cursor / 32));
       signal?.throwIfAborted();
       const remaining = page.slice(cursor % 32, cursor % 32 + Math.min(32 - refs.length, published - cursor));
       if (!remaining.length) throw new Error('Incomplete stream page');
@@ -417,7 +427,7 @@ export class AnalysisScheduler {
         if (ref.cursor <= after || ref.cursor <= (chunks.at(-1)?.cursor ?? after)) continue;
         let current = ref.cursor;
         while (current <= end) {
-          const page = await this.store.streamPage(w.id, Math.floor((current - 1) / 32));
+          const page = await this.store.streamPage(w.replay!.id, Math.floor((current - 1) / 32));
           signal?.throwIfAborted();
           for (const member of page.slice((current - 1) % 32)) {
             if (current > end) break;
@@ -448,21 +458,36 @@ export class AnalysisScheduler {
     c.delivered = Math.max(c.delivered, cursor);
     return { ...status, published, chunks };
   }
+  private acknowledged(w: Work) {
+    return Math.min(...[...w.consumers].map(id => this.consumers.get(id)?.cursor ?? w.published));
+  }
   private advance(w: Work) {
-    if (!('mode' in w.target)) return;
-    const acknowledged = Math.min(...[...w.consumers].map(id => this.consumers.get(id)?.cursor ?? w.published));
-    while (w.pending.length && w.pending[0].cursor <= acknowledged) w.pending.shift();
+    if (!w.replay) return;
+    const acknowledged = this.acknowledged(w);
+    while (w.pending.length && w.pending[0].cursor <= acknowledged) {
+      const ref = w.pending.shift()!;
+      w.replay.acknowledge(ref.cursor, this.store.streamPageFile(w.replay.id, Math.floor((ref.cursor - 1) / 32)), this.outputFile(w, ref.id));
+    }
     if (w.pending.length < 32 && w.pending.reduce((sum,ref)=>sum+(ref.bytes ?? BUDGET.resultBytes),0) + (w.target.product ? PRODUCT_LIMIT.frame : BUDGET.resultBytes) <= PRODUCT_LIMIT.inFlight) { const wake = w.wake; w.wake = undefined; wake?.(); }
   }
-  private protectedFiles() {
+  private hasLivePages(id: string) {
+    for (const { work } of this.consumers.values()) if (work.replay?.id === id) return true;
+    for (const work of this.running) if (work.replay?.id === id) return true;
+    return false;
+  }
+  private protectedFiles(includeReplay = false) {
     const files = new Set<string>();
-    // All unread chunks and in-flight commits must survive writes by other jobs.
-    for (const w of this.work.values()) {
+    // A replaced stream may still have readers or a draining worker. Only
+    // enumerate acknowledged history when the LRU actually needs a victim.
+    const active = new Set(this.running);
+    for (const { work } of this.consumers.values()) active.add(work);
+    for (const w of active) {
       for (const file of w.writing ?? []) files.add(file);
       if (!w.consumers.size) continue;
+      if (includeReplay && w.replay) w.replay.protect(files, this.acknowledged(w));
       for (const ref of w.pending) {
         files.add(this.outputFile(w,ref.id));
-        files.add(this.store.streamPageFile(w.id, Math.floor((ref.cursor - 1) / 32)));
+        files.add(this.store.streamPageFile(w.replay!.id, Math.floor((ref.cursor - 1) / 32)));
       }
       for (const chunk of w.chunks) files.add(this.outputFile(w,chunk));
     }
@@ -706,7 +731,7 @@ export class AnalysisScheduler {
                   if (isProduct(result) && result.product !== 'summary' && result.product !== 'blocks') throw Error('Unexpected prediction stream product');
                   const ref: StreamChunkRef = { id: chunk, cursor: work.published + 1, gop: result.gop, picture:result.picture, au:result.picture.au, bytes:resultBytes, ...(batch ? { cached: true, batchEnd } : {}), ...(isProduct(result)?{product:result.product,encoding:result.encoding}:{}) };
                   work.writing = new Set([this.outputFile(work,chunk),
-                    this.store.streamPageFile(work.id, Math.floor(work.published / 32))]);
+                    this.store.streamPageFile(work.replay!.id, Math.floor(work.published / 32))]);
                   const protectedFiles = this.protectedFiles();
                   if(!cacheHit || !await this.store.getOutput(chunk,result.picture.au)){const written=await this.store.putOutput(chunk, result, protectedFiles);if(typeof written==='number')ref.bytes=written;}
                   if (work.state !== 'running' || !work.consumers.size) throw new AnalysisFailure('cancelled', 'Analysis demand expired');
@@ -715,7 +740,7 @@ export class AnalysisScheduler {
                   if (!(work.published % 32)) work.page = [];
                   work.page.push(ref);
                   if (!batch || work.page.length === 32 || resultIndex === results.length - 1)
-                    await this.store.putStreamPage(work.id, page, work.page, protectedFiles);
+                    await this.store.putStreamPage(work.replay!.id, page, work.page, protectedFiles);
                   work.published++; work.pending.push(ref); work.seq++; work.writing = undefined;
                   if (batch && resultIndex === results.length - 1) work.batchStart = undefined;
                   if (resultIndex === results.length - 1 && (work.pending.length >= 32 || work.pending.reduce((sum,ref)=>sum+(ref.bytes ?? BUDGET.resultBytes),0) + (work.target.product ? PRODUCT_LIMIT.frame : BUDGET.resultBytes) > PRODUCT_LIMIT.inFlight)) {

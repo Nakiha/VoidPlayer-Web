@@ -7,6 +7,7 @@ import { AnalysisFailure } from '../../../shared/analysis/bitstream/failure.ts';
 import { PRODUCT_LIMIT } from '../../../shared/analysis/bitstream/products.ts';
 
 const cachedName = /^[a-f0-9]{64}\.json(?:\.manifest|\.page|\.product|\.quality)?$/;
+export const ANALYSIS_CACHE_FILES = 1024;
 const temporaryId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 function scratchFile(name: string) {
   if (!name.endsWith('.tmp')) return false;
@@ -143,11 +144,11 @@ export class AnalysisCacheFiles {
   private async reserve(target: string, bytes: number, protectedFiles: Set<string>) {
     if (bytes > this.quota) throw new AnalysisFailure('resource-limit', 'Analysis cache quota exceeded');
     await this.load();
-    if (bytes + this.scratchBytes > this.quota || this.scratchCount >= 1024) {
+    if (bytes + this.scratchBytes > this.quota || this.scratchCount >= ANALYSIS_CACHE_FILES) {
       throw new AnalysisFailure('resource-limit', 'Analysis cache quota reserved by temporary files');
     }
     const prior = this.entries.get(target)?.bytes ?? 0;
-    while (this.total - prior + bytes > this.quota || this.entries.size + Number(!this.entries.has(target)) > 1024) {
+    while (this.total - prior + bytes > this.quota || this.entries.size + Number(!this.entries.has(target)) > ANALYSIS_CACHE_FILES) {
       // Protection can change across an await, but not during this search.
       const active = this.protectedFiles();
       let victim: string | undefined;

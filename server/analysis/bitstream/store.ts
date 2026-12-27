@@ -65,12 +65,13 @@ export class AnalysisStore {
     const result = this.writes.then(action); this.writes = result.catch(() => {}); return result;
   }
   async flush() { await this.writes; }
-  constructor(directory: string, quota = 128 * 1024 * 1024, protectedFiles = () => new Set<string>()) {
+  constructor(directory: string, quota = 128 * 1024 * 1024, protectedFiles = () => new Set<string>(), evicted?: (file: string) => void) {
     this.directory = directory;
     this.quota = quota;
     this.files = new AnalysisCacheFiles(directory, quota, protectedFiles, file => {
       this.pages.delete(file);
       this.streams.delete(file);
+      evicted?.(file);
     });
   }
   private filename(id: string) {
