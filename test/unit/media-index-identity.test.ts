@@ -13,7 +13,7 @@ test('parser provenance matches the installed dependency and rejects indexes fro
   for (const identity of [JS_TS_MEDIA_INDEX_IDENTITY, JS_MATROSKA_MEDIA_INDEX_IDENTITY, MP4_PLAYBACK_MEDIA_INDEX_IDENTITY]) {
     const params = new URLSearchParams({ stream: identity.streamKey, schema: String(identity.schemaVersion), indexer: identity.indexerBuild });
     assert.deepEqual(parseMediaIndexIdentity(identity.kind, params), identity);
-    const previous = { ...identity, indexerBuild: identity.indexerBuild.replace(MEDIABUNNY_VERSION, '1.55.7') };
+    const previous = { ...identity, indexerBuild: identity.indexerBuild.replace(MEDIABUNNY_VERSION, '1.65.1') };
     assert.notEqual(mediaIndexIdentityKey(previous), mediaIndexIdentityKey(identity));
     params.set('indexer', previous.indexerBuild);
     assert.throws(() => parseMediaIndexIdentity(identity.kind, params), /不受支持/);

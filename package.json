@@ -97,7 +97,7 @@
   "dependencies": {
     "@peculiar/x509": "3.1.0",
     "jpeg-js": "0.4.4",
-    "mediabunny": "1.65.1",
+    "mediabunny": "1.66.8",
     "reflect-metadata": "0.2.2"
   },
   "devDependencies": {
@@ -106,11 +106,11 @@
     "@messageformat/runtime": "3.0.3",
     "@phosphor-icons/core": "2.1.1",
     "@types/node": "24.19.5",
-    "fake-indexeddb": "6.2.7",
-    "playwright": "1.64.1",
-    "typescript": "7.0.2",
-    "typescript-ast": "npm:typescript@5.9.3",
-    "vite": "8.3.5"
+    "fake-indexeddb": "6.2.9",
+    "playwright": "1.66.1",
+    "typescript": "7.1.2",
+    "typescript-ast": "npm:typescript@6.0.3",
+    "vite": "8.4.6"
   },
   "description": "VoidPlayer web: local-file and library video review in the browser (WebCodecs + trimmed FFmpeg WASM fallback)",
   "engines": {
