@@ -6738,6 +6738,12 @@
     "source": "已暂停",
     "params": {}
   },
+  "player.playingAudio": {
+    "source": "播放中 · 音频轨道 {slot}",
+    "params": {
+      "slot": "string | number"
+    }
+  },
   "player.playingMuted": {
     "source": "播放中 · 静音",
     "params": {}

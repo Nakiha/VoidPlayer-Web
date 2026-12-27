@@ -31,7 +31,7 @@ try{
    });
  },sessionTime.toISOString());
  await page.goto(`${origin}/`);
- const open=async()=>{await page.locator('#settings-open').click();await page.locator('#settings-tab-logs').click();await page.waitForFunction(()=>document.querySelector('.log-json').value.startsWith('{')&&!document.querySelector('.log-panel').matches('[aria-busy=true]'));};
+ const open=async()=>{await page.locator('#settings-open').click();await page.locator('#settings-tab-logs').click();await page.waitForFunction(()=>document.querySelector('.log-json')?.value.startsWith('{')&&!document.querySelector('.log-panel').matches('[aria-busy=true]'));};
  const read=async()=>{
    const downloaded=page.waitForEvent('download');await page.locator('.log-panel [data-action=download]').click();
    const report=JSON.parse(await readFile(await(await downloaded).path(),'utf8'));

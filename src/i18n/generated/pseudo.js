@@ -1558,6 +1558,7 @@ export default {
   "player.openColorSettings": () => "［O~p~e~n~ c~o~l~o~r~ s~e~t~t~i~n~g~s~ ········］",
   "player.pause": () => "［P~a~u~s~e~ ········］",
   "player.paused": () => "［P~a~u~s~e~d~ ········］",
+  "player.playingAudio": (d) => "［P~l~a~y~i~n~g~ · A~u~d~i~o~ t~r~a~c~k~ " + d.slot + " ········］",
   "player.playingMuted": () => "［P~l~a~y~i~n~g~ · M~u~t~e~d~ ········］",
   "player.preservesOriginalFramePrecisionWithConsistentConversion": () => "［P~r~e~s~e~r~v~e~s~ s~o~u~r~c~e~ p~r~e~c~i~s~i~o~n~ w~i~t~h~ a~ s~h~a~r~e~d~ t~r~a~n~s~f~o~r~m~. H~D~R~ u~s~e~s~ e~x~p~l~i~c~i~t~ m~a~p~p~i~n~g~ p~a~r~a~m~e~t~e~r~s~. ········］",
   "player.rawPlanes": () => "［R~a~w~ p~l~a~n~e~s~ ········］",

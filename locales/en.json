@@ -6301,6 +6301,10 @@
     "source": "已暂停",
     "translation": "Paused"
   },
+  "player.playingAudio": {
+    "source": "播放中 · 音频轨道 {slot}",
+    "translation": "Playing · Audio track {slot}"
+  },
   "player.playingMuted": {
     "source": "播放中 · 静音",
     "translation": "Playing · Muted"

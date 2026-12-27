@@ -222,7 +222,8 @@ await withBrowserFixture({caseName:'i18n-dialogs',engine,pageOptions:{viewport:{
  const cancel=page.locator('#source-activity-cancel');await cancel.waitFor();
  await page.waitForFunction(()=>document.querySelector('#source-list .source-file[aria-busy="true"]'));
  await cancel.evaluate(e=>{e.focus();window.__cancel=e;});await switchLanguage('en');
- assert.equal(await sampleRow.getAttribute('aria-label'),'Loading: sample.mp4');
+ assert.equal(await sampleRow.getAttribute('aria-label'),'sample.mp4');
+ assert.equal(await sampleRow.getByRole('button').getAttribute('aria-label'),'Loading: sample.mp4');
  assert.equal(await cancel.evaluate(e=>e===window.__cancel&&e===document.activeElement),true);
  assert.equal(await page.locator('#source-activity-details').isVisible(),true,'loading details expose the shared cancel action');
  // Stalled byte IO does not freeze a particular milestone. Check the live

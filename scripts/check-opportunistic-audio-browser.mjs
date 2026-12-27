@@ -159,6 +159,9 @@ try {
     glBackends = await page.evaluate(() => window.audioGlBackends);
     if (enabled) { await speaker.click(); assert.equal((await state(page)).audioSlot, 'A'); }
     await page.locator('#play').click();
+    await page.waitForFunction(() => window.voidPlayer.getState().playing);
+    assert.equal(await page.locator('#status').textContent(), enabled ? '播放中 · 音频轨道 A' : '播放中 · 静音',
+      'the live status describes the chosen audio track even when audio output is still warming up');
     // Measure a complete video traversal in both runs. Interrupting playback
     // at a polled wall-clock boundary changes FFmpeg read-ahead before the seek
     // depending on runner load, even with audio completely disconnected.

@@ -19,12 +19,11 @@ import { installOfflineControls } from './ui/offline-app.ts';
 import { installIdentitySettings } from './ui/identity-settings.ts';
 import { installUriState } from './ui/uri-state.ts';
 import { installThemeControls } from './ui/theme.ts';
-import { installTimeInput } from './ui/time-input.ts';
+import { installPlaybackControls } from './ui/playback-controls.ts';
 import { installFramePositions } from './ui/frame-position.ts';
-import { parseTimeInput } from '../shared/review/time-input.ts';
 import { analysisConcurrency, ANALYSIS_CONCURRENCY_EVENT } from './ui/analysis/concurrency.ts';
 import { installSettingsLauncher } from './ui/settings-launcher.ts';
-import { matchesShortcut, PANEL_SHORTCUTS } from './ui/shortcuts.ts';
+import { installPlayerInput } from './ui/player-input.ts';
 import { installFocusFeedback } from './ui/focus-feedback.ts';
 import { requireElement as $ } from './ui/require-element.ts';
 import { createFrameTask } from './ui/frame-task.ts';
@@ -39,7 +38,6 @@ import { installToasts } from './ui/toast.ts';
 import { AnalysisFailure } from '../shared/analysis/bitstream/failure.ts';
 import { createTrackToasts } from './ui/track-toasts.ts';
 import { installBrandEffects } from './ui/brand-effects.ts';
-import { animatePlaybackIcon } from './ui/playback-icon.ts';
 import { animateArrangementIcon } from './ui/arrangement-icon.ts';
 import { installDrawingController } from './ui/drawing-controller.ts';
 import { installMarkPreviewBackfill } from './ui/mark-preview-backfill.ts';
@@ -51,7 +49,6 @@ import './ui/settings.css';
 import { shell } from './ui/shell.ts';
 import { installWorkbench } from './ui/workbench.ts';
 import { installSourceActions } from './ui/source-actions.ts';
-import { bindTimelinePreview, syncTimelineProgress } from './ui/seek-preview.ts';
 import { installTrackDrag } from './ui/track-drag.ts';
 import { createViewBindings } from './ui/view-bindings.ts';
 import { installViewportGestures } from './ui/viewport-gestures.ts';
@@ -60,7 +57,6 @@ import { installEnhancement } from './ui/enhancement.ts';
 import { installPixelGrid } from './ui/pixel-grid.ts';
 import { openMedia } from './media/source.ts';
 import { ReviewSession } from './session.ts';
-import { formatTime } from '../shared/review/model.ts';
 import type { Slot } from '../shared/review/model.ts';
 import { registerReviewTools, reviewTools } from './agent.ts';
 import {installPageBridge} from './agent/page-bridge.ts';
@@ -145,7 +141,6 @@ session.onDecoderPressure = kind => {
 };
 const renderTrackToasts = createTrackToasts(toasts, () => settings.openPane('logs', $<HTMLElement>('settings-open')), uiEvents.signal);
 const removeTooltips = installTooltips();
-let inputTrigger = 'pointer';
 let warningMessage = '';
 let dismissWarning: (() => void) | null = null;
 let mixedColorToast: (() => void) | null = null;
@@ -166,43 +161,8 @@ const removeTrackDrag = installTrackDrag(session);
 const sourceActions = localOnly ? { render(_state: ReturnType<ReviewSession['getState']>) {}, dispose() {} } : installSourceActions(session, act, () => { void workbench.refreshLibrary(); }, notify, {
   toasts, refresh: buildId => uriState.refreshForUpdate(buildId),
 });
-bindTimelinePreview($<HTMLInputElement>('timeline'), $('timeline-preview'), uiEvents.signal);
-let timelineDragging = false;
-let pendingTimelineUs: number | null = null;
-let timelineRequest = 0;
-$('timeline').addEventListener('input', () => { pendingTimelineUs = Number($<HTMLInputElement>('timeline').value); }, { signal: uiEvents.signal });
-$('timeline').addEventListener('pointerdown', () => { timelineDragging = true; }, { signal: uiEvents.signal });
-const releaseTimelineFocus = () => {
-  const timeline = $('timeline');
-  if (document.activeElement === timeline) timeline.blur();
-};
-window.addEventListener('pointerup', () => {
-  if (!timelineDragging) return;
-  timelineDragging = false;
-  releaseTimelineFocus();
-}, { signal: uiEvents.signal });
-window.addEventListener('pointercancel', () => {
-  if (!timelineDragging) return;
-  timelineDragging = false;
-  pendingTimelineUs = null;
-  releaseTimelineFocus();
-  renderProgress(session.getViewState().positionUs, session.getViewState().durationUs);
-}, { signal: uiEvents.signal });
-function renderProgress(positionUs: number, durationUs: number) {
-  const timeline = $<HTMLInputElement>('timeline');
-  timeline.max = String(Math.max(1, durationUs - 1));
-  if (!timelineDragging && pendingTimelineUs === null) {
-    timeline.value = String(positionUs);
-    syncTimelineProgress(timeline);
-  }
-  const position = $<HTMLInputElement>('position');
-  if (document.activeElement !== position) {
-    const label = formatTime(pendingTimelineUs ?? positionUs);
-    position.style.setProperty('--time-input-chars', String(label.length));
-    position.value = label;
-  }
-  workbench.renderProgress(positionUs, durationUs);
-}
+const getTrigger = installPlayerInput({ session, viewport, drawingEditor, openMarkDialog, render, signal: uiEvents.signal });
+const renderTransport = installPlaybackControls(session, uiEvents.signal, act, workbench.renderProgress);
 function openMarkDialog(slot: Slot = workbench.selected(), markId?: string) {
   viewportChrome.setFocused(false);
   drawingEditor.open(slot, markId);
@@ -225,7 +185,7 @@ function showError(error: unknown) {
   showWarning(error instanceof Error ? error.message : String(error), mediaDiagnostic(error));
 }
 async function act(action: () => unknown | Promise<unknown>, name = 'ui.action', data: unknown = {}) {
-  try { await traceOperation('ui', name, { trigger: inputTrigger, data }, action); } catch (e) { showError(e); }
+  try { await traceOperation('ui', name, { trigger: getTrigger(), data }, action); } catch (e) { showError(e); }
   render();
 }
 for (const slot of SLOTS) bindPresentationResources(canvases[slot], session.resources, frame => session.recordRecoveredPresentation(slot, frame));
@@ -267,16 +227,16 @@ const uriState = installUriState(session, {
 watchingStateChanged = uriState.changed;
 const zoomMenu = installNumericChoice('zoom-select', { glyph: 'search', presets: ZOOM_PRESETS, suffix: '×', min: ZOOM_MIN, max: ZOOM_MAX,
   editLabel: () => tr(msg('player.editZoom', '编辑缩放倍数')),
-  choose(value) { viewport.setZoom(value); log.info('ui','缩放数值',{zoom:viewport.zoom,trigger:inputTrigger}); applyViewTransform(); syncZoomSelect(true); },
+  choose(value) { viewport.setZoom(value); log.info('ui','缩放数值',{zoom:viewport.zoom,trigger:getTrigger()}); applyViewTransform(); syncZoomSelect(true); },
 });
 const pixelMenu = installChoiceMenu('pixel-size',() => [{value:'uniform',label:tr(msg("player.uniformPixels", "统一像素"))},{value:'fill',label:tr(msg("player.fillView", "填满视图"))}],value=>{
-  viewport.setPixelSize(value as PixelSizeMode); log.info('ui','切换像素尺寸模式',{pixelSize:viewport.pixelSize,trigger:inputTrigger}); fitTask.schedule();
+  viewport.setPixelSize(value as PixelSizeMode); log.info('ui','切换像素尺寸模式',{pixelSize:viewport.pixelSize,trigger:getTrigger()}); fitTask.schedule();
   pixelMenu.sync(viewport.pixelSize,viewport.pixelSize==='uniform'?tr(msg("player.uniformPixels", "统一像素")):tr(msg("player.fillView", "填满视图")),true);
 },'monitor');
 const channelLabels = (): Record<ChannelMode, string> => ({ rgb: 'RGB', y: tr(msg("player.yChannel", "Y 通道")), u: tr(msg("player.uChannel", "U 通道")), v: tr(msg("player.vChannel", "V 通道")) });
 const channelMenu = installChoiceMenu('channel-select', () => (Object.keys(channelLabels()) as ChannelMode[]).map(value => ({ value, label: channelLabels()[value] })), value => {
   viewport.setChannel(value as ChannelMode); presentationSettings.setChannel(viewport.channel);
-  log.info('ui', '切换 YUV 通道', { channel: viewport.channel, trigger: inputTrigger });
+  log.info('ui', '切换 YUV 通道', { channel: viewport.channel, trigger: getTrigger() });
   channelMenu.sync(viewport.channel, channelLabels()[viewport.channel], true);
   void act(redrawPresentationChannel, 'channel.redraw', { channel: viewport.channel });
 },'appearance', undefined, undefined, () => {
@@ -295,7 +255,6 @@ function render() {
   const openingLocal = openingFileLaunch && state.tracks.length === 0;
   const opening = openingLocal || openingWorkspace;
   const loaded = state.tracks.length > 0 || opening;
-  const controlsReady = loaded && !openingLocal;
   const visibleTracks = state.tracks.filter(t => t.visible);
   const openingMedia = $('opening-media');
   openingMedia.hidden = !opening || state.tracks.length > 0;
@@ -378,29 +337,7 @@ ${label}${fallback?tr(msg("player.fallback", "（已回退）")):''} · ${track.
   $<HTMLElement>('channel-select').dataset.tooltip = state.colorMode === 'reference'
     ? tr(msg("shell.yuvChannelsRawYuvFramesOnly", "YUV 通道：仅原始平面帧生效")) : tr(msg("player.yuvChannelsSwitchToManagedColorFirst", "YUV 通道：请先切换为默认色彩"));
   syncZoomSelect(loaded);
-  // Transient seek preparation must not dim the row or steal button focus.
-  // Keep native disabled for empty sessions; busy actions are guarded below.
-  for (const id of ['play', 'previous', 'next']) {
-    const button = $<HTMLButtonElement>(id);
-    button.disabled = !controlsReady;
-    const disabled = String(!controlsReady || state.busy);
-    if (button.getAttribute('aria-disabled') !== disabled) button.setAttribute('aria-disabled', disabled);
-  }
-  document.querySelector('.transport')!.setAttribute('aria-busy', String(openingLocal || state.busy));
-  $<HTMLInputElement>('position').disabled = !controlsReady;
-  if ($('play').dataset.playing !== String(state.playing)) {
-    $('play').dataset.playing = String(state.playing);
-    animatePlaybackIcon($('play'), state.playing);
-  }
-  const playLabel = state.playing ? tr(msg("player.pause", "暂停")) : tr(msg("shell.play", "播放"));
-  if ($('play').getAttribute('aria-label') !== playLabel) $('play').setAttribute('aria-label', playLabel);
-  const timeline = $<HTMLInputElement>('timeline');
-  timeline.disabled = !controlsReady;
-  timeline.setAttribute('aria-busy', String(state.busy));
-  renderProgress(state.positionUs, state.durationUs);
-  $('duration').textContent = formatTime(state.durationUs);
-  $('status').textContent = openingLabel || (state.busy ? tr(msg("player.decoding", "正在解码…")) : state.playing ? tr(msg("player.playingMuted", "播放中 · 静音")) : loaded ? tr(msg("player.paused", "已暂停")) : tr(msg("player.waitingForVideo", "等待视频")));
-  $('decode').textContent = state.playback && state.playback.wallMs > 500 ? tr(msg("player.actualSpeed", "实际速度 {p0}×"), { p0: state.playback.speed.toFixed(2) }) : loaded ? tr(msg("player.lastSeekMs", "最近定位 {p0} ms"), { p0: state.lastDecodeMs }) : '—';
+  renderTransport(state, loaded, openingLocal, openingLabel);
   renderTrackToasts(state.tracks);
   const warning = state.error;
   if (warning) showWarning(warning);
@@ -489,13 +426,9 @@ for (const slot of SLOTS) {
   };
   $<HTMLInputElement>(`file-${slot}`).oncancel = () => log.info('ui', '取消文件选择', { slot });
 }
-installViewportGestures({ $, signal: uiEvents.signal, screens, viewport, session, get trace() { return settings.trace; }, wheelBehavior: settings.wheelBehavior, getTrigger: () => inputTrigger,
+installViewportGestures({ $, signal: uiEvents.signal, screens, viewport, session, get trace() { return settings.trace; }, wheelBehavior: settings.wheelBehavior, getTrigger,
   annotationActive: drawingEditor.active, cancelAnnotationGesture: drawingEditor.cancelGesture,
   applyViewTransform, zoomAnchor: viewBindings.zoomAnchor, syncZoomSelect, render });
-installTimeInput($<HTMLInputElement>('position'),{
-  read:()=>session.getViewState().positionUs,format:formatTime,parse:parseTimeInput,
-  begin:()=>session.pause(),commit:ptsUs=>act(()=>session.seek(ptsUs),'seek.time',{ptsUs}),
-});
 $('show-all-tracks').onclick = () => {
   const tracks = session.getViewState().tracks;
   for (const track of tracks) if (!track.visible) session.setTrackVisibility(track.slot, true);
@@ -509,128 +442,13 @@ for (const slot of SLOTS) $(`recover-${slot}`).onclick = () => {
   const center = split ? (first ? cut / 2 : (1 + cut) / 2) : .5;
   viewport.apply({ offsetX: stage.clientWidth * (center - .5), offsetY: 0 }); applyViewTransform();
 };
-$('fullscreen').onclick = () => void act(async () => {
-  if (document.fullscreenElement) await document.exitFullscreen();
-  else await document.documentElement.requestFullscreen();
-}, 'ui.fullscreen');
-const syncFullscreenLabel = () => {
-  const label = document.fullscreenElement ? tr(msg("player.exitFullscreen", "退出全屏")) : tr(msg("shell.fullscreen", "全屏"));
-  $('fullscreen').setAttribute('aria-label', label); $('fullscreen').title = label;
-};
-document.addEventListener('fullscreenchange', syncFullscreenLabel, { signal: uiEvents.signal });
-onLanguageChange(syncFullscreenLabel, uiEvents.signal);
-$<HTMLButtonElement>('fullscreen').disabled = !document.fullscreenEnabled;
 $('open').onclick = () => {
   const state = session.getViewState();
   const slot = SLOTS.find(slot => !state.tracks.some(t => t.slot === slot));
   if (!slot) { showWarning(tr(msg('sources.noEmptyTracks', '没有空轨道，请先关闭一个视频'))); return; }
   $<HTMLInputElement>(`file-${slot}`).click();
 };
-$('play').onclick = () => { if (!session.getViewState().busy) void act(() => session.getViewState().playing ? session.pause() : session.play(), 'play.toggle'); };
-$('previous').onclick = () => { if (!session.getViewState().busy) void act(() => session.step(-1), 'step.previous'); };
-$('next').onclick = () => { if (!session.getViewState().busy) void act(() => session.step(1), 'step.next'); };
-$<HTMLInputElement>('timeline').onchange = async e => {
-  const ptsUs = Number((e.target as HTMLInputElement).value), request = ++timelineRequest;
-  if (!document.documentElement.hasAttribute('data-keyboard-navigation')) releaseTimelineFocus();
-  pendingTimelineUs = ptsUs;
-  try { await act(async () => { try { await session.seek(ptsUs); } catch (error) { if (!(error instanceof Error && error.name === 'AbortError')) throw error; } }, 'seek.timeline', { ptsUs }); }
-  finally {
-    if (request === timelineRequest) { pendingTimelineUs = null; const state = session.getViewState(); renderProgress(state.positionUs, state.durationUs); }
-  }
-};
 
-// Space controls playback except while the keyboard is explicitly operating the comparison switch.
-document.addEventListener('keydown', e => {
-  if (e.target instanceof Element && e.target.matches('#divider[role=button]')) return;
-  if (!matchesShortcut(e, 'play') || e.isComposing || e.keyCode === 229) return;
-  const editingText = e.composedPath().some(node => {
-    if (!(node instanceof HTMLElement)) return false;
-    if (node.isContentEditable) return true;
-    if (node instanceof HTMLTextAreaElement) return !node.readOnly && !node.disabled;
-    return node instanceof HTMLInputElement && !node.readOnly && !node.disabled &&
-      !['button', 'submit', 'reset', 'checkbox', 'radio', 'range', 'file', 'color', 'image', 'hidden'].includes(node.type);
-  });
-  if (editingText) return;
-  e.preventDefault(); e.stopPropagation();
-  if (e.repeat || !session.getViewState().tracks.length) return;
-  inputTrigger = 'keyboard';
-  try {
-    if (drawingEditor.active()) drawingEditor.close();
-    $('play').click();
-  } finally { inputTrigger = 'pointer'; }
-}, { capture: true, signal: uiEvents.signal });
-document.addEventListener('keydown', e => {
-  if (e.repeat || e.isComposing || document.querySelector('dialog[open]') || drawingEditor.active()) return;
-  if (e.target instanceof HTMLElement && (e.target.matches('input,textarea,select') || e.target.isContentEditable)) return;
-  if (matchesShortcut(e, 'focusMode')) {
-    const button = $<HTMLButtonElement>('toggle-chrome');
-    if (!button.hidden && !button.disabled) {
-      e.preventDefault();
-      inputTrigger = 'keyboard';
-      try { button.click(); } finally { inputTrigger = 'pointer'; }
-    }
-    return;
-  }
-  const panel = (Object.keys(PANEL_SHORTCUTS) as (keyof typeof PANEL_SHORTCUTS)[])
-    .find(id => matchesShortcut(e, PANEL_SHORTCUTS[id]));
-  if (!panel) return;
-  const button = $<HTMLButtonElement>(`toggle-${panel}`);
-  if (button.disabled) return;
-  e.preventDefault(); button.click();
-}, { signal: uiEvents.signal });
-document.addEventListener('keydown', e => {
-  if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || document.querySelector('dialog[open]') || drawingEditor.active()) return;
-  // Directional widgets keep their own keys. Ordinary focused buttons must not
-  // swallow frame stepping or turn the unhandled arrow into focus feedback.
-  const frameStep = matchesShortcut(e, 'previous') || matchesShortcut(e, 'next');
-  const localKeys = 'input,textarea,select,[role="slider"],[role="separator"],[role="spinbutton"],[role="combobox"],'
-    + '[role="menu"],[role="listbox"],[role="tablist"],[role="tree"],[role="grid"],[role="radiogroup"]';
-  const path = e.composedPath();
-  // The focused playback timeline shares the transport's frame shortcuts.
-  if (path.some(node => node instanceof HTMLElement &&
-    (node.isContentEditable || node.matches(localKeys) && !(frameStep && node.id === 'timeline')))) {
-    // Never let native <input type="range"> micro-step the playback timeline by 1 µs on arrow keys.
-    if (e.target instanceof HTMLInputElement && e.target.id === 'timeline' &&
-        ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.code) && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      e.preventDefault();
-    }
-    return;
-  }
-  if (document.querySelector('.popup-menu:popover-open, .header-actions[popover]:popover-open')) return;
-  if (!session.getViewState().tracks.length || e.ctrlKey || e.metaKey || e.altKey) return;
-  const button = path.find(node => node instanceof HTMLButtonElement);
-  if (button && !frameStep && !button.matches('#play,#previous,#next')) return;
-  inputTrigger = 'keyboard';
-  try {
-    if (frameStep) { e.preventDefault(); $(matchesShortcut(e, 'previous') ? 'previous' : 'next').click(); }
-    else if (matchesShortcut(e, 'annotate')) { e.preventDefault(); openMarkDialog(); }
-    else if (matchesShortcut(e, 'layout')) {
-      e.preventDefault();
-      if (!e.repeat) {
-        viewport.setMode(viewport.mode === 'split' || session.getViewState().tracks.filter(t => t.visible).length < 2 ? 'side-by-side' : 'split');
-        log.info('ui', '切换布局模式', { mode: viewport.mode, trigger: 'keyboard' });
-        render();
-      }
-    }
-  } finally { inputTrigger = 'pointer'; }
-}, { signal: uiEvents.signal });
-// Semantic inputs only: no per-keystroke text capture or pointer-move traffic.
-for (const eventName of ['click', 'change', 'invalid'] as const) document.addEventListener(eventName, event => {
-  if (!(event.target instanceof Element)) return;
-  const control = event.target.closest<HTMLElement>('button, input, select, textarea, summary, label');
-  if (!control) return;
-  let value: unknown;
-  if (eventName === 'change') {
-    if (control instanceof HTMLSelectElement) value = control.value;
-    else if (control instanceof HTMLTextAreaElement) value = { length: control.value.length };
-    else if (control instanceof HTMLInputElement) {
-      if (control.type === 'file') value = { count: control.files?.length ?? 0 };
-      else if (control.type === 'checkbox' || control.type === 'radio') value = control.checked;
-      else if (['number', 'range', 'color'].includes(control.type)) value = control.value;
-    }
-  }
-  log.info('ui', '界面操作', { event: eventName, control: control.id || control.dataset.action || control.tagName.toLowerCase(), trigger: inputTrigger, value });
-}, { capture: true, signal: uiEvents.signal });
 onLanguageChange(() => {
   document.title = tr(msg("page.title", "VoidPlayer · 视频对比"));
   delete $('arrangement').dataset.arrangement;
@@ -638,7 +456,6 @@ onLanguageChange(() => {
   render();
 }, uiEvents.signal);
 const removeRender = session.subscribe(render);
-const removeProgress = session.subscribeProgress(renderProgress);
 const unregister = registerReviewTools(session, uriState);
 const apiCall = <T>(name: string, data: unknown, action: () => T) => traceOperation('api', name, data, action);
 const api = {
@@ -693,7 +510,6 @@ function disposeApp() {
   if (Object.getOwnPropertyDescriptor(window, 'voidPlayer')?.value === api) Reflect.deleteProperty(window, 'voidPlayer');
   unregister();
   removeRender();
-  removeProgress();
   removeDisplayRefresh();
   resizeObserver.disconnect();
   fitTask.dispose();

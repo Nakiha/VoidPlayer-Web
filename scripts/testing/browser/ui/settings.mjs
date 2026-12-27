@@ -182,7 +182,7 @@ await withBrowserFixture({ caseName: 'settings', engine: name, pageOptions: { vi
    .observe(document.querySelector('.log-panel'),{attributes:true,attributeFilter:['aria-busy'],attributeOldValue:true});
  });
  await page.locator('#settings-tab-logs').click();
- await page.waitForFunction(()=>document.querySelector('.log-json').value.startsWith('{')&&!document.querySelector('#log-description').disabled);
+ await page.waitForFunction(()=>document.querySelector('.log-json')?.value.startsWith('{')&&!document.querySelector('#log-description').disabled);
  assert.equal(await page.evaluate(()=>window.logRefreshBusy.includes('true')),false,'showing feedback never dims its controls for a background refresh');
  for(const pane of ['appearance','caches','identity','shortcuts','logs','performance','experimental','about']) {
   await page.locator(`#settings-tab-${pane}`).click();assert.equal(await page.locator('[role=tabpanel]:visible').count(),1);assert.equal(await page.locator('dialog[open]').count(),1);
@@ -374,7 +374,7 @@ await withBrowserFixture({ caseName: 'settings', engine: name, pageOptions: { vi
    assert.equal(await page.locator('.log-json').isVisible(),true);
    assert.equal(await page.locator('.log-panel [data-action=upload]').isVisible(),true);
    assert.equal(await page.locator('.log-panel .settings-group').count(),0);
-   await page.waitForFunction(()=>document.querySelector('.log-json').value.startsWith('{'));
+   await page.waitForFunction(()=>document.querySelector('.log-json')?.value.startsWith('{'));
    // 当前日志预览先于 IndexedDB 历史列表显示；等菜单真正启用后再测键盘。
    // disabled 按钮无法获得焦点，ArrowDown 会误操作仍有焦点的设置标签页。
    await page.waitForFunction(()=>!document.querySelector('#log-session').disabled);
@@ -541,7 +541,7 @@ await withBrowserFixture({ caseName: 'settings', engine: name, pageOptions: { vi
  assert.equal(await page.locator('#wasm-thread-mode').innerText(), '自动');
  assert.equal(await page.locator('#vvc-thread-mode').isVisible(), false);
  await page.locator('#settings-tab-logs').click();
- await page.waitForFunction(()=>document.querySelector('.log-json').value.startsWith('{'));
+ await page.waitForFunction(()=>document.querySelector('.log-json')?.value.startsWith('{'));
  await page.locator('#log-session').click();
  await page.locator(`#log-session-menu [data-value="${originalSession}"]`).click();
  await page.waitForFunction(id=>document.querySelector('.log-json').dataset.sessionId===id,originalSession);

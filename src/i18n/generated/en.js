@@ -1558,6 +1558,7 @@ export default {
   "player.openColorSettings": () => "Open color settings",
   "player.pause": () => "Pause",
   "player.paused": () => "Paused",
+  "player.playingAudio": (d) => "Playing · Audio track " + d.slot,
   "player.playingMuted": () => "Playing · Muted",
   "player.preservesOriginalFramePrecisionWithConsistentConversion": () => "Preserves source precision with a shared transform. HDR uses explicit mapping parameters.",
   "player.rawPlanes": () => "Raw planes",

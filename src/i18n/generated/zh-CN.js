@@ -959,6 +959,7 @@ export default {
   "player.openColorSettings": () => "前往色彩设置",
   "player.pause": () => "暂停",
   "player.paused": () => "已暂停",
+  "player.playingAudio": (d) => "播放中 · 音频轨道 " + d.slot,
   "player.playingMuted": () => "播放中 · 静音",
   "player.preservesOriginalFramePrecisionWithConsistentConversion": () => "保留原始帧精度，按统一规则转换；HDR 使用明确参数映射",
   "player.rawPlanes": () => "原始平面",
