@@ -95,14 +95,17 @@ try {
         await page.locator('#settings-tab-experimental').click();
         const lifecycle = await page.evaluate(() => {
           const api = window.voidPlayer;
+          const close = IDBDatabase.prototype.close, closed = [];
+          IDBDatabase.prototype.close = function () { closed.push(this.name); return close.call(this); };
           window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
-          const retained = api === window.voidPlayer;
+          const retained = api === window.voidPlayer && !closed.includes('voidplayer-diagnostics');
           window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false }));
+          IDBDatabase.prototype.close = close;
           const space = new KeyboardEvent('keydown', { code: 'Space', key: ' ', cancelable: true, bubbles: true });
           document.dispatchEvent(space);
-          return { retained, disposed: !window.voidPlayer, prevented: space.defaultPrevented };
+          return { retained, disposed: !window.voidPlayer, prevented: space.defaultPrevented, closedLog: closed.includes('voidplayer-diagnostics') };
         });
-        assert.deepEqual(lifecycle, { retained: true, disposed: true, prevented: false });
+        assert.deepEqual(lifecycle, { retained: true, disposed: true, prevented: false, closedLog: true });
         assert.deepEqual(errors, []);
       }
       await page.close();

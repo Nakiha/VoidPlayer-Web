@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
+import { IDBDatabase, IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SessionLog, logData, readLogPage, traceOperation, operationContext, sessionLog, exportLog, withLogDescription, LOG_DESCRIPTION_LIMIT } from '../../src/logging/log.ts';
@@ -217,6 +217,24 @@ test('IndexedDB appends bounded event blocks, recovers an aborted append and pru
   logger.append('info', 'session', 'active again');
   await logger.flush();
   assert.deepEqual(await logger.archive(id), logger.snapshot(), 'the active page repopulates a session evicted by other tabs');
+});
+
+test('leaving a page starts the final log transaction and requests close before returning to the browser', async t => {
+  globalThis.indexedDB = new IDBFactory();
+  const logger = new SessionLog(), db = indexedDBLogStorage();
+  await logger.attach(db, {});
+  const close = t.mock.method(IDBDatabase.prototype, 'close');
+  const tx = t.mock.method(IDBDatabase.prototype, 'transaction');
+  logger.append('info', 'session', 'already writing');
+  const previous = logger.flush();
+  logger.append('info', 'session', 'leaving now');
+  const disposed = logger.dispose();
+  const atReturn = [tx.mock.callCount(), close.mock.callCount()];
+  await Promise.all([previous, disposed]);
+  assert.deepEqual(atReturn, [2, 1]);
+  const next = indexedDBLogStorage();
+  try { assert.deepEqual(await next.list(), [logger.snapshot()]); }
+  finally { next.close?.(); }
 });
 
 test('a storage reset closes the current log connection and the next flush restores all live events', async t => {

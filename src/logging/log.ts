@@ -13,6 +13,7 @@ export interface LogStorage {
   save(document: LogDocument): Promise<void>;
   // Opt in only for trusted sinks that never mutate event objects or environment data.
   saveCurrent?(document: Readonly<LogDocument>): Promise<void>;
+  finishCurrent?(document?: Readonly<LogDocument>): Promise<void> | undefined;
   list(): Promise<LogDocument[]>;
   summaries?(): Promise<LogSummary[]>;
   get?(id: string): Promise<LogDocument | undefined>;
@@ -109,8 +110,8 @@ export class SessionLog {
     // blocked IndexedDB write must not grow a chain of pending closures.
     if (this.writes) return this.writes;
     this.writes = (async () => {
-      while (this.dirty) {
-        const storage = this.storage!;
+      while (this.storage && this.dirty) {
+        const storage = this.storage;
         this.dirty = false;
         try {
           if (storage.saveCurrent) {
@@ -133,7 +134,25 @@ export class SessionLog {
   async archives() { return this.storage ? this.storage.list() : []; }
   async dispose() {
     this.listeners.clear();
+    clearTimeout(this.timer);
+    this.timer = undefined;
     const storage = this.storage;
+    const pending = this.dirty;
+    const final = storage?.finishCurrent?.(pending ? { ...this.document, events: this.document.events.slice() } : undefined);
+    if (final) {
+      this.storage = undefined;
+      this.dirty = false;
+      try {
+        await Promise.all([this.writes, final]);
+        if (pending && !this.storage) { this.storageState = 'saved'; this.storageError = null; }
+      } catch (error) {
+        if (!this.storage) {
+          this.storageState = 'failed';
+          this.storageError = error instanceof Error ? error.message : String(error);
+        }
+      }
+      return;
+    }
     await this.flush();
     if (this.storage === storage) this.storage = undefined;
     storage?.close?.();

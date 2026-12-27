@@ -784,11 +784,12 @@ function disposeApp() {
   removeTrackDrag();
   for (const grid of Object.values(grids)) grid.dispose();
   disposePresentation();
-  void session.dispose().finally(() => {
-    closeFileHandleDatabase();
-    closeThumbnailDatabase();
-    stopLogging();
-  });
+  // pagehide cannot wait for queued media jobs. Release IDB connections and
+  // enqueue the final diagnostics transaction in this event turn.
+  void session.dispose();
+  closeFileHandleDatabase();
+  closeThumbnailDatabase();
+  stopLogging();
 }
 // Recovery must capture the scene before disposal clears tracks. Retain BFCache pages.
 window.addEventListener('pagehide', event => { if (!event.persisted) disposeApp(); }, { signal: uiEvents.signal });

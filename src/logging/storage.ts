@@ -49,7 +49,7 @@ export function indexedDBLogStorage(): LogStorage {
   }, '日志存储被其他页面阻塞。');
 
   async function write(document: LogDocument, append: boolean) {
-    const db = await database.open();
+    const db = database.current ?? await database.open();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORES, 'readwrite');
       tx.oncomplete = () => resolve();
@@ -105,6 +105,14 @@ export function indexedDBLogStorage(): LogStorage {
   return {
     save: document => write(document, false),
     saveCurrent: document => write(document, true),
+    finishCurrent(document) {
+      if (!database.current) return undefined;
+      // Same-store readwrite transactions execute in creation order. Queue
+      // the last delta now, even if an earlier write has not yet completed.
+      const saved = document ? write(document, true) : Promise.resolve();
+      database.close(); // IDB keeps outstanding transactions alive until they finish.
+      return saved;
+    },
     async summaries() {
       const db = await database.open();
       return new Promise<LogSummary[]>((resolve, reject) => {

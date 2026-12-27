@@ -16,6 +16,9 @@ export class LocalDatabase {
     this.upgrade = upgrade; this.blockedMessage = blockedMessage;
   }
 
+  /** A page leaving the foreground may need to start a transaction synchronously. */
+  get current() { return this.connection; }
+
   open(): Promise<IDBDatabase> {
     if (this.pending) return this.pending;
     const generation = ++this.generation;
