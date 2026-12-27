@@ -31,12 +31,21 @@ export function installLocalSourcesResize(panel: HTMLElement, section: HTMLEleme
     resize(value) { preferred = Math.round(value); refresh(); }, reset: () => Math.min(220, panel.clientHeight * .42),
     threshold: () => Infinity, dragging(active) { panel.classList.toggle('local-sources-resizing', active); }, preview() {}, collapse() {},
   }, signal);
-  const size = new ResizeObserver(refresh);
+  let refreshFrame = 0;
+  const schedule = () => {
+    if (refreshFrame || signal.aborted) return;
+    // Writing section.style.height resizes observed descendants; apply outside observer delivery.
+    refreshFrame = requestAnimationFrame(() => {
+      refreshFrame = 0;
+      if (!signal.aborted) refresh();
+    });
+  };
+  const size = new ResizeObserver(schedule);
   for (const element of [panel, heading, list, panel.querySelector<HTMLElement>('.source-activity')!]) size.observe(element);
   const content = new MutationObserver(refresh);
   content.observe(section, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
   onLanguageChange(() => { handle.setAttribute('aria-label', t(msg('sources.resizeLocalFiles', '调整本地文件列表高度'))); refresh(); }, signal);
-  signal.addEventListener('abort', () => { size.disconnect(); content.disconnect(); handle.remove(); panel.classList.remove('local-sources-resizing'); }, { once: true });
+  signal.addEventListener('abort', () => { cancelAnimationFrame(refreshFrame); size.disconnect(); content.disconnect(); handle.remove(); panel.classList.remove('local-sources-resizing'); }, { once: true });
   refresh();
   return { height: () => preferred, restore(value?: number) { preferred = value; refresh(); } };
 }
