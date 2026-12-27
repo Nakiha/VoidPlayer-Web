@@ -4,7 +4,7 @@ import ts from 'typescript-ast';
 const profile = 'src/services/build-profile.ts';
 const fullOnly = new Set([
   'services/identity', 'services/library', 'services/library-files', 'services/connection', 'services/frame-index',
-  'review/annotation-client', 'agent/page-bridge', 'ui/identity-settings', 'ui/identity-onboarding', 'ui/connection-guide',
+  'analysis/bitstream/remote-client', 'review/annotation-client', 'agent/page-bridge', 'ui/identity-settings', 'ui/identity-onboarding', 'ui/connection-guide',
   'ui/library-file-menu', 'ui/source-actions', 'ui/library-browser', 'ui/library-columns', 'ui/enhancement',
 ].map(name => 'src/' + name + '.ts'));
 

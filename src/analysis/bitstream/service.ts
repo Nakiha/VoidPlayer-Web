@@ -1,3 +1,5 @@
+import { localOnly } from '../../services/build-profile.ts';
+import { RemoteAnalysisClient } from './remote-client.ts';
 import type {PredictionProduct} from '../../../shared/analysis/bitstream/predictions.ts';
 import type {AnalysisPredictions} from '../../../shared/analysis/bitstream/products.ts';
 import { configuredPicturePixels } from '../../../shared/media/codecs/coding-features.ts';
@@ -9,13 +11,11 @@ import {emptyCounters} from '../../../shared/analysis/bitstream/counters.ts';
 import type {AnalysisCounters} from '../../../shared/analysis/bitstream/counters.ts';
 import { validateDemandPlan, demandStarts, demandGroupAt } from '../../../shared/analysis/bitstream/demand.ts';
 import type { DemandPlan } from '../../../shared/analysis/bitstream/demand.ts';
-import { isProduct, isSummary, legacyOf, summaryOf, validateOutput, validateSummaryPacket, readSummaryStatus, readBoundedResponse, decodeProduct, PRODUCT_LIMIT } from '../../../shared/analysis/bitstream/products.ts';
+import { isProduct, isSummary, legacyOf, summaryOf, validateOutput } from '../../../shared/analysis/bitstream/products.ts';
 import type { AnalysisOutput } from '../../../shared/analysis/bitstream/products.ts';
 import { DiagramStore } from "../../../shared/analysis/bitstream/diagrams.ts";
-import { AnalysisPollingBudget } from '../../../shared/analysis/bitstream/task-pool.ts';
 import { AnalysisCache } from "../../../shared/analysis/bitstream/cache.ts";
 import {
-  BUDGET,
   pictureId,
   matchesAnalysisLayout,
   validateMetadata,
@@ -29,9 +29,9 @@ import type {
   AnalysisRangeTarget,
   AnalysisStreamTarget,
   PresentedFrameToken,
+  SourcePictureKey,
 } from "../../../shared/analysis/bitstream/contract.ts";
 import type { MediaSource } from '../../media/contract.ts';
-import { referenceVersion } from "../../../shared/media/io/media-reference.ts";
 import { AnalysisFailure, failureInfo, restoreFailure } from "../../../shared/analysis/bitstream/failure.ts";
 import type { AnalysisFailureInfo } from "../../../shared/analysis/bitstream/failure.ts";
 import type { StreamProgress } from '../../../shared/analysis/bitstream/stream.ts';
@@ -90,8 +90,30 @@ export class BitstreamAnalysisService {
   private sequence = 0;
   state: DeepAnalysisState = { state: "idle" };
   private changed: () => void;
+  private readonly remote?: RemoteAnalysisClient;
   constructor(changed: () => void, stores?: { cache: AnalysisCache; diagrams: DiagramStore; plans:Map<string,DemandPlan>; contexts:Map<string,{buildId:string;indexIdentity:ProductIndexIdentity|null;ticket:number}>; admission:{next:number} }) {
     this.changed = changed;
+    if (!localOnly) this.remote = new RemoteAnalysisClient({
+      queued: (queued, counters) => {
+        if (counters) this.counters = counters;
+        if (this.state.queued === queued) return;
+        this.state = { ...this.state, queued };
+        this.changed();
+      },
+      acceptPlan: (plan, target) => this.acceptPlan(plan, target),
+      streamBuildId: () => this.streamBuild?.buildId,
+      batch: consume => {
+        const changed = this.changed;
+        let dirty = false;
+        this.changed = () => { dirty = true; };
+        try { consume(); }
+        finally {
+          this.changed = changed;
+          if (dirty) changed();
+        }
+      },
+      cached: (picture, buildId, target) => this.coverage(picture, buildId, target),
+    });
     if (stores) { this.cache = stores.cache; this.diagrams = stores.diagrams; this.plans=stores.plans;this.contexts=stores.contexts;this.admission=stores.admission; }
   }
   /** Each track owns its task state; all tracks retain one bounded session cache. */
@@ -124,8 +146,8 @@ export class BitstreamAnalysisService {
   }
   private async currentBuild(source:MediaSource,preparationSequence:number,signal?:AbortSignal) {
     try {
-      const url=source.info.source?new URL(source.info.source.url,location.href):new URL(coreAssetUrl('/vendor/voidplayer-analysis/' + (localDecoderSettings(source.info.codec).threads > 1 ? 'threading.json' : 'manifest.json'),location.href));
-      if(source.info.source)url.pathname=url.pathname.replace(/\/content$/,'')+'/bitstream-analysis/capabilities';
+      const url=this.remote&&source.info.source?new URL(source.info.source.url,location.href):new URL(coreAssetUrl('/vendor/voidplayer-analysis/' + (localDecoderSettings(source.info.codec).threads > 1 ? 'threading.json' : 'manifest.json'),location.href));
+      if(this.remote&&source.info.source)url.pathname=url.pathname.replace(/\/content$/,'')+'/bitstream-analysis/capabilities';
       const response=await fetch(url,{signal,cache:'no-store'});
       if(!response.ok)throw new AnalysisFailure('source-changed','Analysis identity unavailable');
       const manifest=await response.json(),build=manifest.buildId ?? manifest.revision;
@@ -201,8 +223,8 @@ export class BitstreamAnalysisService {
     this.state = { state: "pending" };
     this.changed();
     try {
-      const result = source.info.source
-        ? await this.remote(source, target, controller.signal)
+      const result = this.remote && source.info.source
+        ? await this.remote.picture(source, target, controller.signal)
         : source.bitstreamFile
           ? await this.local(source.bitstreamFile, target, controller.signal, (source.getBitstreamFfmpegIndex ?? source.getBitstreamFlvIndex)?.bind(source), localDecoderSettings(source.info.codec))
           : await Promise.reject(
@@ -298,8 +320,8 @@ export class BitstreamAnalysisService {
         ).info;
     };
     try {
-      if (source.info.source)
-        await this.remoteRange(source, target, controller.signal, consume);
+      if (this.remote && source.info.source)
+        await this.remote.range(source, target, controller.signal, consume);
       else if (source.bitstreamFile)
         await this.localRange(
           source.bitstreamFile,
@@ -459,7 +481,7 @@ export class BitstreamAnalysisService {
       progress = { ...next, pictures: consumed, checkedUs: next.totalPictures ? Math.min(next.totalUs - 1, Math.floor(next.totalUs * consumed / next.totalPictures)) : 0 }; update();
     };
     try {
-      if (source.info.source) await this.remoteRange(source, target, controller.signal, consume, onProgress);
+      if (this.remote && source.info.source) await this.remote.range(source, target, controller.signal, consume, onProgress);
       else if (source.bitstreamFile) {
         const pixels = target.window ? 0 : configuredPicturePixels(source.info.codecFeatures) || source.info.width * source.info.height;
         await this.localRange(source.bitstreamFile, target, controller.signal, consume, onProgress, source.getBitstreamIndex?.bind(source),
@@ -481,6 +503,12 @@ export class BitstreamAnalysisService {
       signal?.removeEventListener('abort', abort);
       if (seq === this.sequence) this.cancelActive = undefined;
     }
+  }
+  private coverage(picture: SourcePictureKey, buildId: string, target: AnalysisRangeTarget | AnalysisStreamTarget) {
+    const identity = target.indexIdentity ?? null;
+    if (target.product === 'summary') return this.diagrams.getSummary(picture, buildId, identity);
+    if (target.product === 'blocks') return this.cache.getProduct(picture, buildId, identity);
+    return this.cache.getMatching(picture, buildId, identity);
   }
   private localRange(
     file: Blob,
@@ -529,7 +557,7 @@ export class BitstreamAnalysisService {
           timer = setTimeout(() => done(new AnalysisFailure('resource-limit', 'Analysis stream stalled')), 30000);
         }
         if(data.event==='counters'){this.counters=data.counters;} else if (data.event === 'plan') { try { this.acceptPlan(data.plan,target); } catch(error){done(error);} } else if(data.event === 'coverage') {
-          try { if('mode' in target&&data.buildId!==this.streamBuild?.buildId)throw Error('Stream coverage build identity mismatch');const hit=target.product==='summary'?this.diagrams.getSummary(data.picture,data.buildId,target.indexIdentity ?? null):target.product==='blocks'?this.cache.getProduct(data.picture,data.buildId,target.indexIdentity ?? null):this.cache.getMatching(data.picture,data.buildId,target.indexIdentity ?? null); if(!hit){worker.postMessage({event:'coverage-miss',picture:data.picture});return;}consume({...hit,...(data.gop?{gop:data.gop}:{})},true);worker.postMessage({ok:true}); }catch(error){done(error);}
+          try { if('mode' in target&&data.buildId!==this.streamBuild?.buildId)throw Error('Stream coverage build identity mismatch');const hit = this.coverage(data.picture, data.buildId, target); if(!hit){worker.postMessage({event:'coverage-miss',picture:data.picture});return;}consume({...hit,...(data.gop?{gop:data.gop}:{})},true);worker.postMessage({ok:true}); }catch(error){done(error);}
         } else if (data.event === 'snapshot') {
           try {
             void snapshot!().then(index => { if (!settled) worker.postMessage({ event: 'snapshot', index }); }).catch(done);
@@ -561,115 +589,6 @@ export class BitstreamAnalysisService {
       };
       try { worker.postMessage({ file, target, decoder, externalIndex: !!frontier, externalSnapshot: !!snapshot, base: location.href }); } catch (error) { done(error); }
     });
-  }
-  private async remoteRange(
-    source: MediaSource,
-    target: AnalysisRangeTarget | AnalysisStreamTarget,
-    signal: AbortSignal,
-    consume: (result: AnalysisOutput, coverage?:boolean) => void,
-    onProgress?: (progress: StreamProgress) => void,
-  ) {
-    const base = new URL(source.info.source!.url, location.href);
-    base.pathname = base.pathname.replace(/\/content$/,'') + '/bitstream-analysis/requests';
-    const headers = {
-      "content-type": "application/json",
-      "x-voidplayer-action": "bitstream-analysis",
-    };
-    const response = await fetch(base, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        version: referenceVersion(source.info.source!.url),
-        target: {...target, ...(source.bitstreamIndexIdentity ? {indexIdentity: source.bitstreamIndexIdentity} : {})},
-      }),
-      signal,
-    });
-    if (!response.ok)
-      throw restoreFailure(
-        (await response.json()).reason,
-        `Server analysis unavailable (${response.status})`,
-      );
-    const request = await response.json(),
-      status = new URL(
-        `/api/bitstream-analysis/requests/${request.requestId}`,
-        base,
-      ),
-      seen = new Set<string>();
-    let cursor = 0;
-    const stream = 'mode' in target;
-    const budget = new AnalysisPollingBudget(stream);
-    if (stream && target.product === 'summary') status.searchParams.set('pack', 'summary');
-    try {
-      for (;;) {
-        if (stream) status.searchParams.set('after', String(cursor));
-        signal.throwIfAborted();
-        const response = await fetch(status, { signal, cache: "no-store" });
-        if (!response.ok)
-          throw new AnalysisFailure("cancelled", "Analysis lease expired");
-        const state = stream && target.product === 'summary' ? await readSummaryStatus(response) : await response.json();
-        signal.throwIfAborted();
-        budget.observe(state);
-        if(state.counters)this.counters=state.counters;
-        if(stream&&state.buildId!==this.streamBuild?.buildId)throw Error('Stream status build identity mismatch');
-        if (state.plan) this.acceptPlan(state.plan,target);
-        if (state.progress) onProgress?.(state.progress);
-        if (this.state.queued !== (state.state === 'queued')) {
-          this.state = { ...this.state, queued: state.state === 'queued' }; this.changed();
-        }
-        if (!Array.isArray(state.chunks) || state.chunks.length > 32)
-          throw new Error("Invalid analysis chunk manifest");
-        let restoredGop = false;
-        for (const chunk of state.chunks) {
-          if (chunk.cachedGop !== undefined || chunk.summaryBatch !== undefined) {
-            if (!stream || target.product !== 'summary') throw Error('Unexpected summary transport');
-            const packet = validateSummaryPacket(chunk, { cursor, published: state.published, sourceVersion: target.sourceVersion,
-              buildId: state.buildId, indexIdentity: target.indexIdentity });
-            const changed = this.changed; let dirty = false;
-            this.changed = () => { dirty = true; };
-            try { for (const output of packet.results) consume(output, packet.cached); }
-            finally { this.changed = changed; if (dirty) changed(); }
-            cursor = packet.cursor; budget.progress(); restoredGop = true;
-            continue;
-          }
-          if (stream) {
-            if (chunk.cursor !== cursor + 1) throw new Error('Invalid stream cursor');
-          } else if (seen.has(chunk.id)) continue;
-          if(stream && chunk.picture && chunk.picture.au===chunk.au && chunk.picture.sourceVersion===target.sourceVersion && chunk.product===target.product && typeof state.buildId==='string') {
-            const hit=target.product==='summary'?this.diagrams.getSummary(chunk.picture,state.buildId,target.indexIdentity ?? null):target.product==='blocks'?this.cache.getProduct(chunk.picture,state.buildId,target.indexIdentity ?? null):this.cache.getMatching(chunk.picture,state.buildId,target.indexIdentity ?? null);
-            if(hit){consume({...hit,...(chunk.gop?{gop:chunk.gop}:{})},true);cursor=chunk.cursor;budget.progress();continue;}
-          }
-          const url = new URL(chunk.url, base);
-          if (url.origin !== base.origin)
-            throw new Error("Invalid analysis chunk origin");
-          const response = await fetch(url, { signal });
-          const bytes = await readBoundedResponse(response, target.product ? PRODUCT_LIMIT.frame : BUDGET.resultBytes);
-          const output=target.product ? await decodeProduct(bytes) : JSON.parse(new TextDecoder().decode(bytes));
-          consume(stream&&chunk.gop?{...output,gop:chunk.gop}:output);
-
-          if (stream) cursor = chunk.cursor; else seen.add(chunk.id);
-          budget.progress();
-        }
-        if (state.state === "complete" && (!stream || cursor === state.published)) return;
-        if (state.state === "unsupported" && state.result) {
-          consume(state.result);
-          return;
-        }
-        if (["error", "cancelled", "limited", "unsupported"].includes(state.state)) {
-          // Partial analysis can finish with several pages of valid results
-          // still waiting to be consumed. Keep them before reporting failure.
-          if (stream && cursor < state.published && state.chunks.length) continue;
-          throw restoreFailure(
-            state.reason,
-            state.error ?? "Analysis cancelled",
-          );
-        }
-        if (!restoredGop) await new Promise((r) => setTimeout(r, 200));
-      }
-    } finally {
-      void fetch(status, { method: "DELETE", headers, keepalive: true }).catch(
-        () => {},
-      );
-    }
   }
   private local(
     file: Blob,
@@ -724,95 +643,5 @@ export class BitstreamAnalysisService {
       };
       try { worker.postMessage({ file, target, decoder, externalSnapshot: !!snapshot, base: location.href }); } catch (error) { done(error); }
     });
-  }
-  private async remote(
-    source: MediaSource,
-    target: AnalysisTarget,
-    signal: AbortSignal,
-  ): Promise<AnalysisOutput> {
-    const base = new URL(source.info.source!.url, location.href);
-    base.pathname = base.pathname.replace(/\/content$/,'') + '/bitstream-analysis/requests';
-    const headers = {
-      "content-type": "application/json",
-      "x-voidplayer-action": "bitstream-analysis",
-    };
-    const response = await fetch(base, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        version: referenceVersion(source.info.source!.url),
-        target: {...target, ...(source.bitstreamIndexIdentity ? {indexIdentity: source.bitstreamIndexIdentity} : {})},
-      }),
-      signal,
-    });
-    if (!response.ok)
-      throw restoreFailure(
-        (await response.json()).reason,
-        `Server analysis unavailable (${response.status})`,
-      );
-    const request = await response.json();
-    const status = new URL(
-      `/api/bitstream-analysis/requests/${request.requestId}`,
-      base,
-    );
-    const budget = new AnalysisPollingBudget(false);
-    try {
-      for (;;) {
-        signal.throwIfAborted();
-        const response = await fetch(status, { signal, cache: "no-store" });
-        if (!response.ok)
-          throw new AnalysisFailure(
-            "cancelled",
-            `Analysis status failed (${response.status})`,
-          );
-        const state = await response.json();
-        signal.throwIfAborted();
-        if(state.counters)this.counters=state.counters;
-        budget.observe(state);
-        if (this.state.queued !== (state.state === 'queued')) {
-          this.state = { ...this.state, queued: state.state === 'queued' }; this.changed();
-        }
-        if (state.state === "unsupported" && state.result) {
-          const value=state.result;
-          if(target.product==='blocks') {
-            if(value.product!=='blocks'||value.confidence!=='partial'||value.validatedBlockCount!==0||value.payload!==null||value.emptyPayload!==true)throw Error('Invalid unsupported product framing');
-            const {emptyPayload,...product}=value;return {...product,payload:new ArrayBuffer(0)};
-          }
-          return value;
-        }
-        if (
-          ["error", "cancelled", "limited", "unsupported"].includes(state.state)
-        )
-          throw restoreFailure(
-            state.reason,
-            state.error ?? "Analysis cancelled",
-          );
-        if (state.state === "complete") {
-          const resultURL = new URL(state.resultUrl, base);
-          if (resultURL.origin !== base.origin)
-            throw new Error("Invalid analysis result origin");
-          const response = await fetch(resultURL, { signal });
-          if (!response.ok)
-            throw new Error(`Analysis result failed (${response.status})`);
-          const bytes=await readBoundedResponse(response,target.product?PRODUCT_LIMIT.frame:BUDGET.resultBytes);
-          return target.product?await decodeProduct(bytes):JSON.parse(new TextDecoder().decode(bytes));
-        }
-        await new Promise<void>((resolve, reject) => {
-          const timer = setTimeout(() => {
-            signal.removeEventListener("abort", abort);
-            resolve();
-          }, 200);
-          const abort = () => {
-            clearTimeout(timer);
-            reject(signal.reason);
-          };
-          signal.addEventListener("abort", abort, { once: true });
-        });
-      }
-    } finally {
-      void fetch(status, { method: "DELETE", headers, keepalive: true }).catch(
-        () => {},
-      );
-    }
   }
 }

@@ -1511,3 +1511,45 @@ test('streaming NR subjective quality captures QP, blocking cliffs, bit starvati
   assert.ok(cbrRes.summary.temporal!.pumpingMax >= 25,
     `low-frequency anchor CBR oscillation must trigger pumping: ${cbrRes.summary.temporal!.pumpingMax}`);
 });
+
+test('cancelling a queued remote range releases its lease without waiting for the next poll', async t => {
+  const { BitstreamAnalysisService } = await import('../../src/analysis/bitstream/service.ts');
+  const service = new BitstreamAnalysisService(() => {});
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  Object.defineProperty(globalThis, 'location', { value: { href: 'https://review.test/' }, configurable: true });
+  t.after(() => {
+    service.dispose();
+    if (descriptor) Object.defineProperty(globalThis, 'location', descriptor);
+    else Reflect.deleteProperty(globalThis, 'location');
+  });
+  const calls: string[] = [];
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(globalThis, 'fetch', async (url: URL, options: RequestInit) => {
+    const method = options.method ?? 'GET';
+    calls.push(method + ' ' + url.pathname);
+    if (method === 'POST') return Response.json({ requestId: 'example' });
+    if (method === 'DELETE') return new Response(null, { status: 204 });
+    return Response.json({ state: 'queued', seq: 0, chunks: [] });
+  });
+  const source = { info: { source: { url: '/api/media/clip/content?v=version' } } } as import('../../src/media/contract.ts').MediaSource;
+  const controller = new AbortController();
+  const pending = assert.rejects(service.requestRange(source, {
+    sourceVersion: 'clip:version', firstPtsUs: 0, startUs: 0, endUs: 10000,
+  }, controller.signal), { name: 'AbortError' });
+  const nextTurn = () => new Promise<void>(resolve => setImmediate(resolve));
+  await nextTurn();
+  assert.equal(service.state.queued, true);
+  controller.abort();
+  await nextTurn();
+  try {
+    assert.deepEqual([...calls], [
+      'POST /api/media/clip/bitstream-analysis/requests',
+      'GET /api/bitstream-analysis/requests/example',
+      'DELETE /api/bitstream-analysis/requests/example',
+    ]);
+    assert.equal(service.state.state, 'cancelled');
+  } finally {
+    t.mock.timers.tick(200);
+    await pending;
+  }
+});
