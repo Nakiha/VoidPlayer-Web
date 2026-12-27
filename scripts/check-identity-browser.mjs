@@ -36,6 +36,7 @@ try {
   if (process.env.VOIDPLAYER_HTTP_PLAYBACK === '1') await writeFile(path.join(temp, 'media/http-smoke.mp4'), Buffer.from(await readFile(new URL('../test/http-smoke.mp4.base64', import.meta.url), 'utf8'), 'base64'));
   const config = await loadConfig(['--folder', path.join(temp, 'media'), '--data-dir', temp], 'production'); config.port = 0; config.logsDir = null;
   if (secure) config.tls = { hosts: ['voidplayer.test'] };
+  if (insecure) config.allowedHosts = ['voidplayer.test'];
   lifecycle = identityBrowserService(config, startService);
   service = await lifecycle.start();
   if (secure) untrust = await trustTestCertificate(service.tls.caFile);
@@ -66,6 +67,7 @@ try {
   if (insecure) page.on('request', request => { if (/\/assets\/main-[^/]+\.js/.test(request.url())) guidePlayerRequests.push(request.url()); });
   const initial = await page.goto(base);
   if (insecure) {
+    assert.ok(initial.ok(), 'HTTP guide host must be admitted by the fixture service, got ' + initial.status());
     await page.locator('#connection-unavailable').waitFor({ state: 'visible' });
     assert.equal(await page.evaluate(() => isSecureContext), false);
     assert.equal(await page.evaluate(() => typeof window.voidPlayer), 'undefined');

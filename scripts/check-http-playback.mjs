@@ -28,7 +28,7 @@ const listing = await library.list(true);
 listing.entries.sort((a, b) => a.name.localeCompare(b.name));
 assert.equal(listing.entries.length, 2, 'run make-playback-fixtures.mjs first');
 assert.ok(listing.entries.every(e => e.size > 90000000), 'use real ~100 MB files');
-const server = createMediaServer({ roots: library.roots, library, tls, staticDir: path.join(root, 'dist'), onLog() {} });
+const server = createMediaServer({ roots: library.roots, library, tls, allowedHosts: tls.hosts, staticDir: path.join(root, 'dist'), onLog() {} });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const base = `${protocol}://voidplayer.test:${server.address().port}`;
 const reports = [];
