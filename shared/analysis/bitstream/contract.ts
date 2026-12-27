@@ -1,3 +1,4 @@
+import { isRecord } from '../../utils/values.ts';
 import { ANNEX_B_PACKET_BUILD } from '../../media/indexing/annex-b-index.ts';
 import { isPredictionProduct } from './predictions.ts';
 import { parseMediaIndexIdentity } from "../../media/indexing/media-index-identity.ts";
@@ -73,14 +74,17 @@ export interface AnalysisStreamTarget {
   durationUs: number;
   window?: { startUs: number; endUs: number; axis: 'pts' | 'dts' };
 }
-export function validateStream(target: AnalysisStreamTarget) {
-  if (!target || target.mode !== 'stream') throw new AnalysisFailure('invalid-request', 'Invalid stream request');
+const safeInteger = (value: unknown): value is number => Number.isSafeInteger(value);
+export function validateStream(target: unknown): asserts target is AnalysisStreamTarget {
+  if (!isRecord(target) || target.mode !== 'stream') throw new AnalysisFailure('invalid-request', 'Invalid stream request');
   validateTarget({ sourceVersion: target.sourceVersion, sourcePtsUs: target.firstPtsUs, normalizedMediaUs: 0 });
   validateIndexIdentity(target.indexIdentity);
   validateProductRequest(target.product);
-  if (!Number.isSafeInteger(target.durationUs) || target.durationUs <= 0)
+  if (!safeInteger(target.durationUs) || target.durationUs <= 0)
     throw new AnalysisFailure('invalid-request', 'Invalid stream duration');
-  if (target.window && (![target.window.startUs, target.window.endUs, target.window.endUs - target.window.startUs].every(Number.isSafeInteger) || target.window.endUs <= target.window.startUs || !['pts', 'dts'].includes(target.window.axis)))
+  const window = target.window;
+  if (window !== undefined && (!isRecord(window) || !safeInteger(window.startUs) || !safeInteger(window.endUs) ||
+      !safeInteger(window.endUs - window.startUs) || window.endUs <= window.startUs || (window.axis !== 'pts' && window.axis !== 'dts')))
     throw new AnalysisFailure('invalid-request', 'Invalid analysis viewport');
 }
 export interface AnalysisSourceLayout {
@@ -156,18 +160,16 @@ export interface AnalysisRangeTarget {
   startUs: number;
   endUs: number;
 }
-export function validateRange(target: AnalysisRangeTarget) {
-  validateIndexIdentity(target?.indexIdentity);
-  validateProductRequest(target?.product);
-  if(target?.product !== undefined)throw new AnalysisFailure("invalid-request","Explicit analysis products require a stream or exact-picture request");
+export function validateRange(target: unknown): asserts target is AnalysisRangeTarget {
+  if (!isRecord(target)) throw new AnalysisFailure('invalid-request', 'Invalid bounded analysis range');
+  validateIndexIdentity(target.indexIdentity);
+  validateProductRequest(target.product);
+  if(target.product !== undefined)throw new AnalysisFailure("invalid-request","Explicit analysis products require a stream or exact-picture request");
   if (
-    !target ||
     typeof target.sourceVersion !== "string" ||
     !target.sourceVersion ||
     target.sourceVersion.length > 256 ||
-    ![target.firstPtsUs, target.startUs, target.endUs].every(
-      Number.isSafeInteger,
-    ) ||
+    !safeInteger(target.firstPtsUs) || !safeInteger(target.startUs) || !safeInteger(target.endUs) ||
     target.startUs < 0 ||
     target.endUs <= target.startUs
   )
@@ -197,26 +199,27 @@ export function pictureId(key: SourcePictureKey): string {
 export function validateProductRequest(product: unknown) {
   if (product !== undefined && product !== "summary" && product !== "blocks") throw new AnalysisFailure("invalid-request", "Unknown analysis product");
 }
-export function validateTarget(target: AnalysisTarget): void {
-  if (!isPredictionProduct(target?.product)) validateProductRequest(target?.product);
-  if(target?.product === "summary")throw new AnalysisFailure("invalid-request","Summary requires an explicit stream request");
+export function validateTarget(target: unknown): asserts target is AnalysisTarget {
+  if (!isRecord(target)) throw new AnalysisFailure('invalid-request', 'Invalid analysis target');
+  validateIndexIdentity(target.indexIdentity);
+  if (!isPredictionProduct(target.product)) validateProductRequest(target.product);
+  if(target.product === "summary")throw new AnalysisFailure("invalid-request","Summary requires an explicit stream request");
   if (
-    !target ||
     typeof target.sourceVersion !== "string" ||
     !target.sourceVersion ||
     target.sourceVersion.length > 256 ||
     !Number.isSafeInteger(target.sourcePtsUs) ||
-    !Number.isSafeInteger(target.normalizedMediaUs) ||
+    !safeInteger(target.normalizedMediaUs) ||
     target.normalizedMediaUs < 0
   )
     throw new AnalysisFailure("invalid-request", "Invalid analysis target");
   if (
-    target.picture &&
-    (target.picture.sourceVersion !== target.sourceVersion ||
-      !Number.isSafeInteger(target.picture.au) ||
+    target.picture !== undefined &&
+    (!isRecord(target.picture) || target.picture.sourceVersion !== target.sourceVersion ||
+      !safeInteger(target.picture.au) ||
       target.picture.au < 0 ||
       target.picture.au >= 2000000 ||
-      !Number.isInteger(target.picture.configuration) ||
+      !safeInteger(target.picture.configuration) ||
       target.picture.configuration < 0 ||
       target.picture.configuration > 255 ||
       target.picture.layer !== 0 ||
@@ -367,9 +370,10 @@ export function validateResult(result: AnalysisResult): void {
   if(result.capabilities.qp==='ready' && result.qp.mean!==weightedQp/area)throw Error("Mean QP does not match block evidence");
 }
 
-function validateIndexIdentity(identity?: import('../../media/indexing/media-index-identity.ts').MediaIndexIdentity) {
-  if (identity) {
-    const id = identity;
+function validateIndexIdentity(id: unknown) {
+  if (id !== undefined) {
+    if (!isRecord(id) || typeof id.kind !== 'string' || typeof id.streamKey !== 'string' || !safeInteger(id.schemaVersion) ||
+        typeof id.indexerBuild !== 'string') throw new AnalysisFailure('invalid-request', 'Invalid analysis index identity');
     try { parseMediaIndexIdentity(id.kind, new URLSearchParams({stream: id.streamKey,
       schema: String(id.schemaVersion), indexer: id.indexerBuild})); }
     catch { throw new AnalysisFailure('invalid-request', 'Invalid analysis index identity'); }

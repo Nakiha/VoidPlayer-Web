@@ -186,15 +186,29 @@ test("HTTP writes require same origin and version; server failures never downloa
       ).status,
       403,
     );
-    const response = await fetch(url, {
-      method: "POST",
-      headers: {
-        origin: base,
-        "content-type": "application/json",
-        "x-voidplayer-action": "bitstream-analysis",
-      },
-      body,
+    const headers = { origin: base, 'content-type': 'application/json', 'x-voidplayer-action': 'bitstream-analysis' };
+    const invalid = (value: unknown) => JSON.stringify({ version: f.entry.version, target: value });
+    for (const bad of ['null', '[]', '{', invalid([]), invalid({ ...target(f.entry), picture: false }),
+      invalid({ ...target(f.entry), indexIdentity: [] }), invalid({ mode: 'stream', ...target(f.entry), firstPtsUs: 0, durationUs: 5, window: false })]) {
+      const rejected = await fetch(url, { method: 'POST', headers, body: bad });
+      assert.equal(rejected.status, 400, bad);
+      assert.equal((await rejected.json()).reason.code, 'invalid-request');
+    }
+    const chunked = (value: string) => fetch(url, {
+      method: 'POST', headers, ...{ duplex: 'half' }, body: new ReadableStream({
+        start(controller) {
+          const bytes = new TextEncoder().encode(value);
+          controller.enqueue(bytes.slice(0, 3));
+          controller.enqueue(bytes.slice(3));
+          controller.close();
+        },
+      }),
     });
+    for (const tooLarge of [await fetch(url, { method: 'POST', headers, body: 'x'.repeat(4097) }), await chunked('x'.repeat(4097))]) {
+      assert.equal(tooLarge.status, 413);
+      assert.equal((await tooLarge.json()).reason.code, 'resource-limit');
+    }
+    const response = await chunked(body);
     assert.equal(response.status, 202, await response.clone().text());
     const request = await response.json();
     for (let i = 0; i < 100; i++) {
@@ -246,6 +260,48 @@ test("backend HTTP analysis works from public with no dist directory", async () 
     await assert.rejects(access(join(folder, "dist")), { code: "ENOENT" });
   } finally {
     await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test('closing a packed stream response aborts follow-up reads but retains capacity until active IO returns', async t => {
+  const f = await fixture(), server = createMediaServer({ roots: [], library: f.library, onLog() {} });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const base = 'http://127.0.0.1:' + address.port;
+  const url = base + '/api/bitstream-analysis/requests/' + 'a'.repeat(36) + '?after=0&pack=summary';
+  let start!: (s: AnalysisScheduler) => void, finish!: () => void, closed!: () => void;
+  const entered = new Promise<AnalysisScheduler>(resolve => { start = resolve; });
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  const ended = new Promise<void>(resolve => { closed = resolve; });
+  server.once('request', (_req, res) => res.once('close', closed));
+  let producer: AbortSignal | undefined;
+  t.mock.method(AnalysisScheduler.prototype, 'streamStatus', async function(this: AnalysisScheduler,
+    _id: string, _owner: string, _after: number, _pack: string, signal?: AbortSignal) {
+    producer = signal;
+    start(this);
+    await pending;
+    return null;
+  });
+  try {
+    const controller = new AbortController();
+    const response = fetch(url, { signal: controller.signal });
+    const scheduler = await Promise.race([entered, response.then(() => { throw Error('Packed read did not start'); })]);
+    controller.abort();
+    await assert.rejects(response, { name: 'AbortError' });
+    await ended;
+    const one = scheduler.reserveResultRead();
+    assert.ok(one);
+    assert.equal(scheduler.reserveResultRead(), null, 'closing alone must not release the active disk read');
+    assert.equal(producer?.aborted, true);
+    finish();
+    const two = await scheduler.waitForResultRead(AbortSignal.timeout(2000));
+    one();
+    two();
+  } finally {
+    finish();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await f.close();
   }
 });
 

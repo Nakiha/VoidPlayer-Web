@@ -1,3 +1,4 @@
+import { isRecord } from '../../../shared/utils/values.ts';
 import {requireMediaVersion} from '../../routes/media-version.ts';
 import {AdminError} from '../../admin-error.ts';
 import { readRequestBody } from '../../request-body.ts';
@@ -91,13 +92,46 @@ function parseBlockQuery(url: URL): BlockQualityQueryOptions {
   };
 }
 
+class AnalysisBodyTooLarge extends AnalysisFailure {
+  constructor() { super('resource-limit', 'Analysis request too large'); }
+}
+
 async function readJsonBody(req: IncomingMessage, maxBytes = 4096): Promise<Record<string, unknown>> {
-  const body = await readRequestBody(req, maxBytes, () => new AnalysisFailure('resource-limit', 'Analysis request too large'));
+  const body = await readRequestBody(req, maxBytes, () => new AnalysisBodyTooLarge());
   if (!body.length) return {};
   let parsed: unknown;
-  try { parsed = JSON.parse(body.toString('utf8')); } catch { throw new AnalysisFailure('invalid-request', 'Invalid analysis JSON'); }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new AnalysisFailure('invalid-request', 'Invalid analysis JSON');
-  return parsed as Record<string, unknown>;
+  try { parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body)); } catch { throw new AnalysisFailure('invalid-request', 'Invalid analysis JSON'); }
+  if (!isRecord(parsed)) throw new AnalysisFailure('invalid-request', 'Invalid analysis JSON');
+  return parsed;
+}
+
+/** A transport slot owns both the producer and its response buffer. A client
+ * disconnect cancels further reads but cannot cancel already-issued disk IO. */
+async function withResultRead(scheduler: AnalysisScheduler, res: ServerResponse, produce: (signal: AbortSignal) => Promise<void>) {
+  if (res.destroyed) return;
+  const controller = new AbortController();
+  let release: (() => void) | undefined;
+  let producing = true, responseDone = false;
+  const done = () => {
+    responseDone = true;
+    res.off('finish', done);
+    res.off('close', disconnect);
+    if (!producing) release?.();
+  };
+  const disconnect = () => {
+    controller.abort(new AnalysisFailure('cancelled', 'Analysis result consumer disconnected'));
+    done();
+  };
+  res.once('close', disconnect);
+  try {
+    release = await scheduler.waitForResultRead(controller.signal);
+    if (res.destroyed || controller.signal.aborted) return;
+    res.once('finish', done);
+    await produce(controller.signal);
+  } finally {
+    producing = false;
+    if (!release || responseDone || res.writableFinished || res.destroyed || controller.signal.aborted) done();
+  }
 }
 export async function handleAnalysisRoutes(
   ctx: RouteContext,
@@ -142,27 +176,16 @@ export async function handleAnalysisRoutes(
     if (request) {
       if (req.method === "GET") {
         const pack = url.searchParams.get('pack');
-        if (pack === 'gop' || pack === 'summary') {
-          const controller = new AbortController();
-          const abort = () => controller.abort(new AnalysisFailure('cancelled', 'Analysis result consumer disconnected'));
-          res.once('close', abort);
-          let release: () => void;
-          try { release = await scheduler.waitForResultRead(controller.signal); }
-          finally { res.off('close', abort); }
-          if (res.destroyed) { release(); return true; }
-          // Packed summaries use the same bounded read admission as frame
-          // downloads; retain their reservation until the response is drained.
-          res.once('finish', release); res.once('close', release);
-        }
         const after = url.searchParams.get('after');
         if (after !== null && !/^(0|[1-9][0-9]{0,6})$/.test(after))
           throw new AnalysisFailure('invalid-request', 'Invalid stream cursor');
-        const value = after === null ? scheduler.status(request[1], owner) : await scheduler.streamStatus(request[1], owner, Number(after), pack === 'summary' ? 'summary' : pack === 'gop');
-        sendJson(
-          res,
-          value ? 200 : 404,
-          value ?? { error: "Analysis lease expired" },
-        );
+        const status = async (signal?: AbortSignal) => {
+          const value = after === null ? scheduler.status(request[1], owner) :
+            await scheduler.streamStatus(request[1], owner, Number(after), pack === 'summary' ? 'summary' : pack === 'gop', signal);
+          if (!res.destroyed) sendJson(res, value ? 200 : 404, value ?? { error: 'Analysis lease expired' });
+        };
+        if (after !== null && (pack === 'gop' || pack === 'summary')) await withResultRead(scheduler, res, status);
+        else await status();
       } else if (req.method === "DELETE") {
         scheduler.release(request[1], owner);
         sendJson(res, 200, { ok: true });
@@ -337,57 +360,30 @@ export async function handleAnalysisRoutes(
       sendJson(res, 405, { error: 'Method not allowed' });
       return true;
     }
-    if (media![3] && req.method === "GET") {
-      const controller = new AbortController();
-      const abort = () => controller.abort(new AnalysisFailure('cancelled', 'Analysis result consumer disconnected'));
-      res.once('close', abort);
-      let release: () => void;
-      try { release = await scheduler.waitForResultRead(controller.signal); }
-      finally { res.off('close', abort); }
-      if (res.destroyed) { release(); return true; }
-      let producing=true,responseDone=false;
-      const ended=()=>{responseDone=true;if(!producing)release();};
-      res.once("finish",ended);res.once("close",ended);
-      try {
-      const auText=url.searchParams.get('au');
-      if (auText !== null && !/^(0|[1-9][0-9]{0,6})$/.test(auText)) throw new AnalysisFailure('invalid-request','Invalid analysis member');
-      const result = await scheduler.store.getOutput(media![3],auText === null ? undefined : Number(auText));
-      if (
-        !result ||
-        result.picture.sourceVersion !== `${media![1]}@${version}`
-      ) {
-        sendJson(res, 404, { error: "Analysis chunk unavailable" });
-        return true;
-      }
-      const bytes = isProduct(result) ? await encodeProduct(result) : Buffer.from(JSON.stringify(result));
-      res.writeHead(200, {
-        "content-type": isProduct(result) ? "application/vnd.voidplayer.analysis-v1" : "application/json",
-        "content-length": bytes.length,
-        "cache-control": "private, no-store",
-      });
-      res.end(bytes);
-      return true;
-      } finally {producing=false;if(responseDone||res.destroyed)release();}
-    }
-    if (media![2] === "requests" && req.method === "POST") {
-      const length = Number(req.headers["content-length"]);
-      if (!Number.isSafeInteger(length) || length <= 0 || length > 4096) {
-        sendJson(res, 413, {
-          error: "Analysis request too large",
-          reason: new AnalysisFailure(
-            "resource-limit",
-            "Analysis request too large",
-          ).info,
+    if (media![3] && req.method === 'GET') {
+      const auText = url.searchParams.get('au');
+      if (auText !== null && !/^(0|[1-9][0-9]{0,6})$/.test(auText)) throw new AnalysisFailure('invalid-request', 'Invalid analysis member');
+      await withResultRead(scheduler, res, async signal => {
+        const result = await scheduler.store.getOutput(media![3], auText === null ? undefined : Number(auText));
+        signal.throwIfAborted();
+        if (!result || result.picture.sourceVersion !== `${media![1]}@${version}`) {
+          sendJson(res, 404, { error: 'Analysis chunk unavailable' });
+          return;
+        }
+        const bytes = isProduct(result) ? await encodeProduct(result) : Buffer.from(JSON.stringify(result));
+        signal.throwIfAborted();
+        res.writeHead(200, {
+          'content-type': isProduct(result) ? 'application/vnd.voidplayer.analysis-v1' : 'application/json',
+          'content-length': bytes.length,
+          'cache-control': 'private, no-store',
         });
-        return true;
-      }
-      const body = await readRequestBody(req, 4096, () => new AnalysisFailure('resource-limit', 'Analysis request too large'));
-      let input;
-      try {
-        input = JSON.parse(body.toString());
-      } catch {
-        throw new AnalysisFailure("invalid-request", "Invalid analysis JSON");
-      }
+        res.end(bytes);
+      });
+      return true;
+    }
+    if (media![2] === 'requests' && req.method === 'POST') {
+      const input = await readJsonBody(req);
+      if (typeof input.version !== 'string' || !isRecord(input.target)) throw new AnalysisFailure('invalid-request', 'Invalid analysis request');
       if (input.version !== version)
         throw new AnalysisFailure(
           "source-changed",
@@ -409,7 +405,7 @@ export async function handleAnalysisRoutes(
     const reason = failureInfo(error);
     sendJson(
       res,
-      reason.kind === "limited"
+      error instanceof AnalysisBodyTooLarge ? 413 : reason.kind === "limited"
         ? 429
         : reason.code === "source-changed"
           ? 409

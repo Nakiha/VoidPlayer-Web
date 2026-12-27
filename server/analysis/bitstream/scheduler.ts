@@ -1,4 +1,5 @@
 import type {AnalysisResources} from '../../../shared/service/admin.ts';
+import { isRecord } from '../../../shared/utils/values.ts';
 import {validateDemandPlan} from '../../../shared/analysis/bitstream/demand.ts';
 import type {DemandPlan} from '../../../shared/analysis/bitstream/demand.ts';
 import { analysisClockKey, analysisIndexIdentity, isProduct, isSummary, validateOutput, productKey, metadata, metadataBudgetBytes, PRODUCT_LIMIT, SUMMARY_BATCH_LIMIT } from '../../../shared/analysis/bitstream/products.ts';
@@ -184,7 +185,7 @@ export class AnalysisScheduler {
   submit(
     mediaId: string,
     version: string,
-    target: AnalysisTarget | AnalysisRangeTarget | AnalysisStreamTarget,
+    target: unknown,
     owner: string,
   ) {
     if (this.closed || this.pendingSubmissions >= BUDGET.requests)
@@ -203,14 +204,15 @@ export class AnalysisScheduler {
   private async submitInner(
     mediaId: string,
     version: string,
-    target: AnalysisTarget | AnalysisRangeTarget | AnalysisStreamTarget,
+    input: unknown,
     owner: string,
   ) {
     if (this.closed) throw new Error("Analysis service closed");
-    if (!target || typeof target !== "object") throw new AnalysisFailure("invalid-request", "Invalid analysis target");
-    if ("mode" in target) validateStream(target);
-    else if ("startUs" in target) validateRange(target);
-    else validateTarget(target);
+    if (!isRecord(input)) throw new AnalysisFailure('invalid-request', 'Invalid analysis target');
+    if ('mode' in input) validateStream(input);
+    else if ('startUs' in input) validateRange(input);
+    else validateTarget(input);
+    let target: Work['target'] = input;
     if (target.sourceVersion !== `${mediaId}@${version}`)
       throw new AnalysisFailure(
         "source-changed",
@@ -362,7 +364,8 @@ export class AnalysisScheduler {
   }
   /** Cursor acknowledges only previously delivered descriptors. The worker
    * stalls at 32 unconsumed chunks; leases release disconnected consumers. */
-  async streamStatus(id: string, owner: string, after: number, packGops: boolean | 'summary' = false) {
+  async streamStatus(id: string, owner: string, after: number, packGops: boolean | 'summary' = false, signal?: AbortSignal) {
+    signal?.throwIfAborted();
     const status = this.status(id, owner), c = this.consumers.get(id);
     if (!status || !c) return null;
     if (!('mode' in c.work.target)) throw new AnalysisFailure('invalid-request', 'Cursor requires a stream request');
@@ -376,6 +379,7 @@ export class AnalysisScheduler {
     let cursor = after;
     while (cursor < published && refs.length < 32) {
       const page = await this.store.streamPage(w.id, Math.floor(cursor / 32));
+      signal?.throwIfAborted();
       const remaining = page.slice(cursor % 32, cursor % 32 + Math.min(32 - refs.length, published - cursor));
       if (!remaining.length) throw new Error('Incomplete stream page');
       refs.push(...remaining); cursor += remaining.length;
@@ -391,6 +395,7 @@ export class AnalysisScheduler {
         for (const member of refs.slice(refs.indexOf(ref))) {
           if (member.cached || member.cursor !== ref.cursor + summaries.length || JSON.stringify(member.gop) !== JSON.stringify(ref.gop)) break;
           const output = await this.store.getOutput(member.id, member.au, snapshot);
+          signal?.throwIfAborted();
           if (!output || !isSummary(output) || output.buildId !== w.buildId || output.picture.sourceVersion !== w.target.sourceVersion ||
               output.picture.au !== member.au || JSON.stringify(output.indexIdentity) !== JSON.stringify(analysisIndexIdentity(w.target.indexIdentity)))
             throw Error('Summary batch member unavailable');
@@ -413,10 +418,12 @@ export class AnalysisScheduler {
         let current = ref.cursor;
         while (current <= end) {
           const page = await this.store.streamPage(w.id, Math.floor((current - 1) / 32));
+          signal?.throwIfAborted();
           for (const member of page.slice((current - 1) % 32)) {
             if (current > end) break;
             if (!member.cached || member.batchEnd !== end || member.cursor !== current || JSON.stringify(member.gop) !== JSON.stringify(ref.gop)) throw Error('Invalid cached GOP member');
             const output = await this.store.getOutput(member.id, member.au, snapshot);
+            signal?.throwIfAborted();
             if (!output || !isSummary(output) || output.buildId !== w.buildId || output.picture.sourceVersion !== w.target.sourceVersion || output.picture.au !== member.au ||
                 JSON.stringify(output.indexIdentity) !== JSON.stringify(analysisIndexIdentity(w.target.indexIdentity))) throw Error('Cached GOP member unavailable');
             const value = { ...output, gop: member.gop };
