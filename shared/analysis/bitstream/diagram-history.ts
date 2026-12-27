@@ -1,8 +1,8 @@
 import type { AnalysisAxis } from '../metadata/types.ts';
 import type { DiagramPicture, ReferenceLayer } from './diagrams.ts';
 import { ReferenceIndex, displayOrder } from './reference-layers.ts';
-import { StreamingQualityAccumulator } from './quality.ts';
-import type { BlockTemporalHint, TemporalScorer } from './quality.ts';
+import { StreamingQualityAccumulator, type TemporalScorer } from './quality/temporal.ts';
+import type { BlockTemporalHint } from './quality/model.ts';
 
 type Picture = DiagramPicture & { qp?: { bitDepth?: number } };
 export function diagramTime(p: DiagramPicture, axis: AnalysisAxis): number | null {

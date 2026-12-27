@@ -9,7 +9,7 @@ import {hevcGeometry} from '../../media/codecs/hevc-geometry.ts';
 import { makeDemandPlan } from './demand.ts';
 import type { DemandPlan } from './demand.ts';
 import { blockEncoding, blockStride, analysisIndexIdentity, isProduct, validateOutput, validateRecords, PRODUCT_LIMIT, PRODUCT_SCHEMA, metadataBudgetBytes } from './products.ts';
-import { analyzePictureQuality } from './quality.ts';
+import { analyzePictureQuality } from './quality/spatial.ts';
 import type { AnalysisOutput, AnalysisProduct, AnalysisSummary, FrameMetadata } from './products.ts';
 import {isAnnexB} from '../../media/codecs/nal-framing.ts';
 import { hasBlockBitsExtension, validateAnalysisCore } from './core-abi.ts';

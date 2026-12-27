@@ -33,6 +33,8 @@ UI 和 Agent 使用 `ReviewSession` 的相同入口：`getPresentedFrame`、`req
 
 ## 流式无参主观质量（bitstream-nr-v2）
 
+`quality/` 按职责划分。`model.ts` 单独验证消息，不载入评分器或块缓存。`scoring.ts` 定义共用参数和换算，`spatial.ts` 计算单帧空间特征，`blocks.ts` 按需缓存并查询明细，`temporal.ts` 按 PTS 累积和还原时域状态。
+
 在精确块记录与可用亮度 QP 之上，共享层 `shared/analysis/bitstream/quality.ts` 提供确定性的连续无参主观质量与呼吸效应检测算法 `bitstream-nr-v2`：
 
 - **QStep/位深校准与纹理复杂度建模**：按 AVC/HEVC/VVC 与位深（8/10-bit）折算相对量化步长（Hill 感知映射），并基于 4×4 划分粒度与 4-邻域活动度估算局部空间复杂度；平坦背景跳过块不再被误判为模糊，高复杂度低 bpp / 零残差块准确归因为模糊或码率不足，结合邻域 QP 跃变与划分断层得到单块空间劣化度（0–100）、严重度分级（`good` / `mild` / `moderate` / `severe`）和紧凑的 3 字节/瓦片确定性空间指纹（`tiles`）。
