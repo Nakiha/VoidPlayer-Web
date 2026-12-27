@@ -24,6 +24,20 @@ await withBrowserFixture({ caseName: 'uri-state', engine, pageOptions: { viewpor
   page.on('pageerror', error => errors.push(error.message));
   context.on('request', request => requests.push(request.url()));
   await context.request.post(base + 'api/identity', { headers: { origin, 'x-voidplayer-action': 'identity' }, data: { name: 'URI 回归' } });
+  // Changing interception after a pthread parks in the decoder can block Playwright's
+  // worker sessions. Install both routes before navigation and arm only the intended write.
+  let release, shareRequests = 0, dropReceipt;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/uri/encode', async route => { shareRequests++; await gate; await route.continue(); });
+  await page.route('**/api/annotations/media/*', async route => {
+    const request = route.request();
+    if (request.method() !== 'POST' || request.url() !== dropReceipt?.endpoint) return route.continue();
+    const { committed } = dropReceipt;
+    dropReceipt = undefined;
+    const response = await route.fetch();
+    await route.abort('failed');
+    committed({ operation: request.postDataJSON(), status: response.status() });
+  });
   await ready();
   await page.waitForTimeout(650);
   assert.equal(new URL(page.url()).search, '', 'an unopened homepage keeps a clean address');
@@ -47,9 +61,6 @@ await withBrowserFixture({ caseName: 'uri-state', engine, pageOptions: { viewpor
   const state = await call(page, 'get_uri_state');
   await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true,
     value: { async writeText(url) { window.copiedStateUrl = url; } } }));
-  let release, shareRequests = 0;
-  const gate = new Promise(resolve => { release = resolve; });
-  await page.route('**/api/uri/encode', async route => { shareRequests++; await gate; await route.continue(); });
   await page.locator('#workspace-share').click();
   await page.waitForFunction(() => document.querySelector('#workspace-share').getAttribute('aria-busy') === 'true');
   const sharing = await page.locator('#workspace-share').evaluate(button => ({ disabled: button.disabled, opacity: getComputedStyle(button).opacity }));
@@ -59,7 +70,6 @@ await withBrowserFixture({ caseName: 'uri-state', engine, pageOptions: { viewpor
   await page.waitForFunction(() => window.copiedStateUrl && !document.querySelector('#workspace-share').hasAttribute('aria-busy'));
   assert.equal(page.url(), base, 'sharing leaves the live page address unchanged');
   assert.equal(shareRequests, 1, 'repeated clicks reuse one encode and copy');
-  await page.unroute('**/api/uri/encode');
   const shared = { url: await page.evaluate(() => window.copiedStateUrl) };
   assert.match(new URL(shared.url).searchParams.get('s'), /^2\.[bnd]\./);
   const decoded = await context.request.get(origin + '/api/uri/decode?s=' + new URL(shared.url).searchParams.get('s')).then(r => r.json());
@@ -120,13 +130,11 @@ await withBrowserFixture({ caseName: 'uri-state', engine, pageOptions: { viewpor
   const beforeRetry = await context.request.get(`${origin}/api/annotations/media/${target}/${mark.id}`).then(r => r.json());
   let committed; const committedOnce = new Promise(resolve => { committed = resolve; });
   const endpoint = `${origin}/api/annotations/media/${target}`;
-  await page.route(endpoint, async route => {
-    if (route.request().method() !== 'POST') return route.continue();
-    const operation = route.request().postDataJSON(); await route.fetch(); await route.abort('failed'); committed(operation);
-  });
+  dropReceipt = { endpoint, committed };
   await call(page, 'update_review_mark', { id: mark.id, text: '丢失回执后仍只提交一次' });
-  const operation = await committedOnce;
-  await page.unroute(endpoint); await page.goto(shared.url);
+  const { operation, status } = await committedOnce;
+  assert.equal(status, 200, 'only the acknowledgement is lost');
+  await page.goto(shared.url);
   await page.waitForFunction(id => window.voidPlayer?.getState().marks.find(mark => mark.id === id)?.text === '丢失回执后仍只提交一次', mark.id);
   await page.waitForFunction(() => document.querySelector('#annotation-status').textContent === '已同步');
   const afterRetry = await context.request.get(`${origin}/api/annotations/media/${target}/${mark.id}`).then(r => r.json());
