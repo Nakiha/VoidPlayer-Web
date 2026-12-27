@@ -44,11 +44,10 @@ type Accept = (frame: DecodedFrame) => DecodedFrame;
 
 /** Preserve a reader's immediate return/throw even while a next() is pending. */
 export function frameIterator(methods: Pick<AsyncGenerator<DecodedFrame>, 'next' | 'return' | 'throw'>): AsyncGenerator<DecodedFrame> {
-  return {
-    ...methods,
-    [Symbol.asyncIterator]() { return this; },
-    async [Symbol.asyncDispose]() { await methods.return(undefined); },
-  };
+  // Use a fresh host generator for the iterator protocol, including disposal
+  // where supported. The underlying producer is never modified.
+  const iterator = (async function* (): AsyncGenerator<DecodedFrame> {})();
+  return Object.assign(iterator, methods);
 }
 
 export function checkedFrames(input: AsyncGenerator<DecodedFrame>, accept: Accept) {
