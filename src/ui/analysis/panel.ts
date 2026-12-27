@@ -357,6 +357,12 @@ export function installAnalysisPanel(session: ReviewSession, act: Action, hooks:
     sharedAxisHost.hidden = diagrams.size === 0;
     rangeNavigation.hidden = sharedAxisHost.hidden;
     if (sharedAxisHost.hidden) closeRangeEditor();
+    if (open) {
+      // Measure the final header/axis chrome before painting the first chart row.
+      syncHeadStack();
+      syncChartMinimum();
+      minimumDirty = false;
+    }
     overviewHost.style.setProperty('--overview-weight', String(Math.max(1, overviewRows)));
     overviewHost.style.setProperty('--overview-min-height', `calc(max(36px, var(--analysis-view-min-height)) * ${Math.max(1, overviewRows)} + ${prefs.showBitrate ? 25 : 0}px)`);
     none.hidden = diagrams.size > 0; noneCopy.textContent = t(msg('analysis.chooseCharts', '选择要显示的图表'));

@@ -227,8 +227,9 @@ test('a folder relocation drains a prior scan and preserves non-BMP paths across
     const original = index.browse({ directory: name, limit: 200 }).entries;
     assert.equal(original.length, 130);
     assert.equal(index.browse({ directory: name, recursive: true }).total, 130);
+    const target = path.join(await fs.realpath(source), '0.mp4');
     fs.lstat = (async (...args: Parameters<typeof fs.lstat>) => {
-      if (String(args[0]) === path.join(source, '0.mp4')) {
+      if (String(args[0]) === target) {
         entered();
         await gate;
       }

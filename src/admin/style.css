@@ -219,7 +219,7 @@
 .admin-content .admin-preference-group .admin-preference-row { grid-template-columns: minmax(0, 1fr) minmax(116px, 48%); }
 .admin-preference-row label { color: var(--text); font-size: inherit; }
 .admin-language { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
-.admin-language .choice-trigger { min-width: min(132px, 100%); justify-content: space-between; }
+.admin-content .admin-language .choice-trigger { min-width: min(132px, 100%); justify-content: space-between; white-space: nowrap; overflow-wrap: normal; }
 .admin-language #language-status { font-size: 12px; overflow-wrap: anywhere; }
 .admin-language #language-status:empty { display: none; }
 .admin-content .admin-analysis-fields input[type=number] { text-align: center; padding: 6px; font-size: 14px; }

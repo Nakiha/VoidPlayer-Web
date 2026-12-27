@@ -354,7 +354,7 @@ export function installAnalysisRangeEditor(deps: AnalysisRangeEditorDeps) {
       else setView(Math.max(domain.start, range.start), Math.min(domain.end, Math.max(Math.max(domain.start, range.start) + MIN_SPAN_US, value)));
     };
     handle.addEventListener('mousedown', event => event.preventDefault(), { signal });
-    handle.addEventListener('pointerdown', event => { if (event.button !== 0) return; if (document.activeElement === handle) handle.blur(); cancelRangeEdits(); event.preventDefault(); dragOrigin = { x: event.clientX, value: Number(handle.getAttribute('aria-valuenow')) }; handle.dataset.dragging = 'true'; handle.setPointerCapture(event.pointerId); }, { signal });
+    handle.addEventListener('pointerdown', event => { if (event.button !== 0) return; if (document.activeElement === handle) handle.blur(); cancelRangeEdits(); event.preventDefault(); dragOrigin = { x: event.clientX, value: edgeValue(handle.dataset.edge as RangeEdge) }; handle.dataset.dragging = 'true'; handle.setPointerCapture(event.pointerId); }, { signal });
     handle.addEventListener('pointermove', event => {
       if (!handle.hasPointerCapture(event.pointerId) || !dragOrigin) return;
       const domain = dataDomainBounds(), geometry = rangeGeometry();
@@ -363,7 +363,7 @@ export function installAnalysisRangeEditor(deps: AnalysisRangeEditorDeps) {
     handle.addEventListener('pointerup', event => { if (handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId); }, { signal });
     handle.addEventListener('lostpointercapture', () => { dragOrigin = undefined; delete handle.dataset.dragging; }, { signal });
     handle.addEventListener('keydown', event => {
-      const domain = dataDomainBounds(), value = Number(handle.getAttribute('aria-valuenow'));
+      const domain = dataDomainBounds(), value = edgeValue(handle.dataset.edge as RangeEdge);
       if (event.key === 'Home' || event.key === 'End') { event.preventDefault(); apply(event.key === 'Home' ? domain.start : domain.end); }
       else if (['ArrowLeft', 'ArrowRight'].includes(event.key)) { event.preventDefault(); apply(value + (event.key === 'ArrowLeft' ? -1 : 1) * (event.shiftKey ? 1_000_000 : 100_000)); }
     }, { signal });
