@@ -1,7 +1,8 @@
+import type { Actor } from '../shared/service/identity.ts';
 import { AdminError } from './admin-error.ts';
 import type { IncomingMessage } from './http.ts';
 
-export type Actor = { id: string; name: string; kind?: 'named' | 'guest' };
+export type { Actor } from '../shared/service/identity.ts';
 export function guestActor(id: string | undefined): Actor | null {
   return id && /^guest-[a-f0-9-]{36}$/.test(id) ? { id, name: '访客', kind: 'guest' } : null;
 }

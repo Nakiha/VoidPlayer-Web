@@ -1,13 +1,9 @@
-import type { HdrPreviewPolicy } from '../../shared/color/hdr-policy.ts';
+import { isHdrTransfer, type HdrPreviewPolicy } from '../../shared/color/hdr-policy.ts';
 import { resolveYuvColor } from '../../shared/color/yuv-color.ts';
 import type { ColorInfo } from '../../shared/color/color-info.ts';
 import type { FrameDescription } from '../../shared/media/frame-description.ts';
 
-/** HDR transfer identities shared by policy, GPU admission and UI tags.
- * Canonical resources use 'pq'/'hlg'; the 'smpte2084'/'arib-std-b67' spellings
- * are tolerated because ffprobe and some browser color spaces use them. */
-export const isHdrTransfer = (transfer: string | null | undefined) =>
-  transfer === 'pq' || transfer === 'hlg' || transfer === 'smpte2084' || transfer === 'arib-std-b67';
+export { isHdrTransfer };
 
 function sameTags(a?: ColorInfo, b?: ColorInfo): boolean {
   return a === b || !!a && !!b && a.matrix === b.matrix && a.fullRange === b.fullRange &&

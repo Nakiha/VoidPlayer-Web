@@ -1,3 +1,4 @@
+import type { LibraryBrowsePage, LibraryEntry } from '../../shared/service/library.ts';
 import type {DecodeConfiguration} from '../../shared/color/decode-policy-types.ts';
 import {captureDecodeConfiguration} from '../media/policy/color-mode.ts';
 import {updateMediaInfo} from '../media/state.ts';
@@ -10,21 +11,7 @@ import {ownLibraryIndexReference} from '../media/indexing/library-index-referenc
 // Client side of the optional media-library service (browser/server/). The app
 // works without it: when no service answers, the library is simply unavailable.
 
-export interface LibraryEntry {
-  id: string;
-  name: string;
-  root: string;
-  size: number;
-  lastModified: number;
-  version?: string;
-  state?: string;
-  rootId?: string;
-  storage?: 'provider';
-  /** Current-recipe cover presence from the browse page; advisory only. */
-  thumbnail?: boolean;
-  thumbnailEpoch?: number;
-  thumbnailRevision?: string;
-}
+export type { LibraryEntry, LibraryRoot } from '../../shared/service/library.ts';
 
 export function mediaUrl(id: string, version?: string): string {
   return `/api/media/${encodeURIComponent(id)}/content${version ? `?v=${encodeURIComponent(version)}` : ''}`;
@@ -40,20 +27,9 @@ export async function openLibraryItem(entry: LibraryEntry, onProgress?: MediaOpe
   return source;
 }
 
-export interface LibraryRoot { storage?: 'provider'; id: string; name: string; state: string; error: string | null; scannedAt: number | null; availableBytes?: number | null; totalBytes?: number | null }
-export interface LibraryPage {
+export interface LibraryPage extends LibraryBrowsePage {
   /** Validator for this exact browse response; owned by the browsing view. */
   etag?: string;
-  entries: LibraryEntry[];
-  directories: { rootId: string; path: string; name: string }[];
-  roots: LibraryRoot[];
-  total: number; offset: number; limit: number; nextOffset: number | null; revision: number;
-  ready: boolean; scanning: boolean;
-  directoryChecked?: boolean;
-  directoryChecking?: boolean;
-  thumbnailEpoch?: number;
-  thumbnailRevision?: string;
-  job: { id: number; state: string; visited: number; files: number; errors: number; current_path: string | null } | null;
 }
 export interface LibraryQuery { root?: string; directory?: string; search?: string; recursive?: boolean; offset?: number; revision?: number; limit?: number }
 export class LibraryChangedError extends Error {}

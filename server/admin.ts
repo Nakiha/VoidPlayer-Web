@@ -3,7 +3,7 @@ import type { RuntimeLog } from './logging/runtime.ts';
 import { logPolicy } from '../shared/service/logging.ts';
 import { sameOriginAction } from './http.ts';
 import {closeResources} from './shutdown.ts';
-import type {AdminStatus,RootConfiguration,LogPage,LogDocument,AnalysisSettings,RootReasonCode} from '../shared/service/admin.ts';
+import type {AdminStatus,RootConfiguration,LogPage,UploadedLogReport,AnalysisSettings,RootReasonCode} from '../shared/service/admin.ts';
 export type {RootReasonCode} from '../shared/service/admin.ts';
 import { AnalysisScheduler } from './analysis/bitstream/scheduler.ts';
 import { MAX_ANALYSIS_CONCURRENCY, DEFAULT_MANUAL_DECODER, MAX_ANALYSIS_THREADS, validAnalysisConcurrency, validAnalysisDecoder } from './analysis/bitstream/limits.ts';
@@ -179,7 +179,7 @@ export class AdminController {
     return page;
   }
   requests(page: number, pageSize = 40) { return this.runtimeLog?.requests(page, pageSize); }
-  readLog(name: string, version: string | null): Promise<LogDocument> { return this.reports.read(name, version); }
+  readLog(name: string, version: string | null): Promise<UploadedLogReport> { return this.reports.read(name, version); }
   deleteLog(name: string, version: string | null) { return this.reports.delete(name, version); }
   private closing?: Promise<void>;
   close() { return this.closing ??= closeResources('Admin shutdown incomplete', [

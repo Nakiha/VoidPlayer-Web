@@ -4,7 +4,7 @@ import {mutateLibraryFiles,parseLibraryFileCommand} from './library-files.ts';
 import {LibraryRelocations} from './library-relocations.ts';
 import type {LibraryFileResult} from '../shared/service/library-files.ts';
 import {FrameIndexJobs} from './frame-index-jobs.ts';
-import type {LibraryScanStatus} from '../shared/service/admin.ts';
+import type { IndexedLibraryEntry as LibraryEntry, LibraryBrowsePage, LibraryFolder, LibraryRoot, LibraryScanJob, LibraryScanStatus } from '../shared/service/library.ts';
 import { AdminError } from './admin-error.ts';
 import { FrameIndexStore } from './frame-index-store.ts';
 import { ThumbnailJobs } from './thumbnail-jobs.ts';
@@ -22,7 +22,7 @@ import { LIBRARY_RECHECK_MS, LibraryScanScheduler } from './library-scheduler.ts
 export { mediaId } from './library-store.ts';
 export type { MediaRoot } from './library-store.ts';
 export { MEDIA_EXTENSIONS };
-export interface LibraryEntry { id: string; name: string; root: string; rootIndex: number; size: number; lastModified: number; rootId?: string; version?: string; state?: string; storage?: 'provider' }
+export type { LibraryEntry };
 export interface Library { roots: string[]; entries: LibraryEntry[]; truncated: boolean }
 interface IndexOptions { analysisCoreDir?:string; database?: string; coreDir?: string; ttlMs?: number; settleMs?: number; ioTimeoutMs?: number; watch?: boolean; debounceMs?: number; scanDelayMs?: number; scanBatchDelayMs?: number; scan?: typeof scanLibrary; now?: () => number }
 export interface BrowseQuery { rootId?: string; directory?: string; search?: string; recursive?: boolean; limit?: number; offset?: number; revision?: number }
@@ -136,8 +136,10 @@ export class MediaLibraryIndex {
         FROM media m JOIN roots r ON r.id=m.root_id WHERE r.active=1 AND m.state!='missing'`).get()!;
       this.inventoryCache={revision,media:Number(counts.media),pending:Number(counts.pending)};
     }
-    const job = this.store.db.prepare('SELECT * FROM scan_jobs ORDER BY id DESC LIMIT 1').get() ?? null;
-    const roots = this.store.db.prepare('SELECT id,name,state,error,scanned_at AS scannedAt FROM roots WHERE active=1 ORDER BY name,id').all().map(root => {
+    const job = (this.store.db.prepare('SELECT * FROM scan_jobs ORDER BY id DESC LIMIT 1').get() as LibraryScanJob | undefined) ?? null;
+    const rows = this.store.db.prepare('SELECT id,name,state,error,scanned_at AS scannedAt FROM roots WHERE active=1 ORDER BY name,id').all();
+    const roots = rows.map((row): LibraryRoot => {
+      const root = row as Pick<LibraryRoot, 'id' | 'name' | 'state' | 'error' | 'scannedAt'>;
       const space = this.storageSpace.get(String(root.id));
       const available = space && space.path === this.definitions.find(item => item.id === root.id)?.path
         && (root.state === 'ready' || root.state === 'scanning');
@@ -188,7 +190,7 @@ export class MediaLibraryIndex {
     return `"browse-${createHash('sha256').update(JSON.stringify([this.browseEpoch, revision, changes, external,
       query.rootId ?? '', directory, query.search ?? '', !!query.recursive, limit, offset, this.thumbnails.epoch, this.thumbnails.revision, state, this.status()])).digest('base64url')}"`;
   }
-  browse(query: BrowseQuery = {}) {
+  browse(query: BrowseQuery = {}): LibraryBrowsePage {
     const { revision, limit, offset, directory } = this.browseContext(query);
     const filters = ['r.active=1', "m.state!='missing'"], values: (string | number)[] = [];
     if (query.rootId) { filters.push('m.root_id=?'); values.push(query.rootId); }
@@ -207,7 +209,7 @@ export class MediaLibraryIndex {
       return { ...entry, thumbnail: thumbKeys.has(`${entry.id}|${entry.version}`) };
     });
     // Folders have their own page so a large directory cannot bypass the media limit.
-    const folders = query.recursive ? [] : this.store.db.prepare(`SELECT d.root_id AS rootId,d.path,d.name FROM directories d JOIN roots r ON r.id=d.root_id WHERE r.active=1 AND d.path!='' AND d.parent=? ${query.rootId ? 'AND d.root_id=?' : ''} ${query.search ? 'AND instr(lower(d.name),lower(?))>0' : ''} ORDER BY d.name COLLATE NOCASE,d.path,d.root_id LIMIT ? OFFSET ?`).all(directory, ...(query.rootId ? [query.rootId] : []), ...(query.search ? [query.search.slice(0, 300)] : []), limit + 1, offset);
+    const folders = query.recursive ? [] : this.store.db.prepare(`SELECT d.root_id AS rootId,d.path,d.name FROM directories d JOIN roots r ON r.id=d.root_id WHERE r.active=1 AND d.path!='' AND d.parent=? ${query.rootId ? 'AND d.root_id=?' : ''} ${query.search ? 'AND instr(lower(d.name),lower(?))>0' : ''} ORDER BY d.name COLLATE NOCASE,d.path,d.root_id LIMIT ? OFFSET ?`).all(directory, ...(query.rootId ? [query.rootId] : []), ...(query.search ? [query.search.slice(0, 300)] : []), limit + 1, offset) as LibraryFolder[];
     return { entries, directories: folders.slice(0, limit), moreDirectories: folders.length > limit, total, offset, limit, revision, nextOffset: offset + limit < total || folders.length > limit ? offset + limit : null, thumbnailEpoch: this.thumbnails.epoch, thumbnailRevision: `${this.browseEpoch}:${this.thumbnails.revision}`, ...this.directoryState(query, directory), ...this.status() };
   }
   async list(force = false): Promise<Library> {
@@ -578,7 +580,7 @@ export class MediaLibraryIndex {
     }
   }
   describe(id:string) { const row=this.store.find(id);return row?this.entry(row):null; }
-  metadata(id: string) {
+  metadata(id: string): LibraryEntry | null {
     const entry=this.describe(id);
     if (!entry) return null;
     let thumbnail = false;

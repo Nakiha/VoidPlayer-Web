@@ -27,6 +27,9 @@ export function hdrTransfer(transfer: string | null | undefined): HdrTransfer | 
   return null;
 }
 
+/** Admission, presentation and badges use the same canonical and codec tags. */
+export function isHdrTransfer(transfer: string | null | undefined): boolean { return hdrTransfer(transfer) !== null; }
+
 export function validateHdrPreviewPolicy(p: Readonly<HdrPreviewPolicy>): void {
   if (p.presentation !== HDR_PREVIEW_POLICY.presentation || p.outputColorSpace !== 'srgb'
     || p.toneMap !== HDR_PREVIEW_POLICY.toneMap || p.gamutMap !== HDR_PREVIEW_POLICY.gamutMap

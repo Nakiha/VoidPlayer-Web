@@ -24,12 +24,11 @@ import type { PreparedFlv } from './flv-engine.ts';
 import type { PacketFrame } from './flv-decoder.ts';
 import { contextLog } from '../../logging/log.ts';
 import type { ColorMode, ReferenceDecode } from '../../../shared/color/decode-policy-types.ts';
-import { hdrTransfer } from '../../../shared/color/hdr-policy.ts';
+import { isHdrTransfer } from '../../../shared/color/hdr-policy.ts';
 import { resolveYuvColor } from '../../../shared/color/yuv-color.ts';
 import type { MediaInfo } from '../../../shared/media/types.ts';
 import type { AnalysisAxis, AnalysisCapability, AnalysisQuery, AnalysisRank, AnalysisResult, AnalysisSample } from '../../../shared/analysis/metadata/types.ts';
 
-const isHdrTransfer = (transfer: string | null | undefined) => hdrTransfer(transfer) !== null;
 
 export async function openPacketMedia(container: 'flv' | 'mp4' | JsPacketFormat, input: PacketInput, meta: MediaMeta, deps: FallbackDeps & { forceWasm?: boolean; sourceVersion?: string; preparedTs?: {rpc:WorkerRpc<PacketCommands>; session:string; hasDts:boolean} } = {}): Promise<MediaSource> {
   loadAborted(deps.signal);

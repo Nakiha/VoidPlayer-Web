@@ -28,7 +28,7 @@ import { observeTheme } from '../ui/theme.ts';
 import { icon } from '../ui/icons.ts';
 import { installMeasurements } from './measurement.ts';
 import { adminShell, PANES } from './shell.ts';
-import type {RootConfiguration as RootConfig,LogPage,LogDocument,LibraryScanStatus,RequestPage} from '../../shared/service/admin.ts';
+import type {RootConfiguration as RootConfig,LogPage,UploadedLogReport,LibraryScanStatus,RequestPage} from '../../shared/service/admin.ts';
 
 type Root = { id: string; name: string; path: string };
 
@@ -319,7 +319,7 @@ async function loadLogs(target = logPages.uploads.page, pageSize = logPages.uplo
         row.setAttribute('aria-pressed', String(row === button));
         row.classList.toggle('in-use', row === button);
       }
-      const result = await api<LogDocument>(`/api/admin/logs/${encodeURIComponent(entry.name)}?v=${entry.version}`);
+      const result = await api<UploadedLogReport>(`/api/admin/logs/${encodeURIComponent(entry.name)}?v=${entry.version}`);
       if (request !== logSequence) return;
       logDocument = result.document; ($('log-json') as HTMLTextAreaElement).value = JSON.stringify(result.document, null, 2);
       const receipt = (result.document as { serverReceipt?: { id?: string; actorId?: string } })?.serverReceipt;

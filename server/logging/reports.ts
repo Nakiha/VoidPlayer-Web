@@ -5,7 +5,7 @@ import { fileVersion } from '../library.ts';
 import { logFiles } from './files.ts';
 import { serverLog } from './logger.ts';
 import { lockDatabase } from '../library-store.ts';
-import type { LogPage, LogDocument } from '../../shared/service/admin.ts';
+import type { LogPage, UploadedLogReport } from '../../shared/service/admin.ts';
 import type { ReportLogPolicy, LogStorageStatus } from '../../shared/service/logging.ts';
 
 export const reportName = (name: string) => /^voidplayer-log-[A-Za-z0-9_.-]{1,180}\.json$/.test(name);
@@ -136,7 +136,7 @@ export class ReportLogs {
     if (version && fileVersion(stat) !== version) throw new AdminError(409, '日志已改变，请重新载入。');
     return { file, stat };
   }
-  read(name: string, version: string | null): Promise<LogDocument> {
+  read(name: string, version: string | null): Promise<UploadedLogReport> {
     return this.run(async () => {
       const { file, stat } = await this.file(name, version);
       if (stat.size > 11 * 1024 ** 2) throw new AdminError(413, '日志超过预览大小上限。');

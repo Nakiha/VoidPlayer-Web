@@ -1,4 +1,5 @@
-export type Actor = { id: string; name: string; kind?: "named" | "guest" };
+import type { Actor } from '../../shared/service/identity.ts';
+export type { Actor } from '../../shared/service/identity.ts';
 type Health = {
   service: string;
   actor: Actor | null;
