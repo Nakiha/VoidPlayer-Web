@@ -19,7 +19,7 @@ async function fixture(run: (f: { base: string; root: string; file: string; data
   const config = await loadConfig([], 'production', root);
   const library = new MediaLibraryIndex(config.mediaRoots, { watch: false }); await library.refresh();
   const admin = new AdminController(config, library);
-  const server = createMediaServer({ roots: library.roots, library, admin, onLog: () => {} });
+  const server = createMediaServer({ roots: library.roots, library, admin, allowedHosts: remote ? ['intranet.test'] : [], onLog: () => {} });
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   const actors = Object.fromEntries(['owner', 'other', 'viewer'].map(name => [name, admin.users.identify(undefined, name)]));

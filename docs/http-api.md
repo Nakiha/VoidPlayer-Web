@@ -109,6 +109,9 @@ Content-Type: application/json
 
 ## 访问模型与删除的入口
 
+请求目标须符合[服务主机名配置](../deploy/standalone.md#访问边界)。格式错误或冲突的 Host 与 :authority 返回 400，未允许的目标返回 403。
+写请求携带 Sec-Fetch-Site 时仅接受 same-origin。非浏览器客户端可以省略该头，仍须满足各接口的 Origin、Action 和凭据要求。
+
 服务当前面向可信内网。用户是归属声明，不是认证主体；Origin/Action 保护同源写入，不提供按用户或按库授权。媒体读取依赖部署可达性与服务配置的根目录边界，资产 ID 不是凭据。需要用户隔离的部署必须另外设计认证与授权，不把 rootId 是否出现在 URL 当权限检查。
 
 不提供旧 `/api/library` 列表、GET refresh 开关、`/metadata`、`/info`、`/playback-container`、`/api/admin/scan`、`/api/admin/frame-indexes`、`/api/shares`、`/api/reviews`、`/api/workspaces` 或 `/api/annotations/spaces` 入口。旧路径没有重定向或别名。数据库升级保留已有媒体行和工作区，不以接口改版为由清空本地数据。

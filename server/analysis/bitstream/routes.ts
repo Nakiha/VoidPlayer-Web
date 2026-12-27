@@ -1,11 +1,10 @@
 import {requireMediaVersion} from '../../routes/media-version.ts';
 import {AdminError} from '../../admin-error.ts';
-import { requestAuthority } from '../../http.ts';
+import { sameOriginAction } from '../../http.ts';
 import { isProduct, encodeProduct, PRODUCT_SCHEMA } from '../../../shared/analysis/bitstream/products.ts';
 import type { IncomingMessage, ServerResponse } from '../../http.ts';
 import type { RouteContext } from "../../routes/context.ts";
 import { sendJson } from "../../http-utils.ts";
-import { encryptedRequest } from "../../tls.ts";
 import type { AnalysisScheduler } from "./scheduler.ts";
 import {
   AnalysisFailure,
@@ -131,13 +130,7 @@ export async function handleAnalysisRoutes(
   const owner = ctx.actor?.id ?? "anonymous";
   try {
     if (req.method === "POST" || req.method === "DELETE") {
-      const origin = req.headers.origin ? URL.parse(req.headers.origin) : null;
-      if (
-        !origin ||
-        origin.host !== requestAuthority(req) ||
-        origin.protocol !== (encryptedRequest(req) ? "https:" : "http:") ||
-        req.headers["x-voidplayer-action"] !== "bitstream-analysis"
-      ) {
+      if (!sameOriginAction(req, 'bitstream-analysis')) {
         sendJson(res, 403, { error: "Use the player to request analysis" });
         return true;
       }

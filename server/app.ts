@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { guestActor, browserUserId } from './identity.ts';
 import { createRequestServer } from './protocol-server.ts';
 import type { ManagedServer } from './protocol-server.ts';
-import { requestAuthority } from './http.ts';
+import { requestAuthority, requestHostPolicy } from './http.ts';
 import type { ServerOptions as HttpsOptions } from 'node:https';
 import { encryptedRequest } from './tls.ts';
 import type { ConnectionOptions } from './connection-guide.ts';
@@ -41,6 +41,8 @@ export interface ServerOptions {
   roots: import('./library-store.ts').MediaRoot[];
   tls?: HttpsOptions;
   connection?: ConnectionOptions;
+  bindHost?: string;
+  allowedHosts?: readonly string[];
   clientAddress?: (req: IncomingMessage) => string;
   library?: MediaLibraryIndex;
   admin?: AdminController;
@@ -56,6 +58,9 @@ export interface ServerOptions {
 export function createMediaServer(options: ServerOptions & { tls?: undefined }): import('node:http').Server;
 export function createMediaServer(options: ServerOptions): ManagedServer;
 export function createMediaServer(options: ServerOptions): ManagedServer {
+  const connection = options.connection;
+  const acceptsHost = requestHostPolicy(options.bindHost, [...options.allowedHosts ?? [], ...connection?.hosts ?? []],
+    connection?.hosts.length ? undefined : connection?.cert);
   const library = options.library ?? new MediaLibraryIndex(options.roots,{coreDir:process.env.VOIDPLAYER_WASM_CORE_DIR || (options.staticDir ? path.join(options.staticDir,'vendor/voidplayer-core') : undefined)});
   if (!options.library) library.start();
   const analysisCore = process.env.VOIDPLAYER_ANALYSIS_CORE_DIR || path.join(options.staticDir ?? path.join(process.cwd(), 'public'), 'vendor/voidplayer-analysis');
@@ -72,8 +77,16 @@ export function createMediaServer(options: ServerOptions): ManagedServer {
 
   const existingPages=options.pageBridge?undefined:new ExistingPageRequests();
   const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
-    if (!requestAuthority(req)) { sendJson(res, 400, { error: 'Invalid request authority' }); return; }
+    const authority = requestAuthority(req);
+    if (!authority) { sendJson(res, 400, { error: 'Invalid request authority' }); return; }
+    const hostname = new URL('http://' + authority).hostname;
+    const site = req.headers['sec-fetch-site'];
+    if (!acceptsHost(hostname) || (site !== undefined && site !== 'same-origin' && !['GET', 'HEAD', 'OPTIONS'].includes(req.method ?? ''))) {
+      sendJson(res, 403, { error: 'Request host or site denied' });
+      return;
+    }
     if(options.clientAddress)setClientAddress(req,options.clientAddress(req));
+    if (options.pageBridge && !localRequest(req)) { sendJson(res, 403, { error: 'Local peer required' }); return; }
     // Capture before awaiting routes: an HTTP/2 stream may detach its socket on close.
     const ip = clientIp(req);
     if(existingPages&&await existingPages.handle(req,res))return;
@@ -83,9 +96,7 @@ export function createMediaServer(options: ServerOptions): ManagedServer {
     const requestId = randomUUID();
     res.setHeader('x-request-id', requestId);
     res.setHeader('link', '</llms.txt>; rel="describedby"; type="text/plain", </agent.md>; rel="alternate"; type="text/markdown", </api/agent>; rel="service-desc"; type="application/json", </api/agent/tasks>; rel="item"; type="application/json"');
-    let hostname = '';
-    try { hostname = new URL(`http://${requestAuthority(req)}`).hostname; } catch {}
-    if (encryptedRequest(req) || hostname === 'localhost' || hostname.endsWith('.localhost') || hostname === '[::1]' || /^127\./.test(hostname)) {
+    if (encryptedRequest(req) || hostname === 'localhost' || hostname.endsWith('.localhost') || hostname === '[::1]' || /^127(?:\.\d{1,3}){3}$/.test(hostname)) {
       for (const [key, value] of Object.entries(ISOLATION_HEADERS)) res.setHeader(key, value);
     }
     const resource = requestContext(req,library);

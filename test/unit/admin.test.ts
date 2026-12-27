@@ -26,7 +26,7 @@ async function fixture(run: (f: Fixture) => Promise<void>, clientAddress?: () =>
   await runtime.start();
   const admin = new AdminController(config, library, { version: 'test-version', revision: 'test-revision' }, runtime);
   const logs: Record<string,unknown>[] = [];
-  const server = createMediaServer({ roots: library.roots, library, admin, logsDir: config.logsDir!, clientAddress,
+  const server = createMediaServer({ roots: library.roots, library, admin, logsDir: config.logsDir!, clientAddress, allowedHosts: ['intranet.test'],
     onLog: entry => { logs.push(entry); runtime.write({ ...entry, event: 'http-request' }); } });
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -116,7 +116,15 @@ test('admin trusts all users while requiring same-origin mutations', async () =>
     const status = await (await fetch(base + '/api/admin/status')).json();
     assert.equal(status.identity.id, 'local'); assert.equal(status.version, 'test-version'); assert.ok(status.memory.rss > 0); assert.ok(status.http.connections > 0);
     const rebound = await new Promise<number>(resolve => { const req = request(base + '/api/admin/status', { headers: { host: 'attacker.example' } }, res => { res.resume(); res.on('end', () => resolve(res.statusCode!)); }); req.end(); });
-    assert.equal(rebound, 200);
+    assert.equal(rebound, 403);
+    for (const host of ['127.example', 'localhost.example', 'other.intranet.test', 'attacker.example:5180']) {
+      const headers = { host, 'x-voidplayer-action': 'scan', 'sec-fetch-site': 'same-origin', 'x-forwarded-host': 'localhost' };
+      assert.equal((await fetch(base + '/api/library/scan', mutation('http://' + host, 'POST', { action: 'cancel' }, headers))).status, 403);
+    }
+    for (const site of ['cross-site', 'same-site']) {
+      const headers = { 'sec-fetch-site': site, 'x-voidplayer-action': 'scan' };
+      assert.equal((await fetch(base + '/api/library/scan', mutation(base, 'POST', { action: 'cancel' }, headers))).status, 403);
+    }
     assert.equal((await fetch(base + '/api/library/scan', mutation('https://attacker.example', 'POST', { action: 'cancel' }))).status, 403);
     assert.equal((await fetch(base + '/api/library/scan', { method: 'POST', headers: { origin: base, 'content-type': 'application/json' }, body: '{}' })).status, 403);
   });

@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { isProviderRoot, normalizeRoots, type MediaRoot } from './library-store.ts';
-import { parseTls } from './tls.ts';
+import { parseTls, tlsHost } from './tls.ts';
 import type { TlsConfig } from './tls.ts';
 import { logPolicy } from '../shared/service/logging.ts';
 import type { LogPolicy } from '../shared/service/logging.ts';
@@ -15,6 +15,7 @@ export interface ServiceConfig {
   analysisDecoder?: AnalysisDecoderSettings;
   logging?: LogPolicy;
   tls?: TlsConfig | null;
+  allowedHosts?: string[];
   httpPort?: number | null;
   origin?: { file: string; revision: string; rootsFromCli: boolean };
 }
@@ -50,11 +51,16 @@ export async function loadConfig(args: string[], mode: 'dev' | 'production', cwd
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('服务配置必须是 JSON 对象。');
   // Retired keys are accepted only at the file boundary; runtime config owns no legacy settings.
   for (const key of ['adminUsers', 'nativeVmaf', 'nativeXpsnr', 'qualityResources', 'qualityResourceHistory']) delete data[key];
-  for (const key of Object.keys(data)) if (!Object.hasOwn(defaults, key) && !['tls', 'httpPort','analysisDecoder','logging'].includes(key)) throw new Error(`未知配置项: ${key}`);
+  for (const key of Object.keys(data)) if (!Object.hasOwn(defaults, key) && !['tls', 'httpPort','analysisDecoder','logging','allowedHosts'].includes(key)) throw new Error(`未知配置项: ${key}`);
   const config = { ...defaults, ...data, ...overrides } as ServiceConfig;
   config.logging = logPolicy(config.logging);
 
   config.tls = parseTls(config.tls, path.dirname(file));
+  if (config.allowedHosts !== undefined) {
+    if (!Array.isArray(config.allowedHosts) || config.allowedHosts.length > 64 || !config.allowedHosts.every(h => typeof h === 'string'))
+      throw new Error('allowedHosts 必须是最多 64 个主机名或 IP 地址的数组。');
+    config.allowedHosts = [...new Set(config.allowedHosts.map(tlsHost))];
+  }
   if (config.httpPort !== undefined && config.httpPort !== null && (!Number.isInteger(config.httpPort) || config.httpPort < 1 || config.httpPort > 65535 || config.httpPort === config.port)) throw new Error('httpPort 必须是与 HTTPS 端口不同的 1–65535 端口，或 null。');
   if (folders.length) config.mediaRoots = folders;
   if (!Array.isArray(config.mediaRoots) || (!config.mediaRoots.length && !paths.allowEmptyRoots) || config.mediaRoots.some(root => {

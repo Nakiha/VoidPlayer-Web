@@ -315,7 +315,7 @@ try {
   assert.equal((await fetch(url)).status, 404, 'offline index cannot grant stale file access');
   await stop();
   await renameReleased(offlineMedia, media);
-  await writeFile(configPath, JSON.stringify({ ...JSON.parse(original), adminUsers: ['release.test'] }, null, 2) + '\n');
+  await writeFile(configPath, JSON.stringify({ ...JSON.parse(original), adminUsers: ['release.test'], allowedHosts: ['intranet.test'] }, null, 2) + '\n');
   base = await start(port, {}, ['--host', '0.0.0.0']);
   assert.equal((await fetch(base + '/api/library/browse?recursive=1&limit=200')).status, 200);
   const selected = await fetch(base + '/api/identity', { method: 'POST', headers: { origin: base, 'content-type': 'application/json', 'x-voidplayer-action': 'identity' }, body: JSON.stringify({ name: 'release.test' }) });

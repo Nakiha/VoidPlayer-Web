@@ -4,6 +4,13 @@ import { createServer } from 'node:http';
 import { connect } from 'node:net';
 import os from 'node:os';
 import { ProtocolGateway } from '../../server/protocol-server.ts';
+import type { IncomingMessage } from '../../server/http.ts';
+
+test('a missing gateway mapping never grants local peer identity', () => {
+  const gateway = new ProtocolGateway();
+  const socket = { localPort: 10001, remotePort: 10002, remoteAddress: '127.0.0.1' };
+  assert.equal(gateway.clientAddress({ socket } as IncomingMessage), '');
+});
 
 test('gateway handles a fragmented HTTP method, retains peer attribution and closes incomplete clients',async()=>{
  const gateway=new ProtocolGateway();

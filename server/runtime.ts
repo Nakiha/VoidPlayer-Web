@@ -75,7 +75,8 @@ async function startLoggedService(config: ServiceConfig, requireStatic: boolean,
   const connection = tls ? { ...tls, port: config.port } : undefined;
   const gateway = new ProtocolGateway(), listeners: ManagedServer[] = [];
   const shared = { library, admin, frontendStore, connection, traffic:createTrafficState(), roots: library.roots, staticDir: staticOk ? config.staticDir : undefined, logsDir: config.logsDir ?? undefined,
-    clientAddress: gateway.clientAddress,
+    bindHost: config.host, allowedHosts: config.allowedHosts,
+    clientAddress: tls ? gateway.clientAddress : undefined,
     allowLocalReveal: config.allowLocalReveal && ['127.0.0.1', 'localhost', '::1'].includes(config.host) && ['darwin', 'win32'].includes(process.platform),
   };
   const listen = async (server: ManagedServer, port: number, host: string) => {

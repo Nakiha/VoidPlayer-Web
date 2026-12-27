@@ -29,6 +29,12 @@ test('configuration rejects missing values, collisions and unsafe development li
     await assert.rejects(loadConfig(['--config','missing.json'], 'dev', root));
     await writeFile(path.join(root, 'voidplayer.config.json'), '{"unknown":1}');
     await assert.rejects(loadConfig([], 'dev', root), /未知配置项/);
+    for (const allowedHosts of ['any', [42], ['*.test'], ['intranet.test:80'], ['https://intranet.test']]) {
+      await writeFile(path.join(root, 'voidplayer.config.json'), JSON.stringify({ allowedHosts }));
+      await assert.rejects(loadConfig([], 'dev', root));
+    }
+    await writeFile(path.join(root, 'voidplayer.config.json'), JSON.stringify({ allowedHosts: ['Player.LAN', 'player.lan', '[::1]'] }));
+    assert.deepEqual((await loadConfig([], 'dev', root)).allowedHosts, ['player.lan', '::1']);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

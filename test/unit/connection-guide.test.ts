@@ -34,8 +34,8 @@ test('HTTP and HTTPS share pages and APIs, with a certificate-matching player de
     const probe=await httpFetch(`https://127.0.0.1:${(service.server.address() as {port:number}).port}/api/connection/probe`,{ca:service.tls!.ca,servername:'player.test'});
     assert.equal(probe.status,200);assert.equal(probe.headers.get('access-control-allow-origin'),'*');assert.deepEqual(await probe.json(),{service:'voidplayer-connection',https:true});
     assert.equal((await fetch(base + '/api/connection/certificate', { method: 'POST' })).status, 405);
-    const hostile = await (await httpFetch(base + '/api/connection', { headers: { host: 'untrusted.example' } })).json();
-    assert.equal(hostile.httpsUrl, info.httpsUrl);
+    assert.equal((await httpFetch(base + '/api/connection', { headers: { host: 'untrusted.example' } })).status, 403);
+    assert.equal(connectionDetails({ ...service.tls!, port: Number(new URL(info.httpsUrl).port) }, 'untrusted.example').httpsUrl, info.httpsUrl);
     assert.equal(connectionDetails().configured, false);
     assert.equal(connectionDetails({ ...service.tls!, ca: undefined, port: 443 }, 'player.test').certificateUrl, null);
   } finally { await service?.close(); await rm(temp, { recursive: true, force: true }); }

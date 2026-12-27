@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { MediaLibraryIndex, mediaId, scanLibrary } from '../../server/library.ts';
 import { createMediaServer } from '../../server/app.ts';
 import { Input, UrlSource, ALL_FORMATS } from 'mediabunny';
@@ -26,7 +27,7 @@ async function withFixture(fn: (root: string) => Promise<void>) {
 
 async function withServer(roots: string[], fn: (base: string) => Promise<void>) {
   const library = new MediaLibraryIndex(roots); await library.refresh();
-  const server = createMediaServer({ roots, library, onLog: () => {} });
+  const server = createMediaServer({ roots, library, allowedHosts: ['intranet.test'], onLog: () => {} });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
   const port = typeof address === 'object' && address ? address.port : 0;
@@ -102,7 +103,7 @@ test('media endpoint serves full, ranged and suffix requests with correct semant
 });
 
 test('mediabunny streams a library item over HTTP range requests', async () => {
-  const root = path.resolve(new URL('../../fixtures/video', import.meta.url).pathname);
+  const root = fileURLToPath(new URL('../../fixtures/video', import.meta.url));
   await withServer([root], async base => {
     const library = await (await fetch(`${base}/api/library/browse?recursive=1&limit=200`)).json();
     const entry = library.entries.find((e: { name: string }) => e.name === 'h264_9s_1920x1080.mp4');
@@ -195,6 +196,7 @@ test('health, media location, attachment and guarded local reveal share the whit
       const url = `${base}/api/media/${id}/reveal?v=${entry.version}`;
       assert.equal((await fetch(url, { method: 'POST' })).status, 403);
       assert.equal((await fetch(url, { method: 'POST', headers: { origin: 'https://example.com', 'x-voidplayer-action': 'reveal' } })).status, 403);
+      assert.equal((await fetch(url, { method: 'POST', headers: { origin: 'http://localhost:5181', 'x-voidplayer-action': 'reveal' } })).status, 403);
       assert.equal((await fetch(url, { method: 'POST', headers: { origin: base, 'x-voidplayer-action': 'reveal' } })).status, 200);
       assert.deepEqual(revealed, [location.absolutePath]);
       assert.equal((await fetch(`${base}/api/media/${'a'.repeat(24)}/location?v=${entry.version}`)).status, 404);

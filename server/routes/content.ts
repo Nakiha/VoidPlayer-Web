@@ -1,7 +1,6 @@
 import {requireMediaVersion} from './media-version.ts';
 import { REPORT_BODY_BYTES } from '../../shared/service/logging.ts';
 import { serverLog } from '../logging/logger.ts';
-import { requestAuthority } from '../http.ts';
 import { matchesEtag } from '../conditional.ts';
 import { readPlaybackContainer } from '../../shared/media/containers/container-header.ts';
 import { openVersionedInput } from '../versioned-input.ts';
@@ -15,7 +14,6 @@ import path from 'node:path';
 import { AdminError, adminWriteAllowed } from '../admin.ts';
 import { readAdminJson } from '../admin.ts';
 import { sendJson, serveFile } from '../http-utils.ts';
-import { encryptedRequest } from '../tls.ts';
 import { allowReveal, localRequest, revealFile } from '../reveal.ts';
 import type { RouteContext } from './context.ts';
 
@@ -41,9 +39,7 @@ export async function handleContentRoutes(ctx: RouteContext, req: IncomingMessag
   }
   if (url.pathname === '/api/library/scan' && req.method === 'POST') {
     /* scan commands use one JSON body for both player and management callers. */
-    let sameOrigin = false;
-    try { const origin = new URL(req.headers.origin ?? ''); sameOrigin = origin.host === requestAuthority(req) && origin.protocol === (encryptedRequest(req) ? 'https:' : 'http:'); } catch {}
-    if (!sameOrigin || req.headers['x-voidplayer-action'] !== 'scan') { sendJson(res, 403, { error: '请从播放器或管理页面操作扫描。' }); return true; }
+    if (!adminWriteAllowed(req, 'scan')) { sendJson(res, 403, { error: '请从播放器或管理页面操作扫描。' }); return true; }
     try {
       if (url.search) throw new AdminError(400,'扫描命令不接受查询参数。');
       const body = await readAdminJson(req) as {action?:unknown;rootId?:unknown};

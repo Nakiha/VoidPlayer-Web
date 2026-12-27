@@ -1,7 +1,7 @@
 import { ReportLogs } from './logging/reports.ts';
 import type { RuntimeLog } from './logging/runtime.ts';
 import { logPolicy } from '../shared/service/logging.ts';
-import { requestAuthority } from './http.ts';
+import { sameOriginAction } from './http.ts';
 import {closeResources} from './shutdown.ts';
 import type {AdminStatus,RootConfiguration,LogPage,LogDocument,AnalysisSettings,RootReasonCode} from '../shared/service/admin.ts';
 export type {RootReasonCode} from '../shared/service/admin.ts';
@@ -17,7 +17,6 @@ import type { ServiceConfig } from './config.ts';
 import { normalizeRoots } from './library-store.ts';
 import type { MediaRoot } from './library-store.ts';
 import { MediaLibraryIndex } from './library.ts';
-import { encryptedRequest } from './tls.ts';
 
 export { AdminError } from './admin-error.ts';
 import { AdminError } from './admin-error.ts';
@@ -26,11 +25,7 @@ import { CacheManager } from './caches.ts';
 import { AnnotationStore } from './annotations.ts';
 import { UserStore } from './users.ts';
 export function adminWriteAllowed(req: IncomingMessage, action = 'admin') {
-  if (req.headers['x-voidplayer-action'] !== action) return false;
-  try {
-    const origin = new URL(req.headers.origin ?? '');
-    return origin.host === requestAuthority(req) && origin.protocol === (encryptedRequest(req) ? 'https:' : 'http:');
-  } catch { return false; }
+  return sameOriginAction(req, action);
 }
 export async function readAdminJson(req: IncomingMessage, max = 65536): Promise<unknown> {
   if (!String(req.headers['content-type']).startsWith('application/json')) throw new AdminError(415, '请提交 JSON。');

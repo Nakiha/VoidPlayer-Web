@@ -67,8 +67,18 @@ export function createRequestServer(tls: HttpsOptions | undefined,
 /** The gateway uses public TCP APIs on both Node and the standalone Bun runtime.
  * Pipes preserve backpressure; TLS terminates only in the existing HTTPS server. */
 export class ProtocolGateway {
-  private peers = new Map<string, string>();
-  clientAddress = (req: IncomingMessage) => this.peers.get(`${req.socket.localPort}/${req.socket.remotePort}`) ?? req.socket.remoteAddress ?? '';
+  private peers = new Map<string, { address: string }>();
+  private connections = new WeakMap<Socket, string>();
+  clientAddress = (req: IncomingMessage) => {
+    // The backend may accept before the outbound socket's connect callback.
+    // Bind at the first request, after the mapping has been installed and bytes forwarded.
+    const socket = req.socket;
+    const cached = this.connections.get(socket);
+    if (cached !== undefined) return cached;
+    const address = this.peers.get(`${socket.localPort}/${socket.remotePort}`)?.address ?? '';
+    this.connections.set(socket, address);
+    return address;
+  };
   create(httpPort: number, httpsPort: number): ManagedServer {
     const sockets = new Set<Socket>();
     const server = createServer(client => {
@@ -82,11 +92,15 @@ export class ProtocolGateway {
         if (first[0] !== 22 && !(first[0]! >= 65 && first[0]! <= 90)) { client.destroy(); return; }
         upstream = connect({ host: '127.0.0.1', port: first[0] === 22 ? httpsPort : httpPort });
         let peerKey: string | undefined;
+        const peer = { address: client.remoteAddress ?? '' };
         upstream.once('error', () => client.destroy());
-        upstream.once('close', () => { if (peerKey !== undefined) this.peers.delete(peerKey); if(!upstream?.readableEnded)client.destroy(); });
+        upstream.once('close', () => {
+          if (peerKey !== undefined && this.peers.get(peerKey) === peer) this.peers.delete(peerKey);
+          if (!upstream?.readableEnded) client.destroy();
+        });
         upstream.once('connect', () => {
           clearTimeout(timeout); peerKey = `${upstream!.remotePort}/${upstream!.localPort}`;
-          this.peers.set(peerKey, client.remoteAddress ?? '');
+          this.peers.set(peerKey, peer);
           upstream!.write(first); client.pipe(upstream!); upstream!.pipe(client);
         });
       });
