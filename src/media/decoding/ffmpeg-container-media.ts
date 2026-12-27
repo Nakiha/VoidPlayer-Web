@@ -3,7 +3,6 @@ import { localOnly } from '../../services/build-profile.ts';
 import { fillFrameTimes } from '../indexing/ffmpeg-timing.ts';
 import { decodeThreadsForCodec, wasmThreadMode } from '../policy/wasm-threads.ts';
 import { sharePixelFrame } from './pixel-frame.ts';
-import { attachCachedTrackMetadata } from '../indexing/cached-track-metadata-client.ts';
 import { abortableWait } from '../../../shared/media/io/media-abort.ts';
 import type { AnalysisAxis, AnalysisQuery } from '../../../shared/analysis/metadata/types.ts';
 import type { FfmpegAnalysisSummary } from '../../../shared/analysis/metadata/ffmpeg-adapter.ts';
@@ -14,8 +13,6 @@ import type { WasmFrameOutput } from './wasm-frame.ts';
 import { validateDescription } from '../../../shared/media/frame-description.ts';
 import { loadAborted, onLoadAbort } from '../../../shared/media/io/media-abort.ts';
 import { createRangeBridge } from '../io/range-bridge.ts';
-import { attachCachedContainerAudio } from '../audio/cached-audio-client.ts';
-import type { AudioPeek } from '../../../shared/media/audio-types.ts';
 import { randomUUID } from '../../../shared/utils/uuid.ts';
 import { MediaOpenError } from '../../../shared/media/io/media-errors.ts';
 import type { OpenStage } from '../../../shared/media/io/media-errors.ts';
@@ -104,8 +101,6 @@ async function openFFmpegMediaInner(file: FallbackInput, deps: FallbackDeps, ope
   const scoped = contextLog();
   const readMs = Math.round(performance.now() - openStart);
   let coreVariant: 'single-thread' | 'multi-thread' = 'single-thread';
-  let peekAudio: AudioPeek = async () => undefined;
-  let audioWindows = async () => [] as import('../../../shared/media/audio-types.ts').CachedWindow[];
   let init: InitResult | null = null;
   let rpc: WorkerRpc | null = null;
   let rangeBridge: ReturnType<typeof createRangeBridge> | undefined;
@@ -124,9 +119,6 @@ async function openFFmpegMediaInner(file: FallbackInput, deps: FallbackDeps, ope
     } catch (error) { worker.terminate(); throw error; }
     rpc = new WorkerRpc(worker, () => bridge?.close(), deps.onProgress);
     const activeRpc = rpc;
-    audioWindows = () => bridge ? Promise.resolve(bridge.cachedWindows()) : activeRpc.requestCachedWindows(init?.ctx);
-    peekAudio = (offset, length) => bridge ? Promise.resolve(bridge.peek(offset, length))
-      : activeRpc.requestCachedBytes(offset, length, init?.ctx);
     const detachAbort = onLoadAbort(deps.signal, () => activeRpc.terminate(deps.signal!.reason));
     try {
       const payload: FfmpegCommands['init']['request'] = { glueURL, name: file.name, threads, mediaSize: file.size, externalIndexSession: !!indexUrl,
@@ -216,7 +208,6 @@ async function openFFmpegMediaInner(file: FallbackInput, deps: FallbackDeps, ope
   const wakeIndex = () => { for (const resolve of indexWaiters) resolve(); indexWaiters.clear(); };
   const waitForIndexUpdate = () => new Promise<void>(resolve => indexWaiters.add(resolve));
   let source: MediaSource;
-  let stopAudio = () => {};
   let analysisSummary = init.analysis;
   const activeRpc = rpc;
   let containerSession: FfmpegContainerSession | undefined;
@@ -522,7 +513,6 @@ async function openFFmpegMediaInner(file: FallbackInput, deps: FallbackDeps, ope
       if (disposed) return;
       verifiedFrame.clear();
       disposed = true;
-      stopMetadata(); stopAudio(); source.onCachedAudio = undefined;
       wakeIndex();
       firstFrame = undefined;
       spare = null;
@@ -533,11 +523,7 @@ async function openFFmpegMediaInner(file: FallbackInput, deps: FallbackDeps, ope
       activeRpc.terminate(undefined, false);
     },
   };
-  const stopMetadata = attachCachedTrackMetadata(source, peekAudio);
-  stopAudio = attachCachedContainerAudio(source, peekAudio, enabled => {
-    rangeBridge?.setAudioObservation(enabled);
-    if (!('url' in file)) activeRpc.setCachedAudioObservation(init!.ctx, enabled);
-  }, audioWindows);
+  // The pinned FFmpeg demuxers (AVI, MPEG-PS, MPEG video) have no cached-header or audio parser.
   activeRpc.setIndexHandlers({ batch: applyIndexBatch, complete: applyIndexComplete, error: applyIndexError });
   activeRpc.setIndexProgressHandler(progress => {
     if (!disposed) updateMediaInfo(source, { indexProgress: progress }, 'index');

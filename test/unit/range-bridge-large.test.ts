@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Worker } from 'node:worker_threads';
+import { RangeReader } from '../../shared/media/io/range-reader.ts';
 import { createRangeBridge } from '../../src/media/io/range-bridge.ts';
 
-test('File bridge preserves bounded startup metadata after LRU eviction without observer IO', {timeout:15000}, async t => {
+test('FFmpeg File bridge reads each block once without speculative audio or metadata copies', {timeout:15000}, async t => {
   const data = new Uint8Array(9 * 1024 ** 2).map((_,i) => i % 251), file = new Blob([data]), slice = file.slice.bind(file);
+  const peeks = t.mock.method(RangeReader.prototype, 'peek');
   let reads = 0;
   t.mock.method(file, 'slice', (start = 0, end = file.size) => { reads++; return slice(start,end); });
   const worker = new Worker(new URL('../range-bridge-worker.ts', import.meta.url));
@@ -16,13 +18,10 @@ test('File bridge preserves bounded startup metadata after LRU eviction without 
     worker.postMessage({shared:bridge.shared,size:file.size,start:0,end:file.size});
     const response = await result;
     assert.equal(response.error, undefined); assert.deepEqual(new Uint8Array(response.bytes!),data);
-    const consumed = reads;
-    assert.deepEqual(bridge.peek(0,65536),data.slice(0,65536));
-    assert.deepEqual(bridge.peek(64000,32000),data.slice(64000,96000));
-    assert.equal(bridge.peek(-1,1),undefined);
-    assert.ok(bridge.cachedWindows().reduce((sum,window) => sum+window.length,0) <= 8*1024**2+128*1024);
-    assert.equal(reads,consumed,'metadata observation is cache-only');
-    bridge.close(); assert.deepEqual(bridge.cachedWindows(),[]); assert.equal(bridge.peek(0,1),undefined); assert.equal(bridge.peek(0,0),undefined);
+    assert.equal(reads, 36, '9 MiB / 256 KiB with no lookups beyond the requested bytes');
+    assert.equal(peeks.mock.callCount(), 0, 'unavailable parsers must not retain the initial file blocks');
+    bridge.close();
+    assert.equal(Atomics.load(new Int32Array(bridge.shared), 0), -2);
   } finally { bridge.close(); await worker.terminate(); }
 });
 

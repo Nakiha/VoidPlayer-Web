@@ -54,8 +54,6 @@ export interface FfmpegCommands {
   }>;
   'tune-vvc': Command<{ ctx: number; axis?: import('../contract.ts').VvcTuningAxis }, import('../contract.ts').VvcTuningState | null>;
   'analysis-ffmpeg-index': Command<{ctx: number; size: number}, import('../../../shared/media/indexing/ffmpeg-index-cache.ts').FfmpegIndexDocument>;
-  'peek-audio': Command<{ offset: number; length: number; ctx?: number; windows?: boolean }, null>;
-  'observe-audio': Command<{ ctx: number; enabled: boolean }, null>;
   analysis: Command<{ ctx: number } & AnalysisOrigin & Omit<AnalysisQuery, 'signal'> & { durationUs: number; coverageUs: { start: number; end: number } | null }, AnalysisResult>;
   'analysis-locate': Command<{ ctx: number } & AnalysisOrigin & { sampleId: string }, AnalysisSample | null>;
   'analysis-rank': Command<{ ctx: number } & AnalysisOrigin & { axis: 'pts' | 'dts'; tUs: number }, Omit<AnalysisRank, 'complete'>>;
