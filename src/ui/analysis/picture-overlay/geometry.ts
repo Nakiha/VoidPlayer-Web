@@ -49,11 +49,11 @@ export function viewportToCoded(
 }
 
 /** Reuse one rectangle during a synchronous block scan. Orthogonal rotations
- * preserve axis-aligned bounds. Include a one CSS pixel margin for strokes. */
-export function projectBlocks(token: PresentedFrameToken, g: PresentationGeometry) {
+ * preserve axis-aligned bounds. Reserve the requested margin for strokes. */
+export function projectBlocks(token: PresentedFrameToken, g: PresentationGeometry, margin = 1) {
   const crop = token.geometry.visibleRect, rect = presentationRect(g), rotation = token.geometry.rotation;
-  const left = Math.max(0, rect.x) - 1, right = Math.min(g.width, rect.x + rect.width) + 1;
-  const top = Math.max(0, rect.y) - 1, bottom = Math.min(g.height, rect.y + rect.height) + 1;
+  const left = Math.max(0, rect.x) - margin, right = Math.min(g.width, rect.x + rect.width) + margin;
+  const top = Math.max(0, rect.y) - margin, bottom = Math.min(g.height, rect.y + rect.height) + margin;
   const bounds = { x: 0, y: 0, w: 0, h: 0 };
   return (block: { x: number; y: number; width: number; height: number }) => {
     const u = (block.x - crop.x) / crop.width, v = (block.y - crop.y) / crop.height;

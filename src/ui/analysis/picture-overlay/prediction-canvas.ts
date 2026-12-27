@@ -1,6 +1,7 @@
 import type { PresentedFrameToken } from '../../../../shared/analysis/bitstream/contract.ts';
 import type { PresentationGeometry } from '../../../presentation/presentation-surface.ts';
-import { codedToViewport } from './geometry.ts';
+import { aligned, blockPaint } from './block-paint.ts';
+import { codedToViewport, projectBlocks } from './geometry.ts';
 import type { InterFrame } from './inter-prediction.ts';
 import {
   gpmSplitSegment,
@@ -32,22 +33,41 @@ export interface OverlayLabel {
 
 type Rect = { x: number; y: number; width: number; height: number };
 
-function projectRect(
-  rx: number,
-  ry: number,
-  rw: number,
-  rh: number,
-  token: PresentedFrameToken,
-  g: PresentationGeometry,
+/** Drop an underlying mode fill only when a complete set of opaque
+ * predictions covers it. At fractional edges the base still contributes
+ * through canvas antialiasing. Each decoded partition lies on a 4x4 grid. */
+export function predictionCoverage(
+  options: PredictionOverlayOptions, geometry: Pick<PresentedFrameToken['geometry'], 'visibleRect' | 'rotation'>, rect: Rect, dpr: number,
 ) {
-  const a = codedToViewport(rx, ry, token, g), z = codedToViewport(rx + rw, ry + rh, token, g);
-  return { x: Math.min(a.x, z.x), y: Math.min(a.y, z.y), w: Math.abs(z.x - a.x), h: Math.abs(z.y - a.y) };
-}
-
-function visible(x: number, y: number, w: number, h: number, rect: Rect, g: PresentationGeometry) {
-  const left = Math.max(0, rect.x), top = Math.max(0, rect.y);
-  const right = Math.min(g.width, rect.x + rect.width), bottom = Math.min(g.height, rect.y + rect.height);
-  return x + w >= left - 2 && x <= right + 2 && y + h >= top - 2 && y <= bottom + 2;
+  const intra = options.intraDirections && options.plane === 'Y' ? options.intraFrame : null;
+  const inter = options.interTools ? options.interFrame : null;
+  if (!intra && !inter) return null;
+  const { visibleRect: crop, rotation } = geometry;
+  const rotated = rotation === 90 || rotation === 270;
+  const dx = rect.width * dpr / (rotated ? crop.height : crop.width);
+  const dy = rect.height * dpr / (rotated ? crop.width : crop.height);
+  if (![rect.x * dpr, rect.y * dpr, rect.width * dpr, rect.height * dpr, 4 * dx, 4 * dy,
+    (rotated ? crop.y : crop.x) * dx, (rotated ? crop.x : crop.y) * dy].every(aligned)) return null;
+  const point = { x: 0, y: 0 };
+  return (block: Rect & { mode: string }) => {
+    const isIntra = block.mode === 'intra';
+    const frame = isIntra ? intra : inter;
+    if (!frame || block.x + block.width > frame.width || block.y + block.height > frame.height) return false;
+    // Walk across each strip using the existing hit map. Shorter records
+    // split the next strip, so holes within a subdivided CU stay visible.
+    const right = block.x + block.width, bottom = block.y + block.height;
+    for (point.y = block.y; point.y < bottom;) {
+      let next = bottom;
+      for (point.x = block.x; point.x < right;) {
+        const r = isIntra ? intra!.recordAt('Y', point) : inter!.recordAt(point);
+        if (!r) return false;
+        next = Math.min(next, r.y + r.height);
+        point.x = r.x + r.width;
+      }
+      point.y = next;
+    }
+    return true;
+  };
 }
 
 function addLabel(
@@ -97,14 +117,13 @@ export function drawPredictionIntraLayer(
   const ispLines: { x1: number; y1: number; x2: number; y2: number }[] = [];
   const edgePath = new Path2D();
 
+  const project = projectBlocks(token, g, 2), paint = blockPaint(ctx, g.dpr);
   for (const r of records) {
-    const { x, y, w, h } = projectRect(r.x, r.y, r.width, r.height, token, g);
-    if (!visible(x, y, w, h, rect, g)) continue;
+    const bounds = project(r);
+    if (!bounds) continue;
+    const { x, y, w, h } = bounds;
     const cat = intraCategory(intra.codec, r);
-    if (!hasHighlight) {
-      ctx.fillStyle = intraCategoryColor(cat);
-      ctx.fillRect(x, y, w, h);
-    }
+    if (!hasHighlight) paint.fill(intraCategoryColor(cat), x, y, w, h);
     if (boundaries) edgePath.rect(x, y, w, h);
 
     // VVC ISP internal strip lines (2 strips for 4x8/8x4, 4 strips for larger blocks).
@@ -159,6 +178,8 @@ export function drawPredictionIntraLayer(
       addLabel(ctx, intraShortLabel(intra.codec, r), x, y, w, h, rect, g, textWidths, textLabels);
     }
   }
+
+  paint.flush();
 
   // 2. Partition boundaries (distinct magenta-cyan for Chroma tree; crisp cyan/white for Luma intra sub-blocks).
   if (boundaries) {
@@ -297,14 +318,14 @@ export function drawPredictionInterLayer(
   const left = Math.max(0, rect.x) - 120, top = Math.max(0, rect.y) - 120;
   const right = Math.min(g.width, rect.x + rect.width) + 120, bottom = Math.min(g.height, rect.y + rect.height) + 120;
 
+  const project = projectBlocks(token, g, 2), paint = blockPaint(ctx, g.dpr);
   for (const r of records) {
-    const { x, y, w, h } = projectRect(r.x, r.y, r.width, r.height, token, g);
-    const inView = visible(x, y, w, h, rect, g);
-    if (inView) {
+    const bounds = project(r);
+    if (bounds) {
+      const { x, y, w, h } = bounds;
       if (drawTools && !hasHighlight) {
         const cat = interVisualCategory(inter.codec, r);
-        ctx.fillStyle = interCategoryColor(cat);
-        ctx.fillRect(x, y, w, h);
+        paint.fill(interCategoryColor(cat), x, y, w, h);
       }
       if (boundaries && (drawTools || drawL0 || drawL1)) {
         puEdges.rect(x, y, w, h);
@@ -340,6 +361,8 @@ export function drawPredictionInterLayer(
       }
     }
   }
+
+  paint.flush();
 
   // PU boundaries (crisp subtle dashed lines reveal non-square HEVC PUs inside CUs).
   if (boundaries && (inter.codec === 'hevc' || drawTools)) {

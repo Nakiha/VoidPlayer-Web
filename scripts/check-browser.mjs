@@ -1979,6 +1979,8 @@ try {
   await check('analysis overlay preserves dense small-block edges when scaled down', async page => {
     const entry = path.join(temporary, 'overlay-raster.ts');
     await writeFile(entry, `export {createAnalysisOverlay} from ${JSON.stringify(path.join(root, 'src/ui/analysis/picture-overlay/controller.ts'))};
+      export {readIntraFrame} from ${JSON.stringify(path.join(root, 'src/ui/analysis/picture-overlay/prediction-model.ts'))};
+      export {readInterFrame} from ${JSON.stringify(path.join(root, 'src/ui/analysis/picture-overlay/inter-prediction.ts'))};
       export {setPresentationGeometry,disposePresentation} from ${JSON.stringify(path.join(root, 'src/presentation/presenter.ts'))};`);
     const fixture = await buildFixture({ configFile:false, logLevel:'silent', build:{ write:false, minify:false,
       lib:{ entry, formats:['iife'], name:'OverlayRasterFixture' }, rolldownOptions:{output:{codeSplitting:false}} } });
@@ -2068,6 +2070,53 @@ try {
         const oracle = expected.getImageData(0, 0, 272, 144).data;
         const diff = oracle.findIndex((v, i) => actual[i] !== v);
         if (diff !== -1) throw Error('Batched fills changed edge pixels ' + JSON.stringify({ diff, actual: actual[diff], expected: oracle[diff], offset, scale, paints }));
+        overlay.setDisplay({ fill: 'none', boundaries: true, labels: false });
+      }
+      // Predictions can subdivide a CU or cover only part of it. The oracle
+      // draws every base swatch, followed by the actual Y and PU partitions.
+      const yRegions = [], interRegions = [];
+      for (const block of blocks) {
+        for (let y = block.y; y < block.y + block.height; y += 4) for (let x = block.x; x < block.x + block.width; x += 4) {
+          if ((x === 8 || x === 12) && y === 12) continue;
+          (block.mode === 'intra' ? yRegions : interRegions).push({ x, y, width: 4, height: 4, mode: block.mode });
+        }
+      }
+      const predictions = {
+        plane: 'Y', intraDirections: true, interTools: true, mvL0: false, mvL1: false,
+        intraFrame: OverlayRasterFixture.readIntraFrame({ codec: 'hevc', width: 256, height: 128,
+          payload: Uint8Array.from(yRegions.flatMap(r => [r.x, 0, r.y, 0, 4, 4, 1, 0, 0, 1, 3, 0, 0, 0, 0, 0])).buffer }),
+        interFrame: OverlayRasterFixture.readInterFrame({ codec: 'hevc', width: 256, height: 128,
+          payload: Uint8Array.from(interRegions.flatMap(r => [
+            r.x, 0, r.y, 0, 4, 4, r.mode === 'skip' ? 3 : 0, 1, 0, 0, 0, 0, 255, 255, 255, 255,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 255, r.mode === 'skip' ? 0 : 255, 1, 255, 0, 0, 0,
+          ])).buffer }),
+      };
+      const detail = { intra: 'rgb(120,170,210)', inter: 'rgb(255,146,52)', skip: 'rgb(74,210,118)' };
+      for (const [offset, scale] of [[0, 1], [.25, 1], [0, 1100 / 1920]]) {
+        const left = 136 - 128 * scale + offset, top = 72 - 64 * scale + offset;
+        setPresentationGeometry(source, {
+          width: 272, height: 144, imageWidth: 256 * scale, imageHeight: 128 * scale, zoom: 1, offsetX: offset, offsetY: offset, dpr: 1,
+        });
+        paints = 0;
+        overlay.setDisplay({ fill: 'modes', boundaries: false, labels: false, predictions });
+        const actual = ctx.getImageData(0, 0, 272, 144).data;
+        if (offset === 0 && scale === 1 && paints !== 4) throw Error('Expected three prediction paints and one partial base, received ' + paints);
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, 272, 144);
+        ctx.beginPath();
+        ctx.rect(left, top, 256 * scale, 128 * scale);
+        ctx.clip();
+        for (const [regions, colors] of [[blocks, swatches], [yRegions, detail], [interRegions, detail]]) {
+          for (const r of regions) {
+            ctx.fillStyle = colors[r.mode];
+            ctx.fillRect(left + r.x * scale, top + r.y * scale, r.width * scale, r.height * scale);
+          }
+        }
+        ctx.restore();
+        const oracle = ctx.getImageData(0, 0, 272, 144).data;
+        const diff = oracle.findIndex((v, i) => actual[i] !== v);
+        if (diff !== -1) throw Error('Prediction fills changed pixels ' + JSON.stringify({ diff, actual: actual[diff], expected: oracle[diff], offset, scale }));
         overlay.setDisplay({ fill: 'none', boundaries: true, labels: false });
       }
       overlay.dispose();setPresentationGeometry(source,null);disposePresentation();stage.remove();

@@ -38,6 +38,7 @@
     "src/ui/analysis/picture-overlay/block-display.ts",
     "src/ui/analysis/picture-overlay/controller.ts",
     "src/ui/analysis/picture-overlay/frame-inspector.ts",
+    "src/ui/analysis/picture-overlay/block-paint.ts",
     "src/ui/analysis/picture-overlay/geometry.ts",
     "src/ui/analysis/picture-overlay/hover-card.ts",
     "src/ui/analysis/picture-overlay/inter-prediction.ts",

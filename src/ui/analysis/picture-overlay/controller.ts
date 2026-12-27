@@ -16,53 +16,10 @@ import { analyzeBlockQuality } from '../../../../shared/analysis/bitstream/quali
 import type { BlockTemporalHint } from '../../../../shared/analysis/bitstream/quality.ts';
 import { blockColor, blockKey, blockKeyInFrame, blockQualityFill, matchesBlockFilter } from './block-display.ts';
 import type { BlockFilter, FillMode } from './block-display.ts';
-import { drawPredictionInterLayer, drawPredictionIntraLayer } from './prediction-canvas.ts';
+import { blockPaint } from './block-paint.ts';
+import { drawPredictionInterLayer, drawPredictionIntraLayer, predictionCoverage } from './prediction-canvas.ts';
 import type { PredictionOverlayOptions } from './prediction-canvas.ts';
 type Point = { x: number; y: number };
-
-/** Validated partitions never overlap, but two fractional edges can still
- * shade the same device pixel. Keep their original fillRect order. */
-function blockPaint(ctx: CanvasRenderingContext2D, dpr: number) {
-  const paths = new Map<string, Path2D>();
-  let pending = 0, current = '';
-  function color(value: string) {
-    if (current === value) return;
-    current = value;
-    ctx.fillStyle = value;
-  }
-  function flush() {
-    for (const [value, path] of paths) {
-      color(value);
-      ctx.fill(path);
-    }
-    paths.clear();
-    pending = 0;
-  }
-  // Projection through normalized coordinates can move a device pixel edge
-  // by a few ulps. Only remove numerical noise, never round a subpixel block.
-  function aligned(pixel: number) {
-    return Math.abs(pixel - Math.round(pixel)) < 1e-7;
-  }
-  function fill(value: string, x: number, y: number, w: number, h: number) {
-    const left = x * dpr, top = y * dpr, right = (x + w) * dpr, bottom = (y + h) * dpr;
-    if (!aligned(left) || !aligned(top) || !aligned(right) || !aligned(bottom)) {
-      if (pending) flush();
-      color(value);
-      ctx.fillRect(x, y, w, h);
-      return;
-    }
-    let path = paths.get(value);
-    if (!path) {
-      path = new Path2D();
-      paths.set(value, path);
-    }
-    const x0 = Math.round(left), y0 = Math.round(top);
-    path.rect(x0 / dpr, y0 / dpr, (Math.round(right) - x0) / dpr, (Math.round(bottom) - y0) / dpr);
-    // Bound path tessellation work and memory even on a dense 4K picture.
-    if (++pending === 2048) flush();
-  }
-  return { fill, flush };
-}
 
 export function createAnalysisOverlay(
   session: ReviewSession,
@@ -101,6 +58,8 @@ export function createAnalysisOverlay(
     labels: boolean;
     temporal: BlockTemporalHint | null;
     predictions: string;
+    intra: PredictionOverlayOptions['intraFrame'];
+    inter: PredictionOverlayOptions['interFrame'];
   } | null = null;
   let hitCells: { result: ReadonlyAnalysisResult; columns: number; cells: Uint32Array } | null = null;
   const metrics = {
@@ -146,13 +105,18 @@ export function createAnalysisOverlay(
     const activePredictions = fill === 'modes' ? predictions : null;
     const hasIntraLayer = !!activePredictions?.intraFrame && (activePredictions.plane === 'CbCr' || activePredictions.intraDirections);
     const hasInterLayer = !!activePredictions?.interFrame && (activePredictions.interTools || activePredictions.mvL0 || activePredictions.mvL1);
-    const predSig = `${hasIntraLayer ? `${activePredictions!.plane}:${activePredictions!.intraDirections}:${activePredictions!.intraFrame!.yRecords.length}:${activePredictions!.intraFrame!.chromaRecords.length}` : ''}|${hasInterLayer ? `${activePredictions!.mvL0}:${activePredictions!.mvL1}:${activePredictions!.interTools}:${activePredictions!.interFrame!.allRecords().length}` : ''}`;
+    const intra = hasIntraLayer ? activePredictions!.intraFrame : null;
+    const inter = hasInterLayer ? activePredictions!.interFrame : null;
+    const predSig = [
+      intra && activePredictions!.plane, intra && activePredictions!.intraDirections,
+      inter && activePredictions!.mvL0, inter && activePredictions!.mvL1, inter && activePredictions!.interTools,
+    ].join('|');
     if (
       lastDraw?.result === result &&
       lastDraw.geometry === signature &&
       lastDraw.fill === fill && lastDraw.filter === filter &&
       lastDraw.boundaries === boundaries && lastDraw.labels === labels &&
-      lastDraw.temporal === temporal && lastDraw.predictions === predSig
+      lastDraw.temporal === temporal && lastDraw.predictions === predSig && lastDraw.intra === intra && lastDraw.inter === inter
     ) {
       metrics.skippedDraws++;
       canvas.dataset.commit = String(token.commit);
@@ -204,6 +168,7 @@ export function createAnalysisOverlay(
     const chromaOnlyIntra = hasIntraLayer && activePredictions!.plane === 'CbCr';
     const suppressIntraBaseLabels = hasIntraLayer;
     const suppressInterBaseLabels = hasInterLayer && activePredictions!.interTools;
+    const covered = !highlight && activePredictions ? predictionCoverage(activePredictions, token.geometry, rect, g.dpr) : null;
     const read = blockCursor(result.blocks), project = projectBlocks(token, g);
     for (let idx = 0; idx < result.blocks.length; idx++) {
       const b = read(idx);
@@ -211,6 +176,10 @@ export function createAnalysisOverlay(
       const bounds = project(b);
       if (!bounds) continue;
       const { x, y, w, h } = bounds;
+      if (covered?.(b)) {
+        if (boundaries) ctx.rect(x, y, w, h);
+        continue;
+      }
       const key = fill === 'none' ? null : blockKeyInFrame(result, idx, b, fill, temporal);
       const match = highlight && matchesBlockFilter(result, idx, b, highlight, temporal);
       if (match) {
@@ -276,7 +245,7 @@ export function createAnalysisOverlay(
       hasInterLayer && activePredictions!.mvL1 && 'l1',
       hasInterLayer && activePredictions!.interTools && 'inter',
     ].filter(Boolean).join(',');
-    lastDraw = { result, geometry: signature, fill, boundaries, labels, filter, temporal, predictions: predSig };
+    lastDraw = { result, geometry: signature, fill, boundaries, labels, filter, temporal, predictions: predSig, intra, inter };
     metrics.draws++;
     if (metrics.drawTimesMs.length >= 2048) metrics.drawTimesMs.shift();
     metrics.drawTimesMs.push(performance.now() - started);

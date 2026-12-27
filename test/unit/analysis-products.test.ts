@@ -800,6 +800,20 @@ test('Elecard prediction model derives exact intra directions, dual-tree chroma 
   idv.setInt16(16, -1, true); idv.setInt16(18, 0, true); idv.setInt16(20, 2, true); idv.setInt16(22, -4, true);
   idv.setInt8(24, 0); idv.setInt8(25, 0); interBytes[26] = 2; interBytes[27] = 1; interBytes[28] = 255;
   const interFrame = readInterFrame({ ...hevcInterBase, payload: interBytes.buffer });
+  const { predictionCoverage } = await import('../../src/ui/analysis/picture-overlay/prediction-canvas.ts');
+  const options = { plane: 'Y' as const, intraDirections: true, interTools: true, mvL0: false, mvL1: false, intraFrame, interFrame };
+  const rect = { x: 0.5, y: 0, width: 16, height: 8 };
+  for (const rotation of [0, 90, 180, 270]) {
+    const geometry = { rotation, visibleRect: { x: 0, y: 0, width: 16, height: 16 } };
+    assert.equal(predictionCoverage(options, geometry, rect, 1), null);
+    const covered = predictionCoverage(options, geometry, rect, 2)!;
+    assert.equal(covered({ x: 0, y: 0, width: 16, height: 8, mode: 'intra' }), true);
+    assert.equal(covered({ x: 0, y: 0, width: 16, height: 16, mode: 'intra' }), false);
+    assert.equal(covered({ x: 0, y: 0, width: 8, height: 16, mode: 'inter' }), true);
+    assert.equal(covered({ x: 0, y: 0, width: 16, height: 16, mode: 'skip' }), false);
+    const mvOnly = { ...options, intraDirections: false, interTools: false, mvL0: true };
+    assert.equal(predictionCoverage(mvOnly, geometry, rect, 2), null);
+  }
   const pu = interFrame.recordAt({ x: 4, y: 8 })!;
   assert.equal(interVisualCategory('hevc', pu), 'bi');
   const lines = describeInterRecord('hevc', pu);
