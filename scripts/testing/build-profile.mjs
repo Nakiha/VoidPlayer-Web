@@ -2,6 +2,7 @@ import path from 'node:path';
 import ts from 'typescript-ast';
 import { parseSource } from './source-file.mjs';
 
+const sourcePath = id => id.split(/[?#]/, 1)[0];
 const profile = 'src/services/build-profile.ts';
 const fullOnly = new Set([
   'media/indexing/media-index-client', 'media/indexing/index-stream-transport', 'media/indexing/library-index-reference',
@@ -14,11 +15,12 @@ const fullOnly = new Set([
 // Inline the profile binding before the bundler discovers dynamic imports.
 // Cross-module propagation happens too late to prevent emitting separate chunks.
 export function inlineBuildProfile(code, id, root, sites) {
-  if (!id.endsWith('.ts') || !code.includes('build-profile.ts')) return;
-  const file = parseSource(id, code);
+  const filename = sourcePath(id);
+  if (!filename.endsWith('.ts') || !code.includes('build-profile.ts')) return;
+  const file = parseSource(filename, code);
   for (const node of file.statements) {
     if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier)) continue;
-    if (path.resolve(path.dirname(id), node.moduleSpecifier.text) !== path.resolve(root, profile)) continue;
+    if (path.resolve(path.dirname(filename), sourcePath(node.moduleSpecifier.text)) !== path.resolve(root, profile)) continue;
     const clause = node.importClause, bindings = clause?.namedBindings;
     if (!bindings || !ts.isNamedImports(bindings) || clause.name || bindings.elements.length !== 1
       || (bindings.elements[0].propertyName ?? bindings.elements[0].name).text !== 'localOnly') {
@@ -35,7 +37,7 @@ export function checkSitesBundle(bundle, root) {
     if (chunk.type !== 'chunk') continue;
     for (const [id, mod] of Object.entries(chunk.modules)) {
       if (mod.renderedLength === 0) continue;
-      const name = path.relative(root, id.split('?')[0]).replaceAll('\\', '/');
+      const name = path.relative(root, sourcePath(id)).replaceAll('\\', '/');
       if (fullOnly.has(name) || name.startsWith('src/admin/')) forbidden.add(name);
     }
   }

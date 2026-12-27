@@ -17,6 +17,10 @@ test('the selected build profile removes server-only dependencies before emittin
     const output = inlineBuildProfile(code, file, root, sites).code;
     assert.match(output, new RegExp('const local = ' + sites));
     assert.doesNotMatch(output, /build-profile/);
+    for (const query of ['?v=123', '?worker_file&type=module', '?t=1#client']) {
+      assert.equal(inlineBuildProfile(code, file + query, root, sites)?.code, output);
+    }
+    assert.equal(inlineBuildProfile(code, file + '.js?file=shell.ts', root, sites), undefined);
   }
   const chunk = (name, renderedLength = 1) => ({ type: 'chunk', modules: { [path.join(root, name)]: { renderedLength } } });
   const local = chunk('src/ui/annotation-sync.ts');
