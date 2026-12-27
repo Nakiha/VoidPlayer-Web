@@ -70,6 +70,7 @@ await withBrowserFixture({ caseName: 'viewport-interactions', engine,
   assert.equal(page.url(), originalUrl);
   assert.deepEqual(await page.evaluate(() => window.uriHistoryWrites), [], 'pan and zoom never touch browser history');
   await reset();
+  const centered = await page.locator('#image-A').boundingBox();
   await touch('start', [[1, x, y]]);
   await touch('move', [[1, x + 20, y + 30]]);
   await touch('end', []);
@@ -85,6 +86,7 @@ await withBrowserFixture({ caseName: 'viewport-interactions', engine,
   assert.deepEqual([(await view()).offsetX, (await view()).offsetY], [40, 60]);
   await reset();
   const before = await page.locator('#image-A').boundingBox();
+  assert.deepEqual(before, centered, 'reset after a touch pan must restore the painted frame as well as the exported viewport');
   await touch('start', [[1, x - 50, y]]);
   await touch('start', [[1, x - 50, y], [2, x + 50, y]]);
   await touch('move', [[1, x - 80, y + 20], [2, x + 120, y + 20]]);

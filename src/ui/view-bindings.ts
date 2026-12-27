@@ -35,6 +35,13 @@ export function createViewBindings(deps: ViewBindingDeps) {
   const fittedTracks = new Map<Slot, FittedTrack>();
   let primaryFitted: { width: number; height: number } | null = null;
   let gridDirection: GridDirection = 'vertical';
+  let paintedZoom = 1, paintedX = 0, paintedY = 0, paintedSplit = 0.5;
+  // Gestures and the split handle paint directly, without a session render.
+  // An API reset may therefore match the last layout but differ from the screen.
+  function transformChanged() {
+    return paintedZoom !== viewport.zoom || paintedX !== viewport.offsetX || paintedY !== viewport.offsetY
+      || paintedSplit !== viewport.splitPos;
+  }
 
   function imageTransform() {
     const { zoom, offsetX, offsetY } = viewport;
@@ -124,6 +131,10 @@ export function createViewBindings(deps: ViewBindingDeps) {
       grids[slot].update({ width, height, imageWidth: fitted.width, imageHeight: fitted.height, sourceWidth: fitted.sourceWidth, sourceHeight: fitted.sourceHeight, zoom, panX: offsetX, panY: displayOffsetY });
       if (trace) gridMs += performance.now() - beforeGrid;
     }
+    paintedZoom = zoom;
+    paintedX = offsetX;
+    paintedY = offsetY;
+    paintedSplit = viewport.splitPos;
     drawingEditor.viewChanged();
     trace?.commit(begin, presenterMs, gridMs);
     deps.changed?.();
@@ -168,7 +179,7 @@ export function createViewBindings(deps: ViewBindingDeps) {
     applyViewTransform();
   }
 
-  return { fittedTracks, applyViewTransform, syncSplitGeometry, fitAll, zoomAnchor,
+  return { fittedTracks, applyViewTransform, syncSplitGeometry, fitAll, zoomAnchor, transformChanged,
     capturePanBasis: () => primaryFitted && (viewport.offsetX || viewport.offsetY) ? { ...primaryFitted } : undefined,
     restoreViewport(snapshot: ViewportSnapshot, basis?: PanBasis) {
       viewport.apply(snapshot);

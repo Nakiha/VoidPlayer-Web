@@ -368,10 +368,9 @@ ${label}${fallback?tr(msg("player.fallback", "（已回退）")):''} · ${track.
     $('arrangement').dataset.tooltip = viewport.arrangement === 'grid' ? tr(msg("player.arrangeTracksHorizontally", "横向排列轨道")) : tr(msg("shell.arrangeTracksInAGrid", "田字排列轨道"));
   }
   $('divider').hidden = !splitActive;
-  const layout = [loaded, viewport.mode, viewport.arrangement, viewport.pixelSize, viewport.splitPos, viewport.zoom,
-    viewport.offsetX, viewport.offsetY, window.devicePixelRatio, ...state.tracks.map(t =>
+  const layout = [loaded, viewport.mode, viewport.arrangement, viewport.pixelSize, window.devicePixelRatio, ...state.tracks.map(t =>
       `${t.slot}/${t.sourceGen}/${t.visible}/${t.width}/${t.height}`)].join('|');
-  if (layout !== lastLayout) {
+  if (layout !== lastLayout || viewBindings.transformChanged()) {
     lastLayout = layout;
     syncSplitGeometry();
     fitTask.schedule();
