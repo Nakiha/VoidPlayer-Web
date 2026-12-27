@@ -159,6 +159,8 @@ try {
       if(input==='local')await page.locator('#file-A').setInputFiles(path.join(root,file.endsWith('.mov')||file==='mpeg4.mp4'?'fixtures/demux-removal':'fixtures/video',file));
       else await page.evaluate(async file=>{const call=(name,args={})=>window.voidPlayer.tools.find(t=>t.name===name).execute(args),entry=(await call('list_library',{search:file})).entries.find(e=>e.name===file);if(!entry)throw Error('Missing fixture '+file);const result=await call('load_library_item',{id:entry.id,slot:'A'});if(result.error)throw Error(result.error);},file);
       await page.waitForFunction(file=>{const state=window.voidPlayer.getState();return !state.busy&&state.tracks[0]?.name===file&&!!state.tracks[0]?.frame;},file,{timeout:60000});
+      // The initial TS frame can arrive while duration still covers only that frame.
+      await page.waitForFunction(() => window.voidPlayer.getState().tracks[0]?.indexState !== 'building', undefined, { timeout: 60000 });
       const result=await page.evaluate(async({count,input,packetWorker,format,mode})=>{
         const call=(name,args={})=>window.voidPlayer.tools.find(t=>t.name===name).execute(args),first=(await call('get_review_session')).tracks[0],seeks=[];
         // Drain the actual compiled product Worker sequentially. UI stepping
@@ -186,7 +188,13 @@ try {
         return{first,outputs,seeks,tail,afterEnd,selected};
       },{count,input,packetWorker,format,mode});
       assert.deepEqual(errors,[]);assert.equal(result.selected?.demuxBackend,format);assert.ok(result.first.width>0);assert.ok(result.first.height>0);
-      if(input==='library')assert.equal(result.outputs,count);assert.equal(result.tail,result.afterEnd);assert.equal(result.seeks[1],0);assert.equal(result.seeks[3],0);
+      if (input === 'library') assert.equal(result.outputs, count);
+      assert.equal(result.first.indexState, 'complete');
+      assert.ok(result.seeks[0] > 0 && result.tail > result.seeks[0] && result.tail < result.first.durationUs);
+      assert.equal(result.seeks[1], 0);
+      assert.equal(result.seeks[2], result.tail);
+      assert.equal(result.seeks[3], 0);
+      assert.equal(result.tail, result.afterEnd);
       if(mode==='reference')assert.equal(result.first.decoder,'ffmpeg-wasm');
       console.log(JSON.stringify({browser:name,file,mode,input,decoder:result.first.decoder,demuxBackend:result.selected.demuxBackend,outputs:result.outputs,tail:result.tail,seeks:result.seeks,passed:true}));
     }finally{await page.close();}
