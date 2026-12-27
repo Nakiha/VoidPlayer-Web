@@ -16,6 +16,7 @@ type Receipt = { id: string; receivedAt: string; actorId: string | null };
 export class ReportLogs {
   private tail: Promise<unknown> = Promise.resolve();
   private pending = 0;
+  private uploads = new Set<Promise<unknown>>();
   private closed = false;
   private timer?: ReturnType<typeof setInterval>;
   private error: string | null = null;
@@ -24,12 +25,19 @@ export class ReportLogs {
   readonly directory: string | null;
   readonly policy: ReportLogPolicy;
   constructor(directory: string | null, policy: ReportLogPolicy) { this.directory = directory; this.policy = policy; }
-  private run<T>(work: () => Promise<T>): Promise<T> {
-    if (this.closed) return Promise.reject(new AdminError(503, '日志存储正在关闭。'));
-    if (this.pending >= 8) return Promise.reject(new AdminError(429, '日志存储繁忙，请稍后重试。', 'log-storage-busy'));
+  private reserve(upload = false) {
+    if (this.closed) throw new AdminError(503, '日志存储正在关闭。');
+    if (this.pending >= 8 || (upload && this.uploads.size >= 3))
+      throw new AdminError(429, '日志存储繁忙，请稍后重试。', 'log-storage-busy');
     this.pending++;
+  }
+  private async run<T>(work: () => Promise<T>) {
+    this.reserve();
+    try { return await this.commit(work); } finally { this.pending--; }
+  }
+  private commit<T>(work: () => Promise<T>): Promise<T> {
     const result = this.tail.then(async () => { await this.initialize(); return work(); });
-    this.tail = result.catch(error => { if (!(error instanceof AdminError)) this.error = String(error); }).finally(() => { this.pending--; });
+    this.tail = result.catch(error => { if (!(error instanceof AdminError)) this.error = String(error); });
     return result;
   }
   async start() {
@@ -64,34 +72,41 @@ export class ReportLogs {
     this.error = null;
     return { directory: this.directory, ...this.policy, bytes, files, error: this.error };
   }
-  upload(read: () => Promise<Record<string, unknown>>, receipt: Receipt) {
-    return this.run(async () => {
-      if (!this.directory) throw new AdminError(404, 'log upload not enabled');
-      const doc = await read();
+  async upload(read: () => Promise<Record<string, unknown>>, receipt: Receipt) {
+    const directory = this.directory;
+    if (!directory) throw new AdminError(404, 'log upload not enabled');
+    this.reserve(true);
+    // Reserve before reading, but never let a network body hold the filesystem queue.
+    const task = Promise.resolve().then(read).then(doc => {
       if (doc?.schema !== 'voidplayer-web-log' || typeof doc.sessionId !== 'string' || !/^[0-9a-zA-Z-]{1,100}$/.test(doc.sessionId))
         throw new AdminError(400, '不是有效的日志文档');
       const data = JSON.stringify({ ...doc, serverReceipt: receipt });
-      await fs.mkdir(this.directory, { recursive: true, mode: 0o700 });
-      const storage = await this.scan();
-      if (storage.files >= this.policy.maxFiles || storage.bytes + Buffer.byteLength(data) > this.policy.maxBytes)
-        throw new AdminError(507, '上传日志存储已满，请在管理页下载并删除旧报告后重试。', 'log-storage-full');
       const name = `voidplayer-log-${receipt.receivedAt.replace(/[:.]/g, '-')}-${receipt.id}-${doc.sessionId.slice(0, 8)}.json`;
-      const file = path.join(this.directory, name);
-      const temporary = file + '.tmp';
-      const handle = await fs.open(temporary, 'wx', 0o600);
-      try {
-        try { await handle.writeFile(data); await handle.sync(); } finally { await handle.close(); }
-        // UUID names and the directory writer lock make publication exclusive;
-        // check legacy/manual collisions too. Rename works on filesystems without hard links.
-        if (await fs.lstat(file).then(() => true, (error: NodeJS.ErrnoException) => {
-          if (error.code === 'ENOENT') return false;
-          throw error;
-        })) throw new AdminError(409, '日志文件已存在。');
-        await fs.rename(temporary, file);
-      } finally { await fs.rm(temporary, { force: true }); }
-      serverLog.info('report-log-received', { name, bytes: Buffer.byteLength(data), requestId: receipt.id, actorId: receipt.actorId });
-      return { ok: true, name };
+      return this.commit(() => this.publish(directory, name, data, receipt));
     });
+    this.uploads.add(task);
+    try { return await task; } finally { this.uploads.delete(task); this.pending--; }
+  }
+  private async publish(directory: string, name: string, data: string, receipt: Receipt) {
+    await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+    const storage = await this.scan();
+    if (storage.files >= this.policy.maxFiles || storage.bytes + Buffer.byteLength(data) > this.policy.maxBytes)
+      throw new AdminError(507, '上传日志存储已满，请在管理页下载并删除旧报告后重试。', 'log-storage-full');
+    const file = path.join(directory, name);
+    const temporary = file + '.tmp';
+    const handle = await fs.open(temporary, 'wx', 0o600);
+    try {
+      try { await handle.writeFile(data); await handle.sync(); } finally { await handle.close(); }
+      // UUID names and the directory writer lock make publication exclusive;
+      // check legacy/manual collisions too. Rename works on filesystems without hard links.
+      if (await fs.lstat(file).then(() => true, (error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return false;
+        throw error;
+      })) throw new AdminError(409, '日志文件已存在。');
+      await fs.rename(temporary, file);
+    } finally { await fs.rm(temporary, { force: true }); }
+    serverLog.info('report-log-received', { name, bytes: Buffer.byteLength(data), requestId: receipt.id, actorId: receipt.actorId });
+    return { ok: true, name };
   }
   list(before = '', limit = 40, requestedPage?: number): Promise<LogPage> {
     return this.run(async () => {
@@ -143,5 +158,12 @@ export class ReportLogs {
       return { ok: true };
     });
   }
-  async close() { this.closed = true; clearInterval(this.timer); await this.tail; this.unlock?.(); this.unlock = undefined; }
+  async close() {
+    this.closed = true;
+    clearInterval(this.timer);
+    await Promise.allSettled(this.uploads);
+    await this.tail;
+    this.unlock?.();
+    this.unlock = undefined;
+  }
 }

@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { deferred } from '../helpers/deferred.ts';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -187,6 +188,27 @@ test('frame-index HTTP failures finish before the deadline and release request r
         assert.equal(streamed.result.headers.get('retry-after'), null);
         assert.deepEqual(streamed.body.trim().split('\n').map(line => JSON.parse(line).type), ['manifest', 'error']);
       } finally { mocked.mock.restore(); }
+    });
+    await t.test('disconnected GET detaches progress before the shared build finishes', async () => {
+      const pending = deferred<{built: boolean; epoch: number}>(), detached = deferred<void>();
+      const mocked = t.mock.method(library.indexJobs, 'observeBuild', (_input: unknown, options?: { onProgress?: unknown }) => ({
+        buildId: '11111111-1111-4111-8111-111111111111', promise: pending.promise,
+        unsubscribe() { if (options?.onProgress) detached.resolve(); },
+      }));
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const response = await fetch(endpoint, { headers: { accept: 'application/x-ndjson' } });
+        const reader = response.body!.getReader();
+        assert.match(new TextDecoder().decode((await reader.read()).value), /manifest/);
+        await reader.cancel();
+        await Promise.race([detached.promise, new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(Error('the closed HTTP request still owns its observer')), 2000);
+        })]);
+      } finally {
+        clearTimeout(timer);
+        pending.resolve({ built: false, epoch: 0 });
+        mocked.mock.restore();
+      }
     });
     await t.test('disconnected upload releases its slot and timer without a second response', async () => {
       let acquired!: () => void;

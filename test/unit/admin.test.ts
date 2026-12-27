@@ -4,15 +4,26 @@ import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { request } from 'node:http';
+import { IncomingMessage, request } from 'node:http';
+import { Socket } from 'node:net';
 import { loadConfig } from '../../server/config.ts';
 import { MediaLibraryIndex } from '../../server/library.ts';
-import { AdminController } from '../../server/admin.ts';
+import { AdminController, readAdminJson } from '../../server/admin.ts';
 import { createMediaServer } from '../../server/app.ts';
 import { RuntimeLog } from '../../server/logging/runtime.ts';
 import { attachRuntimeLog } from '../../server/logging/logger.ts';
 import { logPolicy } from '../../shared/service/logging.ts';
 import { gunzipSync } from 'node:zlib';
+
+test('an unfinished log upload is torn down at the body deadline', async () => {
+  const req = new IncomingMessage(new Socket());
+  req.headers['content-type'] = 'application/json';
+  req.push(Buffer.from('{'));
+  try {
+    await assert.rejects(readAdminJson(req, 1024, 20), { status: 408 });
+    assert.ok(req.destroyed);
+  } finally { req.destroy(); }
+});
 
 type Fixture = { root: string; media: string; base: string; library: MediaLibraryIndex; admin: AdminController; config: Awaited<ReturnType<typeof loadConfig>>; logs: Record<string,unknown>[] };
 async function fixture(run: (f: Fixture) => Promise<void>, clientAddress?: () => string) {

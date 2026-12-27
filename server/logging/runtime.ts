@@ -37,6 +37,7 @@ export class RuntimeLog {
   private rescan = false;
   private io: Promise<unknown> = Promise.resolve();
   private history = new RequestHistory();
+  private historyQueue: Promise<void> = Promise.resolve();
   private queries = 0;
   private exclusive<T>(work: () => Promise<T>) {
     const result = this.io.then(work);
@@ -47,14 +48,28 @@ export class RuntimeLog {
     if (this.closed) return Promise.reject(Error('Runtime log storage is closing'));
     if (this.queries >= 8) return Promise.reject(Error('Runtime log storage is busy'));
     this.queries++;
-    return this.exclusive(async () => {
-      const files = [];
-      for await (const file of logFiles(this.directory, name => owned.test(name) && !name.endsWith('.tmp'))) files.push(file);
-      // If sealing stopped between rename and unlink, index the sealed copy once.
-      const sealed = new Set(files.filter(file => file.name.endsWith('.gz')).map(file => file.name.slice(0, -3)));
-      await this.history.sync(files.filter(file => !sealed.has(file.name)));
-      return this.history.page(page, pageSize);
+    const result = this.historyQueue.then(async () => {
+      for (let attempt = 0; ; attempt++) {
+        // Only take the segment names and committed lengths under the writer lock.
+        const files = await this.exclusive(() => this.snapshot());
+        try {
+          await this.history.sync(files);
+          return this.history.page(page, pageSize);
+        } catch (error) {
+          // The writer can seal or evict a segment between snapshot and open.
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || attempt >= 2) throw error;
+        }
+      }
     }).finally(() => { this.queries--; });
+    this.historyQueue = result.then(() => {}, () => {});
+    return result;
+  }
+  private async snapshot() {
+    const files = [];
+    for await (const file of logFiles(this.directory, name => owned.test(name) && !name.endsWith('.tmp'))) files.push(file);
+    // If sealing stopped between rename and unlink, index the sealed copy once.
+    const sealed = new Set(files.filter(file => file.name.endsWith('.gz')).map(file => file.name.slice(0, -3)));
+    return files.filter(file => !sealed.has(file.name));
   }
   constructor(directory: string, policy: RuntimeLogPolicy) { this.directory = directory; this.policy = policy; }
   async start() {
@@ -186,6 +201,7 @@ export class RuntimeLog {
     return this.closing ??= (async () => {
       this.closed = true; clearInterval(this.timer);
       await this.flush();
+      await this.historyQueue;
       await this.io;
       try { await this.seal(); await this.prune(); } catch (error) { this.fail(error); throw error; }
       finally { try { await this.history.close(); } finally { this.unlock?.(); this.unlock = undefined; } }

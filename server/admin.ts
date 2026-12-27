@@ -27,11 +27,18 @@ import { UserStore } from './users.ts';
 export function adminWriteAllowed(req: IncomingMessage, action = 'admin') {
   return sameOriginAction(req, action);
 }
-export async function readAdminJson(req: IncomingMessage, max = 65536): Promise<unknown> {
+export async function readAdminJson(req: IncomingMessage, max = 65536, timeoutMs?: number): Promise<unknown> {
   if (!String(req.headers['content-type']).startsWith('application/json')) throw new AdminError(415, '请提交 JSON。');
   if (Number(req.headers['content-length']) > max) throw new AdminError(413, '提交内容过大。');
   const chunks: Buffer[] = []; let size = 0;
-  for await (const chunk of req) { size += chunk.length; if (size > max) throw new AdminError(413, '提交内容过大。'); chunks.push(chunk); }
+  const timer = timeoutMs && setTimeout(() => req.destroy(new AdminError(408, '接收请求正文超时。')), timeoutMs);
+  try {
+    for await (const chunk of req) {
+      size += chunk.length;
+      if (size > max) throw new AdminError(413, '提交内容过大。');
+      chunks.push(chunk);
+    }
+  } finally { if (timer) clearTimeout(timer); }
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw new AdminError(400, 'JSON 格式无效。'); }
 }
 async function configText(file: string) { try { return await fs.readFile(file, 'utf8'); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return ''; throw error; } }

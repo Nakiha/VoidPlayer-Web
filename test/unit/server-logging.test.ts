@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { deferred } from '../helpers/deferred.ts';
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
@@ -7,6 +8,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { execFileSync } from 'node:child_process';
 import { RuntimeLog } from '../../server/logging/runtime.ts';
+import { RequestHistory } from '../../server/logging/request-history.ts';
 import { ReportLogs } from '../../server/logging/reports.ts';
 import { attachRuntimeLog, serverLog } from '../../server/logging/logger.ts';
 import { logPolicy } from '../../shared/service/logging.ts';
@@ -19,6 +21,14 @@ const runtimePolicy = { segmentBytes: 65536, maxBytes: 196608, days: 14 };
 const reportPolicy = { maxBytes: 1024, maxFiles: 2, days: 0 };
 const document = () => Promise.resolve({ schema: 'voidplayer-web-log', sessionId: 'logging-test', events: [] });
 const receipt = () => ({ id: randomUUID(), receivedAt: new Date().toISOString(), actorId: 'test' });
+async function withoutUnblocking<T>(task: Promise<T>) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([task, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(Error('another operation is holding the writer')), 2000);
+    })]);
+  } finally { clearTimeout(timer); }
+}
 function segment(at: number, suffix = '.gz') {
   return `runtime-${new Date(at).toISOString().slice(0, 10)}-${at}-${randomUUID()}.jsonl${suffix}`;
 }
@@ -55,6 +65,51 @@ test('request history pages survive rotation and restart and discard expired seg
     assert.equal((await logs.requests(1)).total, 246, 'the disposable index follows retained segments');
     assert.equal((await logs.requests(999)).page, 7);
   } finally { await logs.close(); }
+}));
+
+test('request history cannot block writes and retries a segment sealed during a query', async t => fixture(async directory => {
+  const logs = new RuntimeLog(directory, { ...runtimePolicy, segmentBytes: 512 });
+  await logs.start();
+  const entered = deferred<void>(), gate = deferred<void>();
+  const sync = RequestHistory.prototype.sync;
+  t.mock.method(RequestHistory.prototype, 'sync', async function(this: RequestHistory, files: Parameters<typeof sync>[0]) {
+    entered.resolve();
+    await gate.promise;
+    return sync.call(this, files);
+  });
+  logs.write({ event: 'http-request', requestId: 'first', url: '/video' });
+  const page = logs.requests(1);
+  try {
+    await withoutUnblocking(entered.promise);
+    logs.write({ event: 'http-request', requestId: 'second', url: '/video', payload: 'x'.repeat(500) });
+    await withoutUnblocking(logs.flush());
+    assert.equal(logs.status().pendingBytes, 0);
+    const closing = logs.close();
+    await assert.rejects(logs.requests(1), /closing/);
+    gate.resolve();
+    assert.deepEqual((await page).recentRequests.map(row => row.requestId).sort(), ['first', 'second']);
+    await closing;
+  } finally { gate.resolve(); await Promise.allSettled([page, logs.close()]); }
+}));
+
+test('slow report bodies occupy bounded reader slots, leaving commits free and draining at shutdown', async () => fixture(async directory => {
+  const reports = new ReportLogs(directory, { ...reportPolicy, maxFiles: 8, maxBytes: 10000 });
+  const entered = deferred<void>(), gate = deferred<void>();
+  const blocked = () => reports.upload(async () => { entered.resolve(); await gate.promise; return document(); }, receipt());
+  const uploads = [blocked()];
+  try {
+    await withoutUnblocking(entered.promise);
+    await withoutUnblocking(reports.upload(document, receipt()));
+    assert.equal((await withoutUnblocking(reports.list())).total, 1);
+    uploads.push(blocked(), blocked());
+    await assert.rejects(reports.upload(() => { throw Error('body must not be read'); }, receipt()), { status: 429 });
+    const closing = reports.close();
+    await assert.rejects(reports.upload(document, receipt()), { status: 503 });
+    gate.resolve();
+    await closing;
+    assert.equal((await fs.readdir(directory)).filter(file => file.endsWith('.json')).length, 4);
+    await Promise.all(uploads);
+  } finally { gate.resolve(); await Promise.allSettled(uploads); await reports.close(); }
 }));
 
 test('report page jumps clamp after deletion and preserve cursor pagination', async () => fixture(async directory => {
