@@ -110,7 +110,9 @@ await withBrowserFixture({ caseName: 'menu', engine: name, pageOptions: { viewpo
   await page.locator('#zoom-select').click(); await page.locator('#zoom-select-menu [data-value="1"]').click();
   assert.equal(await page.evaluate(()=>window.voidPlayer.getViewport().zoom),1,'icon presets still reset zoom and pan');
   assert.equal(await page.locator('#more-actions').count(),0);
-  await page.locator('#settings-open').click();assert.equal(await page.locator('#settings').evaluate(e=>e.open),true);await page.keyboard.press('Escape');
+  await page.locator('#settings-open').click();
+  await page.locator('#settings[open]').waitFor({ state: 'visible' });
+  await page.keyboard.press('Escape');
   await phase('settings-dismiss', () => waitForDialogClosed(page));
   await openEditor(); await page.locator('[data-drawing-tool=rect]').click();
   assert.equal(await page.locator('#annotation-toolbar').evaluate(e=>getComputedStyle(e).padding),'4px','compact wrapper preserves button targets');
