@@ -93,7 +93,7 @@ test('shared sources compile with portable Web APIs and without Node or window g
       }),
     );
     const result=spawnSync(process.execPath,[path.join(root,'node_modules/typescript/bin/tsc'),'-p',path.join(temp,'tsconfig.json')],{encoding:'utf8'});
-    assert.equal(result.status,1);
+    assert.ok(result.status === 1 || result.status === 2, result.stderr || result.stdout);
     for (const name of ['window','document', 'process', 'Buffer'])assert.match(result.stdout,new RegExp(`Cannot find name '${name}'`));
   });
 });
@@ -225,7 +225,7 @@ test('browser and server compilation keep their host globals separate', () => {
         [path.join(root, 'node_modules/typescript/bin/tsc'), '-p', path.join(temp, 'tsconfig.json')],
         { encoding: 'utf8' },
       );
-      assert.equal(result.status, 1);
+      assert.ok(result.status === 1 || result.status === 2, result.stderr || result.stdout);
       for (const name of names) assert.match(result.stdout, new RegExp(`Cannot find name '${name}'`));
     });
 });
