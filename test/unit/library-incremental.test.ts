@@ -7,6 +7,8 @@ import { MediaLibraryIndex } from '../../server/library.ts';
 import { DirectoryChanges, DirectoryWatchHints } from '../../server/library-watch.ts';
 import { LibraryScanScheduler } from '../../server/library-scheduler.ts';
 import { LibraryStore, normalizeRoots } from '../../server/library-store.ts';
+import { LibraryRelocations } from '../../server/library-relocations.ts';
+import { fileVersion } from '../../server/file-stat.ts';
 import { openIndexDatabase } from '../../server/sqlite.ts';
 
 async function fixture(run: (root: string, media: string) => Promise<void>) {
@@ -22,6 +24,43 @@ async function until(check: () => boolean, description: string) {
     await new Promise(r => setTimeout(r, 20));
   }
 }
+
+test('relocations only replace a destination and publish its proof while the original row still matches', async () => fixture(async (_root, media) => {
+  const store = new LibraryStore(), rootId = 'archive', roots = [{ id: rootId, path: media }];
+  try {
+    store.configure(normalizeRoots(roots));
+    const source = { rootId, kind: 'file' as const, path: 'original.mp4', version: 'display' };
+    const destination = { rootId, path: 'new.mp4' }, name = path.join(media, destination.path);
+    await fs.writeFile(name, 'relocated');
+    const version = fileVersion(await fs.lstat(name));
+    const mutation = {
+      results: [{ source, destination, ok: true }], scopes: [],
+      relocatedFiles: [{ source, destination, sourceVersion: 'physical', version }],
+    };
+    store.db.exec(`INSERT INTO media(id,root_id,path,parent,size,modified,version,fingerprint,state,generation,observed_at) VALUES
+      ('original','archive','original.mp4','',9,0,'display','physical','ready',1,0),
+      ('superseded','archive','new.mp4','',9,0,'old','old','missing',1,0)`);
+    for (const change of ["fingerprint='replaced'", "state='pending'", "path='external.mp4'", undefined]) {
+      const relocations = new LibraryRelocations(store.db, [{ canonical: source, destination }]);
+      try {
+        if (change) store.db.exec("UPDATE media SET " + change + " WHERE id='original'");
+        await relocations.approve(mutation, roots);
+        const proof = relocations.find(rootId, destination.path, version);
+        if (change) {
+          assert.equal(store.find('superseded')?.version, 'old', change);
+          assert.equal(!!proof, false, change);
+          store.db.exec("UPDATE media SET fingerprint='physical',state='ready',path='original.mp4' WHERE id='original'");
+        } else {
+          assert.equal(!!store.find('superseded'), false);
+          assert.equal(store.find('original')?.path, destination.path);
+          assert.equal(store.find('original')?.fingerprint, version);
+          assert.equal(proof?.id, 'original');
+          assert.equal(proof?.version, 'display');
+        }
+      } finally { relocations.dispose(); }
+    }
+  } finally { store.close(); }
+}));
 
 test('directory hints collapse ancestors and cap a burst without losing an affected root', () => {
   const changes = new DirectoryChanges();
