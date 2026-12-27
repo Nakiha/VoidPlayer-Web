@@ -6,6 +6,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { finished } from 'node:stream/promises';
 
+import { retryBusyFile } from '../server/file-access.ts';
 import { browserEntries } from './testing/manifest.mjs';
 import { writeExecutionSummary } from './testing/execution-summary.mjs';
 
@@ -130,7 +131,7 @@ export async function runBrowserRegressions(entries, {
     const target = path.join(directory, 'results.json');
     saving = saving.then(async () => {
       await writeFile(target + '.tmp', JSON.stringify(snapshot, null, 2) + '\n');
-      await rename(target + '.tmp', target);
+      await retryBusyFile(() => rename(target + '.tmp', target));
     });
     return saving;
   };

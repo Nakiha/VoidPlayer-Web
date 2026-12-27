@@ -191,13 +191,18 @@ const silent = { write() {} };
 test('failed timeline still runs every later HLG/annotation engine and fails the aggregate', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'vp-browser-suite-'));
   try {
-    const entries = browserRegressionSuites.uncovered.map(entry => ({ ...entry, args: ['-e', `console.log(${JSON.stringify(entry.name)}); process.exit(${entry.name === 'check-timeline-browser-chromium' ? 7 : 0})`] }));
+    const failure = 'browser-timeline-chromium';
+    const entries = browserRegressionSuites.uncovered.map(entry => ({
+      ...entry, args: ['-e', `console.log(${JSON.stringify(entry.name)}); process.exit(${entry.id === failure ? 7 : 0})`],
+    }));
+    const names = new Map(entries.map(entry => [entry.id, entry.name]));
     const result = await runBrowserRegressions(entries, { directory, output: silent });
     assert.equal(result.passed, false);
     assert.equal(result.results.length, entries.length);
-    assert.equal(result.results.find(row => row.name === 'check-timeline-browser-chromium').exitCode, 7);
-    for (const script of ['check-annotation-browser', 'check-annotation-rendering', 'check-hlg-browser']) for (const engine of ['chromium', 'webkit']) {
-      const row = result.results.find(row => row.name === `${script}-${engine}`);
+    assert.equal(result.results.find(row => row.name === names.get(failure)).exitCode, 7);
+    for (const id of ['browser-annotation', 'browser-annotation-rendering', 'browser-hlg']) for (const engine of ['chromium', 'webkit']) {
+      const row = result.results.find(row => row.name === names.get(`${id}-${engine}`));
+      assert.ok(row, `missing result for ${id}-${engine}`);
       assert.equal(row.status, 'passed');
       assert.match(await readFile(row.logPath, 'utf8'), new RegExp(row.name));
     }
