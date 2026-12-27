@@ -7,8 +7,9 @@ import type { ContainerHeader, NaluRecord } from '../../media/codecs/configurati
 export { readContainerHeader, readNalus, type ContainerHeader, type NaluRecord } from '../../media/codecs/configuration-nalus.ts';
 import type { AnalysisAxis } from '../metadata/types.ts';
 import type { AnalysisResult, SourcePictureKey } from './contract.ts';
-import { computeStreamingQuality } from './quality.ts';
-import type { BlockTemporalHint, PictureQualitySummary, QualityFactors } from './quality.ts';
+import { DiagramHistory, diagramTime } from './diagram-history.ts';
+export { diagramTime };
+import type { PictureQualitySummary, QualityFactors } from './quality.ts';
 export interface PictureReferences {
   kind: 'active-lists'; state: 'ready' | 'unsupported'; poc: number;
   frameType: 'I' | 'P' | 'B'; edges: { au: number; list: 0 | 1 }[];
@@ -27,76 +28,7 @@ export type DiagramPicture = Pick<AnalysisResult, 'picture' | 'sourcePtsUs' | 's
 };
 export interface ReferenceLayer { level: number; source: 'temporal-id' | 'inferred'; provisional?: boolean }
 
-/** This is a display hierarchy, not proof of block-level prediction or SVC.
- * Use signaled VCL temporal IDs when the configuration actually has sublayers.
- * Encoders may mark every picture T0 despite hierarchical B references; that
- * single temporal sublayer does not describe the reference display hierarchy.
- * Otherwise keep each interval between consecutive anchors independent of
- * older active-list candidates. Past-only B pictures can serve as anchors.
- * Work from retained source records, not the viewport, so zoom cannot change levels. */
-export function referenceLayers(pictures: readonly DiagramPicture[]): Map<number, ReferenceLayer> {
-  const ready = pictures.filter(p => p.references?.state === 'ready');
-  const temporalIds = new Map<number, number>();
-  const layeredConfigurations = new Set<number>();
-  for (const p of ready) {
-    const vcl = p.nalus.filter(n => p.codec === 'hevc' ? n.type <= 31 : p.codec === 'vvc' && n.type <= 11);
-    if (!vcl.length || !vcl.every(n => n.temporalId === vcl[0].temporalId)) continue;
-    const id = vcl[0].temporalId;
-    temporalIds.set(p.picture.au, id);
-    if (id > 0) layeredConfigurations.add(p.picture.configuration);
-  }
-  const byAu = new Map(ready.map(p => [p.picture.au, p]));
-  const anchors = new Map<number, DiagramPicture[]>();
-  const anchorAus = new Set<number>();
-  for (const p of ready) {
-    const { frameType, edges } = p.references!;
-    if (frameType === 'B') {
-      // GPB-style anchors have both active lists but reference only earlier
-      // display pictures. Resolve every edge before trusting that direction.
-      if (!edges.some(edge => edge.list === 0) || !edges.some(edge => edge.list === 1)) continue;
-      if (!edges.every(edge => {
-        const ref = byAu.get(edge.au);
-        return ref?.picture.configuration === p.picture.configuration && ref.sourcePtsUs < p.sourcePtsUs;
-      })) continue;
-    }
-    const group = anchors.get(p.picture.configuration) ?? [];
-    group.push(p); anchors.set(p.picture.configuration, group);
-    anchorAus.add(p.picture.au);
-  }
-  for (const group of anchors.values()) group.sort((a, b) => a.sourcePtsUs - b.sourcePtsUs || a.picture.au - b.picture.au);
-  const intervals = new Map<number, { key: string; complete: boolean }>();
-  for (const p of ready) {
-    const group = anchors.get(p.picture.configuration) ?? [];
-    let lo = 0, hi = group.length;
-    while (lo < hi) { const mid = (lo + hi) >>> 1; if (group[mid].sourcePtsUs <= p.sourcePtsUs) lo = mid + 1; else hi = mid; }
-    const left = group[lo - 1], right = group[lo];
-    intervals.set(p.picture.au, {
-      key: `${p.picture.configuration}:${left?.picture.au ?? '-'}:${right?.picture.au ?? '-'}`,
-      complete: !!left && !!right && left.sourcePtsUs < p.sourcePtsUs,
-    });
-  }
-  const output = new Map<number, ReferenceLayer>();
-  for (const p of [...ready].sort((a, b) => a.picture.au - b.picture.au)) {
-    const temporalId = temporalIds.get(p.picture.au);
-    if (temporalId !== undefined && layeredConfigurations.has(p.picture.configuration)) {
-      output.set(p.picture.au, { level: temporalId, source: 'temporal-id' });
-      continue;
-    }
-    if (anchorAus.has(p.picture.au)) { output.set(p.picture.au, { level: 0, source: 'inferred' }); continue; }
-    const interval = intervals.get(p.picture.au)!;
-    let level = 1, provisional = !interval.complete;
-    for (const edge of p.references!.edges) {
-      const ref = byAu.get(edge.au), parent = output.get(edge.au);
-      if (!ref) { provisional = true; continue; }
-      if (interval.complete && !anchorAus.has(edge.au) && intervals.get(edge.au)?.key === interval.key) {
-        if (parent) { level = Math.max(level, parent.level + 1); provisional ||= !!parent.provisional; }
-        else provisional = true;
-      }
-    }
-    output.set(p.picture.au, { level, source: 'inferred', ...(provisional ? { provisional: true } : {}) });
-  }
-  return output;
-}
+export { referenceLayers } from './reference-layers.ts';
 export {validateContainerHeader,validateDiagram} from './diagram-validation.ts';
 export interface DiagramBucket {
   startUs: number; endUs: number; pictures: number; naluBytes: number[]; naluCounts: number[];
@@ -109,15 +41,14 @@ export interface DiagramBucket {
   maxPictureBytes: number; frames: { I: number; P: number; B: number }; references: number;
 }
 interface DiagramAxisSummary {
-  width: number; count: number; seen: Uint8Array; qpSeen: Uint8Array; qualitySeen: Uint8Array; bins: Map<number, DiagramBucket>;
+  width: number; count: number; types: Set<number>; seen: Uint8Array; qpSeen: Uint8Array; qualitySeen: Uint8Array; bins: Map<number, DiagramBucket>;
   min: number; max: number;
 }
 interface DiagramSummary {
   codec: AnalysisResult['codec']; axes: Record<AnalysisAxis, DiagramAxisSummary>;
   containerHeaders: Map<number, ContainerHeader>;
 }
-const emptyAxisSummary = (): DiagramAxisSummary => ({ width: 1000, count: 0, seen: new Uint8Array(250001), qpSeen: new Uint8Array(250001), qualitySeen: new Uint8Array(250001), bins: new Map(), min: Infinity, max: -Infinity });
-export const diagramTime = (picture: DiagramPicture, axis: AnalysisAxis): number | null => axis === 'pts' ? picture.sourcePtsUs : picture.sourceDtsUs ?? picture.derivedDtsUs ?? null;
+const emptyAxisSummary = (): DiagramAxisSummary => ({ width: 1000, count: 0, types: new Set(), seen: new Uint8Array(250001), qpSeen: new Uint8Array(250001), qualitySeen: new Uint8Array(250001), bins: new Map(), min: Infinity, max: -Infinity });
 const emptyBucket = (startUs: number, endUs: number): DiagramBucket => ({ startUs, endUs, pictures: 0,
   naluBytes: Array(64).fill(0), naluCounts: Array(64).fill(0), qpSum: 0, qpCount: 0,
   qualitySum: 0, qualityCount: 0, qualityMin: undefined, qualityUnsupported: 0,
@@ -158,35 +89,20 @@ export class DiagramStore {
   private summaries = new Map<string, DiagramSummary>();
   revision = 0;
   private bounds = new Map<string, { min: number; max: number }>();
-  private layersDirty = new Set<string>();
-  private qualityTemporals = new Map<string, Map<number, BlockTemporalHint>>();
-  private ensureLayers(source: string) {
-    if (!this.layersDirty.has(source)) return;
+  private histories = new Map<string, DiagramHistory>();
+  private history(source: string) {
+    let history = this.histories.get(source);
     const entries = this.sources.get(source);
-    if (entries) {
-      const values = [...entries.values()].map(entry => entry.value);
-      const layers = referenceLayers(values);
-      for (const [au, entry] of entries) entry.value.referenceLayer = layers.get(au);
-      const { byAu } = computeStreamingQuality(values);
-      const hints = new Map<number, BlockTemporalHint>();
-      for (const [au, entry] of entries) {
-        const sq = byAu.get(au);
-        entry.value.streamingQuality = sq ? {
-          score: sq.streamingScore, mos: sq.streamingMos,
-          temporalDrop: sq.temporalDrop, temporalPenalty: sq.temporalPenalty,
-          pumping: sq.pumping, pumpingAreaRatio: sq.pumpingAreaRatio,
-        } : undefined;
-        if (sq?.temporalHint) hints.set(au, sq.temporalHint);
-      }
-      this.qualityTemporals.set(source, hints);
-    } else {
-      this.qualityTemporals.delete(source);
+    if (!history && entries) {
+      history = new DiagramHistory(Array.from(entries.values(), entry => entry.value));
+      this.histories.set(source, history);
     }
-    this.layersDirty.delete(source);
+    return history;
   }
-  qualityTemporalAt(source: string, au: number): BlockTemporalHint | null {
-    this.ensureLayers(source);
-    return this.qualityTemporals.get(source)?.get(au) ?? null;
+  qualityTemporalAt(source: string, au: number) {
+    const history = this.history(source);
+    history?.derive();
+    return history?.hints.get(au) ?? null;
   }
   summaryAt(source:string,au:number) { const value=this.sources.get(source)?.get(au)?.value; if(value?.product!=='summary')return null;const {qpMean,referenceLayer,streamingQuality,...summary}=value;return structuredClone(summary) as AnalysisSummary; }
   getSummary(picture: SourcePictureKey, buildId: string, indexIdentity: ProductIndexIdentity | null) {
@@ -203,10 +119,20 @@ export class DiagramStore {
     const identity = JSON.stringify([result.buildId,result.recipe,result.analyzerVersion,result.indexIdentity,result.picture.stream,result.productSchema,result.encoding]);
     const oldIdentity = this.identities.get(sourceKey);
     if (oldIdentity && oldIdentity !== identity) {
+      this.revision++;
       for (const entry of this.sources.get(sourceKey)?.values() ?? []) { this.bytes -= entry.bytes; this.fifo.delete(entry.id); }
-      this.sources.delete(sourceKey); this.summaries.delete(sourceKey); this.bounds.delete(sourceKey); this.layersDirty.delete(sourceKey); this.qualityTemporals.delete(sourceKey);
+      this.sources.delete(sourceKey); this.summaries.delete(sourceKey); this.bounds.delete(sourceKey); this.histories.delete(sourceKey);
     }
-    if(!this.identities.has(sourceKey) && this.identities.size>=8){const oldSource=this.identities.keys().next().value!;for(const entry of this.sources.get(oldSource)?.values() ?? []){this.bytes-=entry.bytes;this.fifo.delete(entry.id);}this.sources.delete(oldSource);this.summaries.delete(oldSource);this.bounds.delete(oldSource);this.layersDirty.delete(oldSource);this.qualityTemporals.delete(oldSource);this.identities.delete(oldSource);}
+    if (!oldIdentity && this.identities.size >= 8) {
+      const oldest = this.identities.keys().next().value!;
+      for (const entry of this.sources.get(oldest)?.values() ?? []) { this.bytes -= entry.bytes; this.fifo.delete(entry.id); }
+      this.sources.delete(oldest);
+      this.summaries.delete(oldest);
+      this.bounds.delete(oldest);
+      this.histories.delete(oldest);
+      this.identities.delete(oldest);
+      this.revision++;
+    }
     this.identities.set(sourceKey,identity);
     if (!result.nalus) return;
     validateDiagram(result as DiagramPicture);
@@ -224,13 +150,14 @@ export class DiagramStore {
     while (this.bytes + bytes > this.maxBytes && this.fifo.size) {
       const [key, old] = this.fifo.entries().next().value!;
       this.sources.get(old.source)?.delete(old.au); this.bounds.delete(old.source); this.fifo.delete(key); this.bytes -= old.bytes;
-      this.layersDirty.add(old.source);
-      if (!this.sources.get(old.source)?.size) { this.sources.delete(old.source); this.layersDirty.delete(old.source); this.qualityTemporals.delete(old.source); }
+      this.histories.delete(old.source);
+      if (!this.sources.get(old.source)?.size) { this.sources.delete(old.source); }
     }
     entries = this.sources.get(source) ?? new Map(); this.sources.set(source, entries);
     const bounds = this.bounds.get(source); if (bounds) { bounds.min = Math.min(bounds.min, au); bounds.max = Math.max(bounds.max, au); }
     entries.set(au, { value, bytes, id }); this.fifo.set(id, { source, au, bytes }); this.bytes += bytes; this.revision++;
-    this.layersDirty.add(source);
+    if (previous) this.histories.delete(source);
+    else this.histories.get(source)?.append(value);
   }
   private summarize(value: DiagramPicture) {
     const source = value.picture.sourceVersion, au = value.picture.au;
@@ -277,7 +204,7 @@ export class DiagramStore {
       bucket.qualityUnsupported = (bucket.qualityUnsupported ?? 0) + 1;
     }
     let bytes = 0;
-    for (const n of value.nalus) { bucket.naluBytes[n.type] += n.size; bucket.naluCounts[n.type]++; bytes += n.size; }
+    for (const n of value.nalus) { summary.types.add(n.type); bucket.naluBytes[n.type] += n.size; bucket.naluCounts[n.type]++; bytes += n.size; }
     bucket.maxPictureBytes = Math.max(bucket.maxPictureBytes, bytes);
     if (value.references?.state === 'ready') { bucket.frames[value.references.frameType]++; bucket.references += value.references.edges.length; }
     while (summary.bins.size > 1024) {
@@ -308,36 +235,34 @@ export class DiagramStore {
     }
   }
   queryChart(source: string, startUs: number, endUs: number, pixelWidth = 512, axis: AnalysisAxis = 'pts') {
-    this.ensureLayers(source);
     const sourceSummary = this.summaries.get(source), summary = sourceSummary?.axes[axis];
     const base = { revision: this.revision, count: summary?.count ?? 0, codec: sourceSummary?.codec ?? null,
       containerHeaders: [...(sourceSummary?.containerHeaders ?? [])].sort(([a], [b]) => a - b).map(([configuration, header]) => ({ configuration, ...structuredClone(header) })),
       types: [] as number[], pictures: [] as DiagramPicture[], buckets: [] as DiagramBucket[], aggregated: false, detailMissing: false };
     if (!summary) return base;
     const bins = [...summary.bins.values()].filter(b => b.endUs > startUs && b.startUs < endUs);
-    const types = new Set<number>();
-    for (const bin of summary.bins.values()) for (let i = 0; i < 64; i++) if (bin.naluCounts[i]) types.add(i);
-    base.types = [...types].sort((a, b) => a - b);
+    base.types = [...summary.types].sort((a, b) => a - b);
     const count = bins.reduce((sum, b) => sum + b.pictures, 0);
     // Read only the viewport, but verify full intersecting-bin coverage before
     // trusting the raw cache. This also lets sub-bin zoom resolve recent frames
     // after the whole-film summary has coarsened for a long source.
+    const history = count ? this.history(source) : undefined;
     if (count > 0) {
       const first = Math.min(...bins.map(b => b.startUs)), last = Math.max(...bins.map(b => b.endUs));
       const coverage = new Map<number, number>(); let bytes = 0, rawCount = 0;
-      for (const entry of this.sources.get(source)?.values() ?? []) {
-        const time = diagramTime(entry.value, axis);
-        if (time == null || time < first || time >= last) continue;
+      const entries = this.sources.get(source);
+      for (const picture of history?.range(axis, first, last) ?? []) {
+        const time = diagramTime(picture, axis)!;
         const key = Math.floor(time / summary.width); coverage.set(key, (coverage.get(key) ?? 0) + 1);
         if (time >= startUs && time < endUs) {
-          rawCount++; bytes += entry.bytes;
-          if (rawCount <= 256 && bytes <= 2 * 1024 * 1024) base.pictures.push(diagramProjection(entry.value));
+          rawCount++; bytes += entries!.get(picture.picture.au)!.bytes;
+          if (rawCount <= 256 && bytes <= 2 * 1024 * 1024) base.pictures.push(picture);
         }
       }
       const complete = bins.every(b => coverage.get(Math.floor(b.startUs / summary.width)) === b.pictures);
       if (complete && rawCount <= 256 && bytes <= 2 * 1024 * 1024) {
-        this.ensureLayers(source);
-        base.pictures.sort((a, b) => diagramTime(a, axis)! - diagramTime(b, axis)! || a.picture.au - b.picture.au);
+        history?.derive();
+        base.pictures = base.pictures.map(diagramProjection);
         return structuredClone(base);
       }
       base.detailMissing = !complete;
@@ -356,13 +281,13 @@ export class DiagramStore {
       mergeBucket(merged, bin);
     }
     if (count > 0 && !base.detailMissing) {
-      const entries = this.sources.get(source);
-      if (entries) {
-        for (const entry of entries.values()) {
-          const sq = entry.value.streamingQuality;
+      if (history && output.size) {
+        history.derive();
+        const start = Math.min(...output.keys()) * width, end = (Math.max(...output.keys()) + 1) * width;
+        for (const picture of history.range(axis, start, end)) {
+          const sq = picture.streamingQuality;
           if (!sq) continue;
-          const time = diagramTime(entry.value, axis);
-          if (time == null) continue;
+          const time = diagramTime(picture, axis)!;
           const bucket = output.get(Math.floor(time / width));
           if (!bucket) continue;
           bucket.streamingQualitySum = (bucket.streamingQualitySum ?? 0) + sq.score;
@@ -381,7 +306,7 @@ export class DiagramStore {
     return summary?.count ? { start: summary.min, end: summary.max + 1 } : null;
   }
   query(source: string, anchorAu: number | null, sourcePtsUs: number, startAu?: number, limit = 128) {
-    this.ensureLayers(source);
+    this.history(source)?.derive();
     const entries = this.sources.get(source);
     if (!entries?.size) return { revision: this.revision, count: 0, startAu: 0, endAu: 0, pictures: [] as DiagramPicture[], anchor: null as DiagramPicture | null };
     // Seek lookup is linear only on explicit navigation/current-picture change.
@@ -397,7 +322,7 @@ export class DiagramStore {
     for (let au = start; au < start + Math.max(1, Math.min(256, limit)); au++) { const entry = entries.get(au); if (entry) { if (pictures.length && queryBytes + entry.bytes > 2 * 1024 * 1024) break; queryBytes += entry.bytes; pictures.push(diagramProjection(entry.value)); } }
     return structuredClone({ revision: this.revision, count: entries.size, startAu: min, endAu: max + 1, pictures, anchor: anchor ? diagramProjection(anchor) : null });
   }
-  clear() { this.identities.clear(); this.summaries.clear(); this.sources.clear(); this.bounds.clear(); this.layersDirty.clear(); this.qualityTemporals.clear(); this.fifo.clear(); this.bytes = 0; this.revision++; }
+  clear() { this.identities.clear(); this.summaries.clear(); this.sources.clear(); this.bounds.clear(); this.histories.clear(); this.fifo.clear(); this.bytes = 0; this.revision++; }
 }
 const names: Record<string, Record<number, string>> = {
   h264: { 1: 'SLICE', 5: 'IDR', 6: 'SEI', 7: 'SPS', 8: 'PPS', 9: 'AUD', 10: 'EOS', 11: 'EOB', 12: 'FILLER' },

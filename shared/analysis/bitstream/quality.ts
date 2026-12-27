@@ -829,6 +829,11 @@ export interface TemporalPictureMeta {
   bitDepth?: number;
 }
 
+export interface TemporalScorer {
+  push: StreamingQualityAccumulator['push'];
+  checkpoint(): TemporalScorer;
+}
+
 /**
  * Incremental continuous PTS-ordered temporal quality & breathing/pumping processor.
  * Tracks hierarchy-aware B-frame bias (suppressing normal Hierarchical-B sawtooth)
@@ -836,6 +841,22 @@ export interface TemporalPictureMeta {
  * and local static-background breathing while rejecting hard scene cuts.
  */
 export class StreamingQualityAccumulator {
+  /** Only a timeline needs rollback. A checkpoint copies the bounded tile and
+   * reference state, never the film-length score lists required for summaries. */
+  static timeline() {
+    const acc = new StreamingQualityAccumulator();
+    acc.timelineOnly = true;
+    return acc.scorer();
+  }
+  private timelineOnly = false;
+  private scorer(): TemporalScorer {
+    return {
+      push: this.push.bind(this),
+      checkpoint: () => Object.assign(new StreamingQualityAccumulator(),
+        structuredClone(this)).scorer(),
+    };
+  }
+
   private frameIndex = 0;
   private prevDetrendedScore: number | null = null;
   private anchorEma: number | null = null;
@@ -1232,8 +1253,7 @@ export class StreamingQualityAccumulator {
     this.prevDetrendedScore = firstNonIAnchor ? score : detrendedScore;
 
     this.scored++;
-    this.spatialScores.push(score);
-    this.streamingScores.push(streamingScore);
+    if (!this.timelineOnly) { this.spatialScores.push(score); this.streamingScores.push(streamingScore); }
     this.sumSpatial += score;
     this.sumStreaming += streamingScore;
     if (score < this.minSpatial) this.minSpatial = score;

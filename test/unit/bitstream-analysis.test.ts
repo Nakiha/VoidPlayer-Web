@@ -1332,6 +1332,29 @@ test('streaming NR subjective quality captures QP, blocking cliffs, bit starvati
   assert.ok(storedSummary && !('streamingQuality' in storedSummary));
   assert.deepEqual(storedSummary?.quality, lowQ);
 
+  // Observe work directly: appending N pictures must not read all previous
+  // quality grids, even when the caller asks for an update after every frame.
+  const { DiagramHistory } = await import('../../shared/analysis/bitstream/diagram-history.ts');
+  const history = new DiagramHistory([]);
+  let reads = 0;
+  const incremental = Array.from({ length: 96 }, (_, au) => ({
+    ...frames[0], picture: { ...frames[0].picture, au }, sourcePtsUs: au * 40_000,
+    get quality() { reads++; return au % 5 === 0 ? lowQ : highQ; },
+  }));
+  for (const p of incremental) { history.append(p); history.derive(); }
+  assert.equal(reads, incremental.length);
+  const shuffled = new DiagramHistory([]);
+  for (let i = 0; i < incremental.length; i += 4) {
+    for (const offset of [0, 3, 1, 2]) { shuffled.append({ ...incremental[i + offset] }); shuffled.derive(); }
+  }
+  const reference = computeStreamingQuality(incremental);
+  for (const p of shuffled.range('pts', 0, Infinity)) {
+    const expected = reference.byAu.get(p.picture.au)!;
+    assert.equal(p.streamingQuality?.score, expected.streamingScore);
+    assert.equal(p.streamingQuality?.pumping, expected.pumping);
+    assert.deepEqual(shuffled.hints.get(p.picture.au), expected.temporalHint);
+  }
+
   const evicted = new DiagramStore(3000);
   for (const frame of frames) evicted.putSummary(summaryOf(frame));
   const coarse = evicted.queryChart(cliffFrame.picture.sourceVersion, 0, 300000, 400, 'pts');
