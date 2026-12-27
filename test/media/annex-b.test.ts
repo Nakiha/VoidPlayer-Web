@@ -38,8 +38,13 @@ for (const [codec, name, sampleFps] of samples) test(`Annex-B ${codec} seeks to 
     const opened = await engine.open(pathToFileURL(resolve(core, 'voidplayer-core.js')).href,
       new Uint8Array(await readFile(resolve(core, 'voidplayer-core.wasm'))), false);
     assert.equal(opened.codec, codec);
+    // The original HLG sample and CI transcode can carry different nominal
+    // rates. Some encoders preserve MP4 gaps (2–3 ticks), which disappear
+    // when extracting Annex B. Infer a regular tick from independent PTS.
+    const timestamps = [...fixture.timestamps].sort((a, b) => a - b);
+    const steps = timestamps.slice(1).map((time, i) => time - timestamps[i]).sort((a, b) => a - b);
     const fps = codec === 'hevc' && opened.annexBFrameRate?.source === 'bitstream'
-      ? Math.round((count - 1) / (Math.max(...fixture.timestamps) - Math.min(...fixture.timestamps))) : sampleFps;
+      ? Math.round(1 / steps[Math.floor(steps.length / 2)]) : sampleFps;
     const actualFps = opened.annexBFrameRate!.fps;
     assert.ok(Math.abs(actualFps - fps) < 0.001, `expected nominal cadence near ${fps}, got ${actualFps}`);
     assert.equal(opened.durationUs, Math.round(count * 1e6 / actualFps));
