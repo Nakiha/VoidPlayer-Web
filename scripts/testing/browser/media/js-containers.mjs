@@ -1,3 +1,4 @@
+import { waitForAsyncCondition } from '../../browser-contracts.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import {writeFile} from 'node:fs/promises';
@@ -99,7 +100,7 @@ await withBrowserFixture({caseName:'js-containers',engine,timeoutMs:600000,roots
   try{if(db.objectStoreNames.contains('thumbs'))await new Promise((resolve,reject)=>{const tx=db.transaction(['thumbs','lru'],'readwrite');tx.objectStore('thumbs').clear();tx.objectStore('lru').clear();tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);});}finally{db.close();}
  });
  const thumbnailPersisted=async()=>{
-  await page.waitForFunction(async()=>{
+  await waitForAsyncCondition(page, async()=>{
    const db=await new Promise((resolve,reject)=>{const request=indexedDB.open('voidplayer-thumbnails');request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
    try{if(!db.objectStoreNames.contains('thumbs'))return false;return await new Promise((resolve,reject)=>{const request=db.transaction('thumbs').objectStore('thumbs').getAll();request.onsuccess=()=>resolve(request.result.some(row=>row.sourcePtsUs===0&&row.width>0&&row.height>0&&row.bytes instanceof ArrayBuffer&&row.bytes.byteLength>2&&new Uint8Array(row.bytes)[0]===255&&new Uint8Array(row.bytes)[1]===216));request.onerror=()=>reject(request.error);});}finally{db.close();}
   });

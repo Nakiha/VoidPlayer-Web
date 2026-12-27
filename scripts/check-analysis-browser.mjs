@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import path from 'node:path';
-import { settleAppearance } from './testing/browser-contracts.mjs';
+import { waitForAsyncCondition, settleAppearance } from './testing/browser-contracts.mjs';
 import { snapshotBuild } from './testing/build.mjs';
 import { chromium, webkit } from './testing/browser-engines.mjs';
 import { createMediaServer } from '../server/app.ts';
@@ -313,7 +313,7 @@ try {
     return r1.y > 0 && r1.height > 0;
   }, undefined, { timeout: 15000 });
   // 等两轨分析就绪（原生路径懒枚举 + 会话投影 + 双方结果落定）。
-  await page.waitForFunction(async () => {
+  await waitForAsyncCondition(page, async () => {
     const q = window.voidPlayer.tools.find(t => t.name === 'query_analysis');
     try {
       const [a, b] = await Promise.all([
@@ -323,7 +323,7 @@ try {
       return a.samples.length > 0 && b.samples.length > 0
         && a.capability.indexState === 'complete' && b.capability.indexState === 'complete';
     } catch { return false; }
-  }, { timeout: 180000 });
+  }, undefined, { timeout: 180000 });
 
   // Direct page/Agent calls cannot rely on a WebMCP host to validate the schema.
   const toolContract = await page.evaluate(async () => {
@@ -582,7 +582,7 @@ try {
   await page.mouse.down();
   await page.mouse.move(box.x + box.width * 0.4, box.y + box.height * 0.5, { steps: 8 });
   await page.mouse.up();
-  await page.waitForFunction(async () => (await window.voidPlayer.tools.find(t => t.name === 'get_uri_state').execute({})).layout.analysisView.view !== null, undefined, { timeout: 15000 });
+  await waitForAsyncCondition(page, async () => (await window.voidPlayer.tools.find(t => t.name === 'get_uri_state').execute({})).layout.analysisView.view !== null, undefined, { timeout: 15000 });
 
   // 放大到逐样本后，单击指定 B 柱：必须命中 B 的 sampleId 与可信展示 PTS。
   // 固定夹具、固定目标、固定操作；失败保留现场并直接断言，不换目标重试。
@@ -624,14 +624,14 @@ try {
   assert.equal(statePos, clicked.axisUs, `position=${statePos} axis=${clicked.axisUs}`);
 
   await page.locator('#analysis-canvas').dblclick();
-  await page.waitForFunction(async () => (await window.voidPlayer.tools.find(t => t.name === 'get_uri_state').execute({})).layout.analysisView.view === null, undefined, { timeout: 15000 });
+  await waitForAsyncCondition(page, async () => (await window.voidPlayer.tools.find(t => t.name === 'get_uri_state').execute({})).layout.analysisView.view === null, undefined, { timeout: 15000 });
 
   // 滚轮平移：先框选放大，再滚轮，同一像素下的时间变化，且跟随关闭。
   await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.5);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5, { steps: 8 });
   await page.mouse.up();
-  await page.waitForFunction(async () => (await window.voidPlayer.tools.find(t => t.name === 'get_uri_state').execute({})).layout.analysisView.view !== null, undefined, { timeout: 15000 });
+  await waitForAsyncCondition(page, async () => (await window.voidPlayer.tools.find(t => t.name === 'get_uri_state').execute({})).layout.analysisView.view !== null, undefined, { timeout: 15000 });
   await page.mouse.move(box.x + box.width * 0.4, box.y + box.height * 0.5);
   await page.waitForFunction(() => window.__vpAnalysis?.inspection, undefined, { timeout: 15000 });
   const t0 = await page.locator('.analysis-linked-card .analysis-card-track-time:not([data-hit-time=""])').first().textContent();
@@ -647,7 +647,7 @@ try {
   await waitForChart(page, beforeWheel);
   assert.match(await page.locator('.analysis-linked-card .analysis-card-track-time:not([data-hit-time=""])').first().textContent(), /\d\d:\d\d\.\d\d\d/);
   await page.locator('#analysis-canvas').dblclick();
-  await page.waitForFunction(async () => (await window.voidPlayer.tools.find(t => t.name === 'get_uri_state')
+  await waitForAsyncCondition(page, async () => (await window.voidPlayer.tools.find(t => t.name === 'get_uri_state')
     .execute({})).layout.analysisView.view === null, undefined, { timeout: 15000 });
 
   // 帧号查询的占位与结果不得在临界宽度下反复触发表头换行。
@@ -784,7 +784,7 @@ try {
   await page.mouse.down();
   await page.mouse.move(box2.x + box2.width * 0.55, box2.y + box2.height * 0.5, { steps: 8 });
   await page.mouse.up();
-  await page.waitForFunction(async () => (await window.voidPlayer.tools.find(t => t.name === 'get_uri_state').execute({})).layout.analysisView.view !== null, undefined, { timeout: 15000 });
+  await waitForAsyncCondition(page, async () => (await window.voidPlayer.tools.find(t => t.name === 'get_uri_state').execute({})).layout.analysisView.view !== null, undefined, { timeout: 15000 });
   await toggleSize(page);
   const exported = await page.evaluate(async () => {
     const t = window.voidPlayer.tools.find(t => t.name === 'get_uri_state');

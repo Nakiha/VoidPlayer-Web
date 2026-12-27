@@ -1,3 +1,4 @@
+import { waitForAsyncCondition } from '../../browser-contracts.mjs';
 import { encodeUriState } from '../../../../server/uri-state.ts';
 import { emptyUriState } from '../../../../shared/review/uri-state.ts';
 import assert from 'node:assert/strict';
@@ -36,7 +37,7 @@ await withBrowserFixture({ caseName: 'uri-state', engine, pageOptions: { viewpor
   await call(page, 'seek_review', { ptsUs: 1000000 });
   const mark = await call(page, 'add_review_mark', { slot: 'A', text: '独立片源标注', drawings: [{ tool: 'rect', points: [{ x: .2, y: .2 }, { x: .5, y: .5 }] }] });
   const target = await annotationTarget({ source: { id: a.id, url: `${origin}/api/media/${a.id}/content?v=${a.version}` } }, base);
-  await page.waitForFunction(async ({ target, id }) => {
+  await waitForAsyncCondition(page, async ({ target, id }) => {
     const response = await fetch(`/api/annotations/media/${target}/${id}`); return response.ok;
   }, { target, id: mark.id });
   await call(page, 'set_review_track_offset', { slot: 'B', offsetUs: 40000 });

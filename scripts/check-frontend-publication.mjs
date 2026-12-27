@@ -1,3 +1,4 @@
+import { waitForAsyncCondition } from './testing/browser-contracts.mjs';
 import assert from 'node:assert/strict';
 import { appendFile, cp, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -85,7 +86,7 @@ try {
       const registration = await navigator.serviceWorker.ready;
       await registration.update();
     });
-    await pages[1].page.waitForFunction(async () => { const reg = await navigator.serviceWorker.ready; return !reg.installing && reg.waiting?.state === 'installed'; });
+    await waitForAsyncCondition(pages[1].page, async () => { const reg = await navigator.serviceWorker.ready; return !reg.installing && reg.waiting?.state === 'installed'; });
     for (const lane of pages) assert.deepEqual(await lane.snapshot(), lane.before, label + ': publishing interrupted the old document');
     for (const {page} of pages) {
       await page.evaluate(() => window.dispatchEvent(new Event('focus')));

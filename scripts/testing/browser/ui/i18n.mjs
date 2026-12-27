@@ -1,3 +1,4 @@
+import { waitForAsyncCondition } from '../../browser-contracts.mjs';
 import assert from 'node:assert/strict';
 import {writeFile,mkdir,copyFile,readFile,utimes} from 'node:fs/promises';
 import path from 'node:path';
@@ -211,7 +212,7 @@ await withBrowserFixture({caseName:'i18n-dialogs',engine,pageOptions:{viewport:{
  await switchLanguage('en');assert.equal(await folder.locator('.source-meta').count(),0);assert.equal(await folder.getAttribute('aria-label'),'Open folder: 用户目录');
  assert.equal(await folder.evaluate(e=>e===window.__folder&&document.activeElement===e),true);
  await switchLanguage('zh-CN');assert.equal(await folder.getAttribute('aria-label'),'打开目录：用户目录');assert.equal(await folder.evaluate(e=>e===window.__folder&&document.activeElement===e),true);
- await page.waitForFunction(async()=>{const library=await window.voidPlayer.tools.find(t=>t.name==='list_library').execute({});return library.entries.find(e=>e.name==='sample.mp4')?.state==='ready';});
+ await waitForAsyncCondition(page, async()=>{const library=await window.voidPlayer.tools.find(t=>t.name==='list_library').execute({});return library.entries.find(e=>e.name==='sample.mp4')?.state==='ready';});
  const library=await page.evaluate(()=>window.voidPlayer.tools.find(t=>t.name==='list_library').execute({}));
  const sample=library.entries.find(e=>e.name==='sample.mp4');const stalled=[];
  await page.route(`**/api/media/${sample.id}/content?*`,route=>stalled.push(route));

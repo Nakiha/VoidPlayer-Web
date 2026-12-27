@@ -3,7 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { selectDiagrams, inspectCurrentWindow } from '../controls.mjs';
 import { assertCachedDisplayReuse } from '../display-reuse.mjs';
-import { settleAppearance } from '../../browser-contracts.mjs';
+import { waitForAsyncCondition, settleAppearance } from '../../browser-contracts.mjs';
 
 
 export async function run(context) {
@@ -161,7 +161,7 @@ const { page, artifact, engine, limitsDir, overlayOnly, errors, requests, rows, 
         assert.deepEqual((await call('get_uri_state')).layout.analysisView.loadMetrics.sort(),['bitrate','qp']);
         await qpButton.click();
         await selectDiagrams(page, 'nalu-size');
-        await page.waitForFunction(async () => (await Promise.all(['A','B'].map(slot => window.voidPlayer.tools.find(t=>t.name==='get_bitstream_analysis_state').execute({slot})))).every(result=>result.state==='ready' && result.stream?.pictures===120), undefined, {timeout:30000});
+        await waitForAsyncCondition(page, async () => (await Promise.all(['A','B'].map(slot => window.voidPlayer.tools.find(t=>t.name==='get_bitstream_analysis_state').execute({slot})))).every(result=>result.state==='ready' && result.stream?.pictures===120), undefined, {timeout:30000});
         // Keep automatic chart demand out of the overlay-only cache assertion.
         // A picture inspection may preempt and then resume a summary stream.
         await selectDiagrams(page, 'overview');

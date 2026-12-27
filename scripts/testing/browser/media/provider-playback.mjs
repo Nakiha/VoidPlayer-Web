@@ -1,3 +1,4 @@
+import { waitForAsyncCondition } from '../../browser-contracts.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createFileProvider } from '../../../../examples/media-provider/server.mjs';
@@ -14,7 +15,7 @@ try {
     page.on('response',r => { if (r.url().includes('/frame-index/build') && r.status() === 202) builds.push(r.url()); });
     page.on('request',r => { if (r.url().startsWith(endpoint + '/')) upstream.push(r.url()); });
     await ready();
-    await page.waitForFunction(async () => (await (await fetch('/api/library/browse?search=ci_h264_smoke')).json()).entries.length > 0);
+    await waitForAsyncCondition(page, async () => (await (await fetch('/api/library/browse?search=ci_h264_smoke')).json()).entries.length > 0);
     const listing = await (await fetch(url+'api/library/browse?search=ci_h264_smoke')).json(), entry = listing.entries[0];
     assert.equal(entry.storage,'provider');
     const call = (name,args) => page.evaluate(([name,args]) => window.voidPlayer.tools.find(t => t.name === name).execute(args),[name,args]);

@@ -1,3 +1,5 @@
+import { setTimeout as delay } from 'node:timers/promises';
+
 // UI waits observe completed behavior; they do not retry actions or change
 // reduced-motion preferences, animation durations, or assertion deadlines.
 export async function waitForDialogClosed(page, selector = '#settings', { invoker = '#settings-open', timeout = 30000 } = {}) {
@@ -14,4 +16,23 @@ export async function settleAppearance(page, { timeout = 30000 } = {}) {
   await page.waitForFunction(() => document.getAnimations().every(animation =>
     !Number.isFinite(animation.effect?.getComputedTiming().endTime) || animation.playState !== 'running'), null, { timeout });
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
+
+// Playwright can match the Promise itself before the browser predicate resolves.
+// Evaluate one read at a time. A pending call must also respect the overall deadline.
+export async function waitForAsyncCondition(page, predicate, arg, { timeout = 30000, polling = 50 } = {}) {
+  const controller = new AbortController();
+  const failure = new Error(`Browser condition did not resolve truthy within ${timeout} ms: ${predicate}`);
+  const deadline = delay(timeout, null, { signal: controller.signal }).then(() => { throw failure; });
+  const poll = async () => {
+    while (!controller.signal.aborted) {
+      if (await page.evaluate(predicate, arg)) return;
+      await delay(polling, null, { signal: controller.signal });
+    }
+  };
+  try {
+    await Promise.race([poll(), deadline]);
+  } finally {
+    controller.abort();
+  }
 }

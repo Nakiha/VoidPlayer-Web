@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, access } from 'node:fs/promises';
 import path from 'node:path';
 import { withBrowserFixture } from '../../browser-fixture.mjs';
-import { waitForDialogClosed, settleAppearance } from '../../browser-contracts.mjs';
+import { waitForAsyncCondition, waitForDialogClosed, settleAppearance } from '../../browser-contracts.mjs';
 import { repositoryRoot } from '../../manifest.mjs';
 
 const engine = process.argv[2] ?? 'webkit';
@@ -12,6 +12,11 @@ const directory = process.env.VOIDPLAYER_TEST_ARTIFACTS ?? path.join(repositoryR
 await assert.rejects(withBrowserFixture({ caseName: 'browser-contracts', engine, directory, roots: [], phaseTimeoutMs: 5000,
   dependencies: { startService: async () => ({ url: 'about:blank', close: async () => {} }) },
 }, async ({ page, phase, checkpoint }) => {
+  await waitForAsyncCondition(page, async expected => {
+    window.pollCount = (window.pollCount ?? 0) + 1;
+    return window.pollCount === expected;
+  }, 3);
+  assert.equal(await page.evaluate(() => window.pollCount), 3, 'a promise resolving to false must not satisfy a wait');
   await page.setContent('<button id="settings-open" aria-expanded="true">Settings</button><dialog id="settings" data-closing>Settings</dialog><canvas id="analysis-shared-axis" data-view-start="0" data-view-end="40000"></canvas><div id="pulse"></div>');
   await page.evaluate(() => {
     window.voidPlayer = { getState: () => ({ positionUs: 123, busy: false, tracks: [] }) };

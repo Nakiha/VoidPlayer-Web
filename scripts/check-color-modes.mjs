@@ -1,3 +1,4 @@
+import { waitForAsyncCondition } from './testing/browser-contracts.mjs';
 import assert from 'node:assert/strict';
 import {chromium} from './testing/browser-engines.mjs';
 import {mkdir,writeFile} from 'node:fs/promises';
@@ -50,7 +51,7 @@ for(const channel of ['chrome','msedge']){
   await page.screenshot({path:`artifacts/color/hardware-settings-${channel}.png`});
   await page.locator('[data-color-mode=browser]').click();
   await page.waitForFunction(()=>document.querySelector('[data-color-mode=browser]')?.disabled===false&&document.querySelector('[data-color-mode=browser]')?.getAttribute('aria-pressed')==='true');
-  await page.waitForFunction(async()=>{const t=window.voidPlayer.tools.find(t=>t.name==='get_review_session');return (await t.execute({})).colorMode==='browser';});
+  await waitForAsyncCondition(page, async()=>{const t=window.voidPlayer.tools.find(t=>t.name==='get_review_session');return (await t.execute({})).colorMode==='browser';});
   await mkdir('artifacts/color',{recursive:true});await page.screenshot({path:`artifacts/color/modes-${channel}.png`});
   await page.reload();await page.waitForFunction(()=>window.voidPlayer);
   assert.equal(await page.evaluate(()=>window.voidPlayer.tools.find(t=>t.name==='get_review_session').execute({}).colorMode),'browser');

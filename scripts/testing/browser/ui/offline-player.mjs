@@ -1,3 +1,4 @@
+import { waitForAsyncCondition } from '../../browser-contracts.mjs';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
@@ -533,7 +534,7 @@ export async function verifyOfflinePlayer(browser, browserType, staticDir) {
       }));
       const reopened = await context.newPage();
       await reopened.goto(base);
-      await reopened.waitForFunction(async old => !(await caches.keys()).includes(old), initial.cacheName, {timeout:15000});
+      await waitForAsyncCondition(reopened, async old => !(await caches.keys()).includes(old), initial.cacheName, {timeout:15000});
       assert.equal(await reopened.locator('meta[name=next-build]').count(), 1);
       assert.ok(await reopened.evaluate(() => caches.has('unrelated-cache')));
     }

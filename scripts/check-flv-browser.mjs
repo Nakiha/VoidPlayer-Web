@@ -1,3 +1,4 @@
+import { waitForAsyncCondition } from './testing/browser-contracts.mjs';
 import { playbackBenchmarksEnabled, verifyPlaybackPresentation } from './testing/playback-presentation.mjs';
 // Production-bundle FLV regression, no screenshots or persistent services.
 import assert from 'node:assert/strict';
@@ -96,7 +97,10 @@ try {
       if (result.benchmark) assert.equal(result.benchmark.passed, true, JSON.stringify(result.benchmark));
       if (name === 'standard-h264') {
         await page.locator('#file-A').setInputFiles({ name: 'renamed.bin', mimeType: 'application/octet-stream', buffer: await readFile(path.join(root, 'fixtures/flv', name + '.flv')) });
-        await page.waitForFunction(() => { const t = window.voidPlayer.tools.find(t => t.name === 'get_review_session'); return Promise.resolve(t.execute({})).then(s => !s.busy && s.tracks[0]?.name === 'renamed.bin' && s.tracks[0]?.frame?.ptsUs === 0); });
+        await waitForAsyncCondition(page, async () => {
+          const session = await window.voidPlayer.tools.find(t => t.name === 'get_review_session').execute({});
+          return !session.busy && session.tracks[0]?.name === 'renamed.bin' && session.tracks[0]?.frame?.ptsUs === 0;
+        });
       }
       console.log(`${nativeSkipped ? 'SKIP' : 'PASS'} ${browserName} ${name}: ${first.decoder}${nativeSkipped ? ' (native AVC unsupported here, wasm fallback verified)' : ''}, ${mediaRequests.length} Range reads`);
     } finally { await page.close(); }
