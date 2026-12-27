@@ -20,6 +20,42 @@ import { drawPredictionInterLayer, drawPredictionIntraLayer } from './prediction
 import type { PredictionOverlayOptions } from './prediction-canvas.ts';
 type Point = { x: number; y: number };
 
+/** Validated partitions never overlap, but two fractional edges can still
+ * shade the same device pixel. Keep their original fillRect order. */
+function blockPaint(ctx: CanvasRenderingContext2D, dpr: number) {
+  const paths = new Map<string, Path2D>();
+  let pending = 0, current = '';
+  function color(value: string) {
+    if (current === value) return;
+    current = value;
+    ctx.fillStyle = value;
+  }
+  function flush() {
+    for (const [value, path] of paths) {
+      color(value);
+      ctx.fill(path);
+    }
+    paths.clear();
+    pending = 0;
+  }
+  function fill(value: string, x: number, y: number, w: number, h: number) {
+    if (!Number.isInteger(x * dpr) || !Number.isInteger(y * dpr) || !Number.isInteger(w * dpr) || !Number.isInteger(h * dpr)) {
+      color(value);
+      ctx.fillRect(x, y, w, h);
+      return;
+    }
+    let path = paths.get(value);
+    if (!path) {
+      path = new Path2D();
+      paths.set(value, path);
+    }
+    path.rect(x, y, w, h);
+    // Bound path tessellation work and memory even on a dense 4K picture.
+    if (++pending === 2048) flush();
+  }
+  return { fill, flush };
+}
+
 export function createAnalysisOverlay(
   session: ReviewSession,
   slot: Slot,
@@ -154,7 +190,7 @@ export function createAnalysisOverlay(
     // blocks creates holes exactly where partitioning is most detailed.
     // One batched stroke keeps shared edges from accumulating opacity.
     ctx.beginPath();
-    const colors = new Map<string, string>();
+    const colors = new Map<string, string>(), paint = blockPaint(ctx, g.dpr);
     const highlight = filter?.picture === result ? filter : null;
     const qualityMap = fill === 'quality' || highlight?.dimension === 'quality' ? analyzeBlockQuality(result, temporal) : null;
     const chromaOnlyIntra = hasIntraLayer && activePredictions!.plane === 'CbCr';
@@ -170,20 +206,16 @@ export function createAnalysisOverlay(
       const key = fill === 'none' ? null : blockKeyInFrame(result, idx, b, fill, temporal);
       const match = highlight && matchesBlockFilter(result, idx, b, highlight, temporal);
       if (match) {
-        ctx.fillStyle = 'rgb(255,224,76)';
-        ctx.fillRect(x, y, w, h);
+        paint.fill('rgb(255,224,76)', x, y, w, h);
       } else if (!highlight && key !== null && fill !== 'none') {
         if (chromaOnlyIntra) {
-          ctx.fillStyle = 'rgba(42,48,60,0.52)';
-          ctx.fillRect(x, y, w, h);
+          paint.fill('rgba(42,48,60,0.52)', x, y, w, h);
         } else if (fill === 'quality' && qualityMap?.summary.state === 'ready') {
-          ctx.fillStyle = blockQualityFill(qualityMap.degradation[idx]);
-          ctx.fillRect(x, y, w, h);
+          paint.fill(blockQualityFill(qualityMap.degradation[idx]), x, y, w, h);
         } else {
           let color = colors.get(key);
           if (!color) { color = blockColor(fill, key); colors.set(key, color); }
-          ctx.fillStyle = color;
-          ctx.fillRect(x, y, w, h);
+          paint.fill(color, x, y, w, h);
         }
       }
       if (boundaries) ctx.rect(x, y, w, h);
@@ -206,6 +238,7 @@ export function createAnalysisOverlay(
         }
       }
     }
+    paint.flush();
     if (boundaries) ctx.stroke();
     if (hasIntraLayer) {
       drawPredictionIntraLayer(ctx, activePredictions!.intraFrame!, activePredictions!, token, g, rect, boundaries, labels, !!highlight, textWidths, textLabels);

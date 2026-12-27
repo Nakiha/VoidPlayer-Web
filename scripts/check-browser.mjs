@@ -2026,6 +2026,41 @@ try {
         overlay.setDisplay({fill:'none',boundaries:true,labels:false});
         rows.push({scale,dpr,blocks:blocks.length,metrics:canvas.analysisMetrics});
       }
+      const swatches = { intra: 'rgb(64,200,255)', inter: 'rgb(255,160,60)', skip: 'rgb(80,220,110)' };
+      blocks.forEach((block, i) => { block.mode = ['intra', 'inter', 'skip'][i % 3]; });
+      const canvas = stage.querySelector('.analysis-picture-overlay'), ctx = canvas.getContext('2d');
+      let paints = 0;
+      for (const method of ['fill', 'fillRect']) {
+        const paint = ctx[method].bind(ctx);
+        ctx[method] = (...args) => { paints++; return paint(...args); };
+      }
+      for (const offset of [0, .25]) {
+        setPresentationGeometry(source, {
+          width: 272, height: 144, imageWidth: 256, imageHeight: 128, zoom: 1, offsetX: offset, offsetY: offset, dpr: 1,
+        });
+        paints = 0;
+        overlay.setDisplay({ fill: 'modes', boundaries: false, labels: false });
+        const actual = ctx.getImageData(0, 0, 272, 144).data;
+        if (!offset && paints !== 3) throw Error('Expected one aligned paint per color, received ' + paints);
+        // Use the same canvas. GPU and software-backed contexts can round
+        // antialiased colors differently even with identical draw commands.
+        const expected = ctx;
+        expected.save();
+        expected.setTransform(1, 0, 0, 1, 0, 0);
+        expected.clearRect(0, 0, 272, 144);
+        expected.beginPath();
+        expected.rect(8 + offset, 8 + offset, 256, 128);
+        expected.clip();
+        for (const block of blocks) {
+          expected.fillStyle = swatches[block.mode];
+          expected.fillRect(8 + offset + block.x, 8 + offset + block.y, block.width, block.height);
+        }
+        expected.restore();
+        const oracle = expected.getImageData(0, 0, 272, 144).data;
+        const diff = oracle.findIndex((v, i) => actual[i] !== v);
+        if (diff !== -1) throw Error('Batched fills changed edge pixels ' + JSON.stringify({ diff, actual: actual[diff], expected: oracle[diff], offset, paints }));
+        overlay.setDisplay({ fill: 'none', boundaries: true, labels: false });
+      }
       overlay.dispose();setPresentationGeometry(source,null);disposePresentation();stage.remove();
       return rows;
     });
