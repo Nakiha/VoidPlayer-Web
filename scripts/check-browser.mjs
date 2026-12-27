@@ -822,7 +822,7 @@ try {
     await page.mouse.move(0, 0);
     await browseLibrary(page, entry.rootId, 'review/shots');
     const source = page.locator('#source-list .source-file');
-    await source.hover(); await page.waitForTimeout(500);
+    await source.locator('.source-size-value').hover(); await page.waitForTimeout(500);
     assert.equal(await page.locator('#control-tooltip').isVisible(), false, 'source row also suppresses a fully visible filename');
     const filename = source.locator('.filename');
     await filename.evaluate(el => {el.style.maxWidth='70px';});
@@ -834,11 +834,13 @@ try {
       return /^p.*….*\.mp4$/.test(shown) && shown.length < wider.length;
     }, widerLabel);
     assert.equal(await filename.textContent(), 'path-tooltip.mp4', 'the original name stays available');
-    await source.locator('.source-meta').hover();
+    // No pointer movement. A resize while the size label is hovered must
+    // reveal the newly clipped name and hide the tooltip again when it fits.
     await page.waitForFunction(name => !document.querySelector('#control-tooltip').hidden && document.querySelector('#control-tooltip').textContent.includes(name), fullName);
     await filename.evaluate(el => {el.style.maxWidth='';});
     await page.waitForFunction(() => !document.querySelector('#source-list .source-file .filename').hasAttribute('data-display'));
     await page.waitForFunction(() => document.querySelector('#control-tooltip').hidden);
+    assert.ok(await source.locator('.source-annotation-count').isHidden(), 'an unavailable annotation store does not imply zero marks');
   });
 
   await check('RGB control explains the required color pipeline before opening YUV choices', async page => {
@@ -1064,6 +1066,7 @@ try {
     await page.locator('#file-A').setInputFiles(path.join(fixtures,'ci_h264_smoke.mp4'));
     await page.waitForFunction(()=>!window.voidPlayer.getState().busy && !document.querySelector('#timeline').disabled);
     await panels(page,false); await page.locator('#toggle-analysis-overlay').click();
+    await page.locator('#bitstream-boundaries').waitFor({ state: 'visible' });
     const heights = await page.locator('#analysis-overlay-panel').evaluate(panel =>
       ['#bitstream-mode [data-mode="sizes"]', '#bitstream-boundaries'].map(id => panel.querySelector(id).getBoundingClientRect().height));
     assert.equal(heights[0], heights[1], 'mode choices match the display controls in height');
@@ -1421,6 +1424,7 @@ try {
     const containerFacts = await page.locator('[data-metadata-group=container] dd').allTextContents();
     assert.deepEqual(containerFacts, ['MP4', ...expectedClocks], 'library playback retains the actual HLG sample stream clocks');
     await page.locator('#toggle-analysis').click();
+    await page.locator('#analysis-diagrams [data-value="bitrate"]').waitFor({ state: 'visible' });
     for (const button of await page.locator('#analysis-diagrams [data-value]').all()) {
       const enabled = await button.getAttribute('aria-pressed') === 'true';
       if (enabled !== (await button.getAttribute('data-value') === 'bitrate')) await button.click();

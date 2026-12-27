@@ -184,6 +184,7 @@ export function installAnalysisPanel(session: ReviewSession, act: Action, hooks:
   let sharedPointerY: number | null = null;
   let sharedOrigin: 'overview' | 'surface' | 'deep' = 'overview';
   let cancelQueuedHover: (() => void) | undefined;
+  let minimumDirty = true;
   function syncChartMinimum() {
     // A chart's minimum fills the panel's usable area at the resize lower bound.
     // Keep this independent of the current height so enlarging the panel can fit more charts.
@@ -218,8 +219,12 @@ export function installAnalysisPanel(session: ReviewSession, act: Action, hooks:
     if (deepRaf) cancelAnimationFrame(deepRaf);
     deepRaf = 0;
     lastDeepDraw = performance.now();
-    if (deepPanels.size) {
+    // The overview also needs a full-height row even without any deep charts.
+    if (minimumDirty) {
       syncChartMinimum();
+      minimumDirty = false;
+    }
+    if (deepPanels.size) {
       const primary = selectedTracks()[0]?.slot;
       for (const { mode, slot, panel } of deepPanels.values()) panel.refresh(mode, slot, primary === slot);
       for (const { panel } of deepPanels.values()) panel.prepareLayout();
@@ -1158,6 +1163,7 @@ export function installAnalysisPanel(session: ReviewSession, act: Action, hooks:
   function setOpen(next: boolean) {
     if (open === next) return;
     open = next;
+    minimumDirty = true;
     queueAutomaticStreams();
     render();
     if (open) { refreshTools(); scheduleQuery(true); }
@@ -1303,6 +1309,7 @@ export function installAnalysisPanel(session: ReviewSession, act: Action, hooks:
 
   let resizeRaf = 0;
   const resizer_obs = new ResizeObserver(() => {
+    minimumDirty = true;
     if (!open || resizeRaf) return;
     // Notices and the empty/chart transition change the observed body height.
     // Apply layout writes next frame, outside ResizeObserver delivery.
@@ -1317,6 +1324,7 @@ export function installAnalysisPanel(session: ReviewSession, act: Action, hooks:
   resizer_obs.observe(plot);
   resizer_obs.observe(charts);
   resizer_obs.observe(section);
+  resizer_obs.observe(sharedAxisHost);
   resizer_obs.observe($<HTMLElement>('.analysis-head'));
   // 换行检测：状态区是否被挤到工具条下一行（直接比几何位置，不猜阈值）。
   // 同行靠右（margin-left:auto），换行独占一行时左对齐。margin 翻转不改变
