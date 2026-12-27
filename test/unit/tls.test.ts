@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rename, rm, stat, utimes } from 'n
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { X509Certificate } from 'node:crypto';
+import { registerHooks } from 'node:module';
 import { prepareTls, parseTls } from '../../server/tls.ts';
 import { loadConfig } from '../../server/config.ts';
 import { startService } from '../../server/runtime.ts';
@@ -19,7 +20,19 @@ test('portable CA persists across restarts/moves and reissues for changed LAN ad
     assert.ok(ca.ca && leaf.verify(ca.publicKey)); assert.ok(leaf.checkIP('192.168.1.8')); assert.ok(leaf.checkHost('voidplayer.test'));
     assert.ok(leaf.checkIP('::1')); assert.ok(!leaf.ca);
     if (process.platform !== 'win32') assert.equal((await stat(path.join(dir, 'tls/authority.json'))).mode & 0o777, 0o600);
-    assert.equal((await prepareTls({ hosts: ['192.168.1.8', 'voidplayer.test'] }, dir)).cert, tls.cert);
+    await utimes(tls.caFile!, 1, 1);
+    const hooks = registerHooks({ resolve(specifier, context, next) {
+      if (specifier === 'reflect-metadata' || specifier === '@peculiar/x509') throw new Error('Reusing a certificate must not load the issuer');
+      return next(specifier, context);
+    } });
+    try {
+      const same = { hosts: ['192.168.1.8', 'voidplayer.test'] };
+      assert.equal((await prepareTls(same, dir)).cert, tls.cert);
+      assert.equal((await stat(tls.caFile!)).mtimeMs, 1000);
+      await writeFile(tls.caFile!, 'incomplete');
+      assert.equal((await prepareTls(same, dir)).cert, tls.cert);
+      assert.equal(await readFile(tls.caFile!, 'utf8'), tls.ca);
+    } finally { hooks.deregister(); }
     await rename(dir, path.join(temp, 'moved'));
     const moved = await prepareTls({ hosts: ['192.168.1.9'] }, path.join(temp, 'moved'));
     assert.equal(moved.ca, tls.ca); assert.notEqual(moved.cert, tls.cert);
