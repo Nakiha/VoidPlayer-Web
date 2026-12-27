@@ -110,6 +110,7 @@ test('daily verification is bounded and full release verification is explicit', 
   const profile = manifest.cases.filter(row => row.suites.includes('ci-pr-browser'));
   assert.deepEqual([...new Set(profile.flatMap(row=>row.engines))].sort(),['chromium','webkit']);
   assert.ok(profile.every(row => row.required && row.fixtures.every(value => ['core', 'analysis-core'].includes(value))));
+  assert.ok(profile.some(row => row.id === 'browser-playback-core-lifecycle-chromium'));
   for (const engine of ['chromium', 'webkit']) for (const family of ['contracts', 'identity'])
     assert.ok(profile.some(row => row.id === `browser-${family}-${engine}`), `${family}/${engine}`);
   for (const row of manifest.cases.filter(row => row.suites.includes('ci-analysis-ui') || row.suites.includes('ci-identity-browser') || row.suites.includes('ci-identity-http')))

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'vite';
-import { chromium } from 'playwright';
+import { chromium } from '../../browser-engines.mjs';
 
 // Run inside a real dedicated Worker. Count the native child constructors and
 // terminations independently of the application's bookkeeping.
@@ -43,7 +43,7 @@ async function probe(base) {
 }
 
 const headers = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' };
-const server = await createServer({ configFile: false, server: { port: 0, host: '127.0.0.1', headers } });
+const server = await createServer({ configFile: false, optimizeDeps: { noDiscovery: true }, server: { port: 0, host: '127.0.0.1', headers } });
 let browser;
 try {
   await server.listen();
