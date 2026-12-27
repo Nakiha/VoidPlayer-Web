@@ -121,6 +121,11 @@ await withBrowserFixture({caseName:'i18n-admin-layout',engine,pageOptions:{viewp
   }
   for (const size of [20, 100, 40]) {
    await page.locator('#logs-page-size').click();
+   const menuOpen = await page.locator('#logs-page-size-menu').evaluate(menu => {
+    window.dispatchEvent(new Event('resize'));
+    return menu.matches(':popover-open');
+   });
+   assert.equal(menuOpen, true, 'a resize notification with identical dimensions keeps the page-size menu open');
    await page.locator(`#logs-page-size-menu [data-value="${size}"]`).click();
    const expected = Math.min(size, mode === 'uploads' ? 85 : 205);
    await page.waitForFunction(({selector, expected}) => document.querySelectorAll(selector).length === expected, {selector: rows, expected});

@@ -80,9 +80,12 @@ export function installMenu(button: HTMLElement, menu: HTMLElement, options: {
     if (!menu.matches(':popover-open') || positionFrame !== undefined) return;
     positionFrame = requestAnimationFrame(() => { positionFrame = undefined; if (menu.matches(':popover-open')) position(); });
   };
+  let openedWidth = 0, openedHeight = 0;
   const open = (last = false) => {
     if (button.matches(':disabled') || options.canOpen?.() === false) return;
     clearExit(); expanded(true);
+    openedWidth = innerWidth;
+    openedHeight = innerHeight;
     menu.showPopover();
     if (!position()) return;
     const enabled = items();
@@ -112,7 +115,14 @@ export function installMenu(button: HTMLElement, menu: HTMLElement, options: {
   }, { ...events, capture: true, passive: true });
   const observer = new ResizeObserver(schedulePosition);
   observer.observe(button); observer.observe(menu);
-  window.addEventListener('resize', () => { close(); clearExit(); }, events);
+  window.addEventListener('resize', () => {
+    // WebKit can report another resize when focus enters a popover, even at the same viewport size.
+    if (menu.matches(':popover-open')) {
+      if (openedWidth !== innerWidth || openedHeight !== innerHeight) close();
+      else schedulePosition();
+    }
+    clearExit();
+  }, events);
   reducedMotion.addEventListener('change', clearExit, events);
   button.closest('dialog')?.addEventListener('close', clearExit, events);
   button.closest('dialog')?.addEventListener('settings-pane-change', clearExit, events);
