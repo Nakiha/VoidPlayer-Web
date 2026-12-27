@@ -113,6 +113,9 @@ window.addEventListener(ANALYSIS_CONCURRENCY_EVENT, event => session.setBitstrea
 session.onColorModeChange = async () => {
   await gpuReady;
   uiEvents.signal.throwIfAborted();
+  // Startup already reported the missing API. In an empty session this edit
+  // only persists a preference. Actual frames still require a working GPU.
+  if (gpuStartupError && !navigator.gpu && !session.getViewState().tracks.length) return;
   const { refreshGpuColorMode } = await import('./presentation/webgpu-presenter.ts');
   uiEvents.signal.throwIfAborted();
   await refreshGpuColorMode();

@@ -118,6 +118,17 @@ try {
         await page.locator('#log-session').waitFor();
         await page.locator('#settings-tab-experimental').click();
         assert.deepEqual(panelRequests, ['settings', 'logging/panel']);
+        // Startup already reported adapter failure. With the API unavailable, an
+        // empty session can still save preferences for the next launch.
+        await page.evaluate(() => { Object.defineProperty(navigator, 'gpu', { configurable: true, value: undefined }); });
+        await page.locator('#settings-tab-performance').click();
+        await page.locator('[data-color-mode=reference]').click();
+        await page.waitForFunction(() => !window.voidPlayer.getState().busy);
+        const preference = await page.evaluate(() => ({
+          mode: window.voidPlayer.getState().colorMode, saved: localStorage.getItem('voidplayer.color-mode'),
+          tracks: window.voidPlayer.getState().tracks.length,
+        }));
+        assert.deepEqual(preference, { mode: 'reference', saved: 'reference', tracks: 0 });
         const lifecycle = await page.evaluate(() => {
           const api = window.voidPlayer;
           const close = IDBDatabase.prototype.close, closed = [];
