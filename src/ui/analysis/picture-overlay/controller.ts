@@ -1,10 +1,11 @@
+import { blockCursor } from '../../../../shared/analysis/bitstream/block-records.ts';
 import { pictureId, matchesAnalysisLayout } from "../../../../shared/analysis/bitstream/contract.ts";
 import type {
   AnalysisBlock,
   ReadonlyAnalysisResult,
   PresentedFrameToken,
 } from "../../../../shared/analysis/bitstream/contract.ts";
-import { codedToViewport, viewportToCoded } from "./geometry.ts";
+import { codedToViewport, projectBlocks, viewportToCoded } from "./geometry.ts";
 import { observePresentationGeometry } from "../../../presentation/presenter.ts";
 import { presentationRect } from "../../../presentation/presentation-surface.ts";
 import type { PresentationGeometry } from "../../../presentation/presentation-surface.ts";
@@ -159,16 +160,13 @@ export function createAnalysisOverlay(
     const chromaOnlyIntra = hasIntraLayer && activePredictions!.plane === 'CbCr';
     const suppressIntraBaseLabels = hasIntraLayer;
     const suppressInterBaseLabels = hasInterLayer && activePredictions!.interTools;
-    let blockIndex = 0;
-    for (const b of result.blocks) {
-      const idx = blockIndex++;
+    const read = blockCursor(result.blocks), project = projectBlocks(token, g);
+    for (let idx = 0; idx < result.blocks.length; idx++) {
+      const b = read(idx);
       if (chromaOnlyIntra && b.mode === 'intra' && !highlight) continue;
-      const a = codedToViewport(b.x, b.y, token, g),
-        z = codedToViewport(b.x + b.width, b.y + b.height, token, g),
-        x = Math.min(a.x, z.x),
-        y = Math.min(a.y, z.y),
-        w = Math.abs(z.x - a.x),
-        h = Math.abs(z.y - a.y);
+      const bounds = project(b);
+      if (!bounds) continue;
+      const { x, y, w, h } = bounds;
       const key = fill === 'none' ? null : blockKeyInFrame(result, idx, b, fill, temporal);
       const match = highlight && matchesBlockFilter(result, idx, b, highlight, temporal);
       if (match) {
@@ -253,9 +251,9 @@ export function createAnalysisOverlay(
       // demand so moving over dense partitions does not scan the frame.
       const columns = result.width / 4;
       const cells = new Uint32Array(columns * result.height / 4);
-      let id = 0;
-      for (const b of result.blocks) {
-        id++;
+      const read = blockCursor(result.blocks);
+      for (let id = 1; id <= result.blocks.length; id++) {
+        const b = read(id - 1);
         for (let row = b.y / 4; row < (b.y + b.height) / 4; row++) {
           const left = row * columns + b.x / 4;
           cells.fill(id, left, left + b.width / 4);

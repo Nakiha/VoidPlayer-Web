@@ -67,7 +67,8 @@ scope.onmessage = async ({ data }) => {
         const accepted=await new Promise<boolean>(resolve => { acknowledgement = resolve; });
         if(!accepted && coverage){
           counters.cacheHit--;countProduct(result,false,counters);
-          scope.postMessage({event:'chunk',result,repair:true,counters:{...counters}});
+          scope.postMessage({ event: 'chunk', result, repair: true, counters: { ...counters } },
+            isProduct(result) && 'payload' in result ? [result.payload] : []);
           await new Promise<boolean>(resolve=>{acknowledgement=resolve;});
         }
       };

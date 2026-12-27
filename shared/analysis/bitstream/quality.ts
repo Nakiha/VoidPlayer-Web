@@ -1,3 +1,4 @@
+import { blockCursor } from './block-records.ts';
 import type { AnalysisBlock, AnalysisResult, ReadonlyAnalysisResult } from './contract.ts';
 
 export const QUALITY_ALGORITHM = 'bitstream-nr-v2' as const;
@@ -722,7 +723,7 @@ export function analyzeBlockQuality(frame: ReadonlyAnalysisResult, temporal?: Bl
     const cached = temporalBlockQualityCache.get(frame)?.get(temporal);
     if (cached) return cached;
   }
-  const { summary, detail } = computeQualityCore(frame, frame.blocks.length, i => frame.blocks[i], true, temporal);
+  const { summary, detail } = computeQualityCore(frame, frame.blocks.length, blockCursor(frame.blocks), true, temporal);
   const value: FrameBlockQuality = detail ? { summary, ...detail } : {
     summary,
     degradation: new Float32Array(0),

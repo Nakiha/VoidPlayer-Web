@@ -7,7 +7,7 @@ import type {ProductIndexIdentity} from '../../../shared/analysis/bitstream/prod
 import {coreAssetUrl} from '../../media/decoding/core-url.ts';
 import {emptyCounters} from '../../../shared/analysis/bitstream/counters.ts';
 import type {AnalysisCounters} from '../../../shared/analysis/bitstream/counters.ts';
-import { validateDemandPlan, demandKey } from '../../../shared/analysis/bitstream/demand.ts';
+import { validateDemandPlan, demandStarts, demandGroupAt } from '../../../shared/analysis/bitstream/demand.ts';
 import type { DemandPlan } from '../../../shared/analysis/bitstream/demand.ts';
 import { isProduct, isSummary, legacyOf, summaryOf, validateOutput, validateSummaryPacket, readSummaryStatus, readBoundedResponse, decodeProduct, PRODUCT_LIMIT } from '../../../shared/analysis/bitstream/products.ts';
 import type { AnalysisOutput } from '../../../shared/analysis/bitstream/products.ts';
@@ -77,7 +77,13 @@ export class BitstreamAnalysisService {
   private plans = new Map<string,DemandPlan>();
   private streamBuild?:{sequence:number;buildId:string};
   private activeDemand?: {target:AnalysisStreamTarget; plan:DemandPlan};
-  sameDemand(window:NonNullable<AnalysisStreamTarget['window']>) { const active=this.activeDemand; if(active){try{validateStream({...active.target,window});}catch{return false;}} return !!active?.target.window && demandKey(active.plan,window) !== null && demandKey(active.plan,window) === demandKey(active.plan,active.target.window); }
+  sameDemand(window: NonNullable<AnalysisStreamTarget['window']>) {
+    const active = this.activeDemand;
+    if (!active?.target.window) return false;
+    try { validateStream({ ...active.target, window }); } catch { return false; }
+    const next = demandStarts(active.plan, window), current = demandStarts(active.plan, active.target.window);
+    return !!next && !!current && next.size === current.size && [...next].every(start => current.has(start));
+  }
   displayWindow(window:NonNullable<AnalysisStreamTarget['window']>) { this.displayDemandWindow=window;if(this.state.stream){this.state={...this.state,stream:{...this.state.stream,window}};this.changed();} }
   private acceptPlan(plan:DemandPlan,target:AnalysisRangeTarget|AnalysisStreamTarget) { if(!('mode' in target))throw Error('Unexpected demand plan'); validateDemandPlan(plan,target);if(this.streamBuild?.sequence!==this.sequence||plan.buildId!==this.streamBuild.buildId)throw Error('Demand plan build identity mismatch');this.context(target.sourceVersion,plan.buildId,target.indexIdentity??null);this.plans.delete(target.sourceVersion);while(this.plans.size>=8)this.plans.delete(this.plans.keys().next().value!);this.plans.set(target.sourceVersion,plan);this.activeDemand={target,plan}; }
   private cancelActive?: () => void;
@@ -212,8 +218,8 @@ export class BitstreamAnalysisService {
         throw new Error("Analysis result identity mismatch");
       if(!matchesAnalysisLayout(result,token))throw new AnalysisFailure('unsupported-picture-layout','Analysis coded layout does not match the presented crop');
       this.context(result.picture.sourceVersion,result.buildId,isProduct(result)?result.indexIdentity:target.indexIdentity ?? null);
-      if (result.product === 'blocks') this.cache.put(result, target.indexIdentity ?? null);
-      else validateOutput(result);
+      const owner = result.product === 'blocks' ? this.cache.put(result, target.indexIdentity ?? null) : undefined;
+      if (result.product !== 'blocks') validateOutput(result);
       this.diagrams.putSummary(summaryOf(result,target.indexIdentity ?? null));
       if (seq === this.sequence) {
         this.state = {
@@ -230,7 +236,7 @@ export class BitstreamAnalysisService {
         };
         this.changed();
       }
-      return result.product === 'blocks' ? legacyOf(result) : result;
+      return result.product === 'blocks' ? owner?.legacy() ?? legacyOf(result) : result;
     } catch (error) {
       if (seq === this.sequence) {
         const reason = controller.signal.aborted
@@ -343,9 +349,8 @@ export class BitstreamAnalysisService {
         JSON.stringify(analysisIndexIdentity(plan.indexIdentity)) !== JSON.stringify(analysisIndexIdentity(target.indexIdentity)) ||
         JSON.stringify(context.indexIdentity) !== JSON.stringify(analysisIndexIdentity(target.indexIdentity)) ||
         plan.firstPtsUs !== target.firstPtsUs) return null;
-    const key = demandKey(plan, target.window);
-    if (!key) return null;
-    const selected = new Set<number>(JSON.parse(key));
+    const selected = demandStarts(plan, target.window);
+    if (!selected) return null;
     const times = new Map(plan.times.map(row => [row[0], row]));
     let pictures = 0;
     for (const group of plan.groups) {
@@ -404,17 +409,23 @@ export class BitstreamAnalysisService {
       this.state = { state: 'pending', counters:this.counters, stream: { slot, product:target.product, ...progress, ...(this.displayDemandWindow ? { window: this.displayDemandWindow } : {}) } }; this.changed();
     };
     const delivered = new Set<number>();
-    const retainedPlan=this.plans.get(target.sourceVersion);
-    if(target.product==='summary' && target.window && retainedPlan && expectedBuild===retainedPlan.buildId) {
-      const key=demandKey(retainedPlan,target.window);if(key)for(const group of retainedPlan.groups.filter(g=>JSON.parse(key).includes(g.startAu)))for(let au=group.startAu;au<group.endAu;au++) {
-        const retained=this.diagrams.summaryAt(target.sourceVersion,au);
-        if(retained && retained.confidence==='exact' && retained.buildId===expectedBuild && JSON.stringify(retained.indexIdentity)===JSON.stringify(analysisIndexIdentity(target.indexIdentity)) && retained.picture.configuration===group.configuration)delivered.add(au);
+    const retainedPlan = this.plans.get(target.sourceVersion);
+    const selected = target.window && retainedPlan && expectedBuild === retainedPlan.buildId ? demandStarts(retainedPlan, target.window) : null;
+    if (target.product === 'summary' && retainedPlan && selected) {
+      const identity = JSON.stringify(analysisIndexIdentity(target.indexIdentity));
+      for (const group of retainedPlan.groups) {
+        if (!selected.has(group.startAu)) continue;
+        for (let au = group.startAu; au < group.endAu; au++) {
+          const retained = this.diagrams.summaryAt(target.sourceVersion, au);
+          if (retained?.confidence === 'exact' && retained.buildId === expectedBuild && JSON.stringify(retained.indexIdentity) === identity
+            && retained.picture.configuration === group.configuration) delivered.add(au);
+        }
       }
-    }
-    if(target.product!=='summary') {
-      const groups=target.window&&retainedPlan&&expectedBuild===retainedPlan.buildId?demandKey(retainedPlan,target.window):null;
-      for(const entry of this.cache.readablePictures(target.sourceVersion,expectedBuild,target.indexIdentity ?? null)) {
-        if(!target.window ? entry.sourcePtsUs>=target.firstPtsUs&&entry.sourcePtsUs<target.firstPtsUs+target.durationUs : groups&&retainedPlan!.groups.some(g=>JSON.parse(groups).includes(g.startAu)&&entry.picture.au>=g.startAu&&entry.picture.au<g.endAu&&entry.picture.configuration===g.configuration))delivered.add(entry.picture.au);
+    } else if (target.product !== 'summary') {
+      for (const entry of this.cache.readablePictures(target.sourceVersion, expectedBuild, target.indexIdentity ?? null)) {
+        const group = selected && retainedPlan && demandGroupAt(retainedPlan, entry.picture.au);
+        if (!target.window ? entry.sourcePtsUs >= target.firstPtsUs && entry.sourcePtsUs < target.firstPtsUs + target.durationUs
+          : group && selected?.has(group.startAu) && entry.picture.configuration === group.configuration) delivered.add(entry.picture.au);
       }
     }
     let consumed = delivered.size;progress={...progress,pictures:consumed};update();

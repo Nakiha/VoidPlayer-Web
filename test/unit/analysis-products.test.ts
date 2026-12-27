@@ -3,6 +3,7 @@ import { validateRange, validateStream } from '../../shared/analysis/bitstream/c
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AnalysisResult } from '../../shared/analysis/bitstream/contract.ts';
+import { blockCursor } from '../../shared/analysis/bitstream/block-records.ts';
 import { OwnedBlocks, packLegacy, summaryOf, legacyOf, encodeProduct, decodeProduct, validateProduct, validateRecords, PRODUCT_LIMIT } from '../../shared/analysis/bitstream/products.ts';
 import { blockColor, qpGradient, summarizeBlocks } from '../../src/ui/analysis/picture-overlay/block-display.ts';
 import { DiagramStore } from '../../shared/analysis/bitstream/diagrams.ts';
@@ -65,6 +66,17 @@ test('summary has independent readable coverage after blocks eviction', () => {
 });
 test('packed transport preserves null, checksums header and payload, owns buffers', async () => {
   const original = result(), packed = packLegacy(original), owned = new OwnedBlocks(packed);
+  const view = owned.view();
+  assert.ok(Object.isFrozen(view.blocks[0]));
+  const a = blockCursor(view.blocks), b = blockCursor(view.blocks);
+  const first = a(0);
+  assert.equal(first, a(0), 'a scan reuses one record');
+  assert.notEqual(first, b(0), 'nested scans have independent scratch storage');
+  assert.equal(first.qp, original.blocks[0].qp);
+  Object.assign(first, { qp: 777 });
+  assert.equal(view.blocks[0].qp, original.blocks[0].qp, 'no mutable owner alias');
+  assert.equal(b(0).qp, original.blocks[0].qp);
+  assert.equal(a(0).qp, original.blocks[0].qp);
   new Uint8Array(packed.payload).fill(0);
   assert.deepEqual(owned.legacy(), original);
   const transfer = owned.copy(); structuredClone(transfer, {transfer: [transfer.payload]});

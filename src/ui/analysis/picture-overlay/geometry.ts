@@ -47,3 +47,23 @@ export function viewportToCoded(
   }
   return { x: crop.x + u * crop.width, y: crop.y + v * crop.height };
 }
+
+/** Reuse one rectangle during a synchronous block scan. Orthogonal rotations
+ * preserve axis-aligned bounds. Include a one CSS pixel margin for strokes. */
+export function projectBlocks(token: PresentedFrameToken, g: PresentationGeometry) {
+  const crop = token.geometry.visibleRect, rect = presentationRect(g), rotation = token.geometry.rotation;
+  const left = Math.max(0, rect.x) - 1, right = Math.min(g.width, rect.x + rect.width) + 1;
+  const top = Math.max(0, rect.y) - 1, bottom = Math.min(g.height, rect.y + rect.height) + 1;
+  const bounds = { x: 0, y: 0, w: 0, h: 0 };
+  return (block: { x: number; y: number; width: number; height: number }) => {
+    const u = (block.x - crop.x) / crop.width, v = (block.y - crop.y) / crop.height;
+    const du = block.width / crop.width, dv = block.height / crop.height;
+    const rotated = rotation === 90 || rotation === 270;
+    const x = rect.x + rect.width * (rotation === 90 ? 1 - v - dv : rotation === 180 ? 1 - u - du : rotation === 270 ? v : u);
+    const y = rect.y + rect.height * (rotation === 90 ? u : rotation === 180 ? 1 - v - dv : rotation === 270 ? 1 - u - du : v);
+    const w = rect.width * (rotated ? dv : du), h = rect.height * (rotated ? du : dv);
+    if (x > right || y > bottom || x + w < left || y + h < top) return null;
+    bounds.x = x; bounds.y = y; bounds.w = w; bounds.h = h;
+    return bounds;
+  };
+}

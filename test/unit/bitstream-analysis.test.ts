@@ -190,7 +190,7 @@ test("cache uses persistent picture identity and releases detached copies", () =
   assert.equal(cache.sizeBytes, 0);
 });
 test("coded crop and rotation share the presenter rectangle and have an exact inverse", async () => {
-  const { codedToViewport, viewportToCoded } = await import(
+  const { codedToViewport, projectBlocks, viewportToCoded } = await import(
     "../../src/ui/analysis/picture-overlay/geometry.ts"
   );
   for (const rotation of [0, 90, 180, 270]) {
@@ -214,6 +214,15 @@ test("coded crop and rotation share the presenter rectangle and have an exact in
       inverse = viewportToCoded(projected.x, projected.y, token, g);
     assert.equal(inverse.x, 24);
     assert.equal(inverse.y, 12);
+    const project = projectBlocks(token, g);
+    const end = codedToViewport(40, 24, token, g);
+    assert.deepEqual(project({ x: 24, y: 12, width: 16, height: 12 }), {
+      x: Math.min(projected.x, end.x), y: Math.min(projected.y, end.y),
+      w: Math.abs(end.x - projected.x), h: Math.abs(end.y - projected.y),
+    });
+    assert.equal(project({ x: 400, y: 400, width: 4, height: 4 }), null);
+    // The extra stroke margin must never cull a thin visible edge.
+    assert.ok(project({ x: 32, y: 16, width: .01, height: .01 }));
   }
 });
 test("atomic cache rejects corrupted and incomplete chunks; quota evicts old pictures", async () => {

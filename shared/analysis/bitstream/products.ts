@@ -1,3 +1,5 @@
+import { modes, packedBlockCursor, packedBlockView, readBlock } from './block-records.ts';
+export { readBlock };
 import { isPredictionProduct, predictionStride, PREDICTION_BYTES, validatePredictions } from './predictions.ts';
 import type {PredictionProduct} from './predictions.ts';
 import {parseBudgetedJson} from './json-budget.ts';
@@ -93,16 +95,6 @@ export function summaryOf(value: AnalysisOutput, indexIdentity: ProductIndexIden
   if (isProduct(value)) return { ...metadata(value), product: 'summary', productSchema: PRODUCT_SCHEMA, encoding: 'summary-json-v1', indexIdentity: value.indexIdentity, validatedBlockCount: value.validatedBlockCount };
   return { ...metadata(value), product: 'summary', productSchema: PRODUCT_SCHEMA, encoding: 'summary-json-v1', indexIdentity:analysisIndexIdentity(indexIdentity), validatedBlockCount: value.blocks.length };
 }
-const modes = [undefined, 'intra', 'inter', 'skip'] as const;
-export function readBlock(view: DataView, i: number, stride: 12 | 16): AnalysisBlock {
-  const at = i * stride, q = view.getInt16(at + 8, true), depthCode = view.getUint8(at + 11);
-  return {
-    x: view.getUint16(at, true), y: view.getUint16(at + 2, true), width: view.getUint16(at + 4, true), height: view.getUint16(at + 6, true),
-    qp: q === -32768 ? null : q, mode: modes[view.getUint8(at + 10)]!,
-    ...(depthCode ? {depth: depthCode - 1} : {}),
-    ...(stride === 16 ? {bits: view.getUint32(at + 12, true)} : {}),
-  };
-}
 /** Validate directly over bounded records, without a retained array of JS blocks. */
 export function validateRecords(frame: FrameMetadata, count: number, at: (i: number) => AnalysisBlock) {
   if (!Number.isSafeInteger(count) || count < 0 || count > BUDGET.blocks) throw new AnalysisFailure('resource-limit', 'Analysis block count exceeded');
@@ -179,7 +171,7 @@ export function validateProduct(value: AnalysisProduct) {
   if (!(payload instanceof ArrayBuffer) || payload.byteLength !== value.validatedBlockCount * stride ||
       payload.byteLength + PRODUCT_LIMIT.metadata > PRODUCT_LIMIT.frame) throw new Error('Invalid packed payload length');
   const view = new DataView(payload);
-  const mean = validateRecords(value, value.validatedBlockCount, i => readBlock(view, i, stride));
+  const mean = validateRecords(value, value.validatedBlockCount, packedBlockCursor(view, stride));
   if (mean !== value.qp.mean) throw new Error('Packed QP mismatch');
 }
 export function validateOutput(value: AnalysisOutput) { isProduct(value) ? validateProduct(value) : validateResult(value); }
@@ -216,14 +208,12 @@ export class OwnedBlocks {
   copy() { return structuredClone(this.#value); }
   view(): import('./contract.ts').ReadonlyAnalysisResult {
     const view = new DataView(this.#value.payload), count = this.#value.validatedBlockCount, stride = blockStride(this.#value.encoding);
-    // A frozen sparse array facade preserves the legacy read-only surface while
-    // decoding each requested record into an independent frozen object.
-    const blocks = new Proxy(Object.freeze(new Array<AnalysisBlock>(count)), {
-      get(target, key, receiver) { if(key===Symbol.iterator)return function*(){for(let i=0;i<count;i++)yield Object.freeze(readBlock(view,i,stride));}; if (typeof key === 'string' && /^(0|[1-9][0-9]*)$/.test(key)) return Number(key) < count ? Object.freeze(readBlock(view,Number(key),stride)) : undefined; return Reflect.get(target,key,receiver); },
-      has(target,key) { return typeof key === 'string' && /^(0|[1-9][0-9]*)$/.test(key) && Number(key) < count || Reflect.has(target,key); },
-    });
-    const freeze = (v:any):any => { if(v && typeof v === 'object') { Object.values(v).forEach(freeze); Object.freeze(v); } return v; };
-    return Object.freeze({...freeze(structuredClone(metadata(this.#value))), blocks});
+    const blocks = packedBlockView(view, count, stride);
+    function freeze<T>(v: T): T {
+      if (v && typeof v === 'object') { Object.values(v).forEach(freeze); Object.freeze(v); }
+      return v;
+    }
+    return Object.freeze({ ...freeze(structuredClone(metadata(this.#value))), blocks });
   }
   legacy(): AnalysisResult { return unpackBlocks(this.#value); }
   *[Symbol.iterator]() {

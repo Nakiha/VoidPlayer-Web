@@ -27,6 +27,7 @@ export class AnalysisCache {
     if (old) this.bytes -= old.bytes; this.entries.delete(id);
     while (this.bytes + bytes > BUDGET.cacheBytes && this.entries.size) { const [key, entry] = this.entries.entries().next().value!; this.entries.delete(key); this.bytes -= entry.bytes; }
     this.entries.set(id,{owner,view:owner.view(),bytes,key:productKey(value.picture,value.buildId,isProduct(value)?value.indexIdentity:indexIdentity,'blocks')}); this.bytes += bytes;
+    return owner;
   }
   *readablePictures(source:string,buildId:string,indexIdentity:ProductIndexIdentity|null) {for(const entry of this.entries.values())if(entry.view.picture.sourceVersion===source&&entry.key===productKey(entry.view.picture,buildId,indexIdentity,'blocks'))yield {picture:structuredClone(entry.view.picture),sourcePtsUs:entry.view.sourcePtsUs};}
   invalidateSource(source:string) { for(const [id,entry] of this.entries)if(entry.view.picture.sourceVersion===source){this.bytes-=entry.bytes;this.entries.delete(id);} }
