@@ -163,7 +163,7 @@ export async function buildFfmpegIndexDocument(
     if (primeResult !== 1) {
       throw new Error('服务端 FFmpeg 无法确定首个可显示画面的时间轴起点。');
     }
-    const firstPts = BigInt(core.ccall('vp_last_ticks', 'i64', ['number'], [ctx]) as number);
+    const firstPts = core.ccall('vp_last_ticks', 'i64', ['number'], [ctx]);
     if (firstPts === -1n) throw new Error('服务端 FFmpeg 首帧时间戳无效。');
     const metadata: FfmpegIndexStreamMetadata = {
       schema: FFMPEG_INDEX_SCHEMA, kind: 'ffmpeg-container', size: fileSize,

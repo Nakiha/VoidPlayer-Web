@@ -3,8 +3,14 @@ import { ffmpegColorInfo } from '../media/ffmpeg-color.ts';
 import { rgbaDescription, validateDescription } from '../media/frame-description.ts';
 import type { FrameDescription } from '../media/frame-description.ts';
 import { copyPixelPlane } from './pixels.ts';
+import type { PlaybackWasmCore } from './playback-core.ts';
+
+type FrameReader = Partial<Pick<PlaybackWasmCore, '_vp_frame_plane_abi' | '_vp_frame_plane_data' | '_vp_frame_plane_stride'
+  | '_vp_picture_info' | '_vp_picture_abi_version'>> & {
+  ccall(name: string, result: 'pointer' | 'string', types: string[], args: number[]): number | string;
+};
 export type WasmFrameOutput = { pts: number; duration: number; description: FrameDescription; pixels: ArrayBuffer; picture?: {au: number; stream: string; configuration: number} };
-export function requireFrameAbi(core: any): void {
+export function requireFrameAbi(core: Partial<PlaybackWasmCore>): void {
   if (typeof core._vp_frame_info!=='function' || typeof core._vp_frame_format!=='function') throw new MediaOpenError('decode','WASM core 缺少完整帧描述接口，请同步当前锁定版本。');
   if (typeof core._vp_frame_plane_abi !== 'function' || core._vp_frame_plane_abi() !== 1 ||
     typeof core._vp_frame_plane_data !== 'function' || typeof core._vp_frame_plane_stride !== 'function') {
@@ -12,10 +18,10 @@ export function requireFrameAbi(core: any): void {
   }
 }
 /** Copy descriptor and exactly its valid pixels before any further decode call. */
-export function readWasmFrame(core: any, heap: () => Uint8Array, ctx: number, recycle?: ArrayBuffer): WasmFrameOutput {
+export function readWasmFrame(core: FrameReader, heap: () => Uint8Array, ctx: number, recycle?: ArrayBuffer): WasmFrameOutput {
   const ptr=core.ccall('vp_frame_info','pointer',['number'],[ctx]);
   const memory=heap();
-  if (!Number.isSafeInteger(ptr)||ptr<=0||ptr+160>memory.byteLength) throw new MediaOpenError('decode','WASM 帧描述指针越界。');
+  if (typeof ptr !== 'number' || !Number.isSafeInteger(ptr)||ptr<=0||ptr+160>memory.byteLength) throw new MediaOpenError('decode','WASM 帧描述指针越界。');
   const view=new DataView(memory.buffer,ptr,160);
   if (view.getUint32(16,true)!==2||view.getUint32(20,true)!==160) throw new MediaOpenError('decode','WASM 帧描述版本不兼容。');
   const pts=Number(view.getBigInt64(0,true)),duration=Number(view.getBigInt64(8,true));
@@ -44,11 +50,14 @@ export function readWasmFrame(core: any, heap: () => Uint8Array, ctx: number, re
     description.colorFallback='swscale-rgba';
     description.stride=description.width*4; description.byteLength=description.stride*description.height;
   }
-  description.sourcePixelFormat=core.ccall('vp_frame_format','string',['number'],[ctx])||null;
+  const format = core.ccall('vp_frame_format', 'string', ['number'], [ctx]);
+  if (typeof format !== 'string') throw new MediaOpenError('decode', 'WASM 输出像素格式无效。');
+  description.sourcePixelFormat = format || null;
   validateDescription(description,description.byteLength);
   const len=description.byteLength;
   const out=recycle?.byteLength===len?new Uint8Array(recycle):new Uint8Array(len);
-  if (layout !== 0 && typeof core._vp_frame_plane_abi === 'function' && core._vp_frame_plane_abi() === 1) {
+  if (layout !== 0 && core._vp_frame_plane_abi?.() === 1) {
+    if (!core._vp_frame_plane_data || !core._vp_frame_plane_stride) throw new MediaOpenError('decode', 'WASM 输出平面接口不完整。');
     for (const [i,p] of description.yuv!.planes.entries()) {
       const pointer = core._vp_frame_plane_data(ctx, i) >>> 0, stride = core._vp_frame_plane_stride(ctx, i);
       if (!pointer) throw new MediaOpenError('decode', 'WASM 输出像素平面指针无效。');
@@ -57,7 +66,7 @@ export function readWasmFrame(core: any, heap: () => Uint8Array, ctx: number, re
   } else {
     const pixelPtr=core.ccall('vp_pixels','pointer',['number'],[ctx]);
     const pixels=heap(); // Both string calls and lazy RGBA conversion can grow memory.
-    if(!Number.isSafeInteger(pixelPtr)||pixelPtr<=0||pixelPtr+storageBytes>pixels.byteLength)throw new MediaOpenError('decode','WASM 输出像素范围越界。');
+    if(typeof pixelPtr !== 'number' || !Number.isSafeInteger(pixelPtr)||pixelPtr<=0||pixelPtr+storageBytes>pixels.byteLength)throw new MediaOpenError('decode','WASM 输出像素范围越界。');
     copyPixelPlane(pixels, pixelPtr + (layout === 0 ? y * storageStride + x * 4 : 0), layout === 0 ? storageStride : len,
       out, 0, layout === 0 ? description.stride! : len, layout === 0 ? description.stride! : len, layout === 0 ? description.height : 1);
   }

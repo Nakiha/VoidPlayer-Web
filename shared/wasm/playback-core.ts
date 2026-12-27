@@ -1,0 +1,65 @@
+/** Emscripten playback ABI. Keep the JS glue boundary separate from decoded
+ * frame descriptors, container metadata and the independent analysis core. */
+export type WasmReturn = 'number' | 'pointer' | 'string' | 'i64' | null;
+export type WasmValue<T extends WasmReturn> = T extends 'i64' ? bigint : T extends 'string' ? string : T extends null ? void : number;
+
+export interface PlaybackWasmCore {
+  ccall<T extends WasmReturn>(name: string, result: T, types: string[], args: unknown[]): WasmValue<T>;
+  FS: { writeFile(path: string, data: Uint8Array): void; readFile(path: string): Uint8Array; unlink(path: string): void };
+  vpBlobs: Map<number, unknown>;
+  vpDemuxError?: unknown;
+  HEAPU8: Uint8Array;
+  _malloc(size: number): number;
+  _free(ptr: number): void;
+  _vp_create(): number;
+  _vp_destroy(ctx: number): void;
+  _vp_open_blob(ctx: number, handle: number, size: bigint): number;
+  _vp_prime_first_presentable(ctx: number): number;
+  _vp_width(ctx: number): number;
+  _vp_height(ctx: number): number;
+  _vp_tb_num(ctx: number): number;
+  _vp_tb_den(ctx: number): number;
+  _vp_stream_index(ctx: number): number;
+  _vp_pixel_format(ctx: number): number;
+  _vp_core_build_id(): number;
+  _vp_set_threads(count: number): void;
+  _vp_set_vvc_threads(count: number): void;
+  _vp_set_vvc_frame_contexts(count: number): void;
+  _vp_set_vvc_frame_context_capacity(count: number): void;
+  _vp_set_vvc_thread_capacity(count: number): void;
+  _vp_grow_vvc_threads(ctx: number, count: number): number;
+  _vp_grow_vvc_frame_contexts(ctx: number, count: number): number;
+  _vp_vvc_tuning(ctx: number): number;
+  _vp_decoder_threads(ctx: number): number;
+  _vp_decoder_frame_contexts(ctx: number): number;
+  _vp_frame_info(ctx: number): number;
+  _vp_frame_format(ctx: number): number;
+  _vp_frame_plane_abi(): number;
+  _vp_frame_plane_data(ctx: number, plane: number): number;
+  _vp_frame_plane_stride(ctx: number, plane: number): number;
+  _vp_picture_abi_version(): number;
+  _vp_picture_info(ctx: number): number;
+  _vp_identity_config(ctx: number): number;
+  _vp_identity_config_bytes(ctx: number): number;
+  _vp_index_abi_version(): number;
+  _vp_index_stream_abi_version(): number;
+  _vp_index_record_bytes(): number;
+  _vp_index_export_bytes(ctx: number): number;
+  _vp_index_export(ctx: number, ptr: number, bytes: number): number;
+  _vp_index_import(ctx: number, ptr: number, count: number): number;
+  _vp_index_import_begin(ctx: number): number;
+  _vp_index_import_batch(ctx: number, ptr: number, count: number, sequence: number, stable: bigint, final: number): number;
+  _vp_index_recovery_abi_version(): number;
+  _vp_index_integrity(ctx: number): number;
+  _vp_index_truncated_at(ctx: number): bigint;
+  _vp_index_end_dts(ctx: number): bigint;
+  _vp_index_seek_anchors(ctx: number): number;
+  _vp_extract_frames(ctx: number): number;
+  _vp_packet_config_bytes(): number;
+  _vp_packet_open(ctx: number, codec: number, data: number, size: number): number;
+  _vp_packet_open_config(ctx: number, codec: number, data: number, size: number, config: number): number;
+  _vp_packet_reset(ctx: number): void;
+  _vp_packet_alloc(ctx: number, bytes: number): number;
+  _vp_packet_receive(ctx: number, minPts: bigint): number;
+  _vp_packet_try_send(ctx: number, pts: bigint, dts: bigint, key: number, eof: number): number;
+}

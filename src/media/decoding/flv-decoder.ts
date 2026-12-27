@@ -196,19 +196,31 @@ export async function nativeFlvDecoder(index: PacketDecodeIndex, initialConfig?:
   };
 }
 
-// Emscripten's generated module has a dynamically named C API.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function wasmFlvDecoder(index: PacketConfiguration, glueURL: string, wasmBinary?: Uint8Array, budget: DecodeThreads = 1): Promise<PacketDecoder> {
   const threads = decodeThreadsForCodec(budget, index.codec);
   const tuning = index.codec === 'vvc' && typeof budget === 'object' ? budget.vvcTuning : undefined;
-  const { core, heap } = await loadCore(glueURL, wasmBinary, undefined, tuning?.threads ?? threads);
-  requireFrameAbi(core);
+  const runtime = await loadCore(glueURL, wasmBinary, undefined, tuning?.threads ?? threads);
+  const { core } = runtime;
+  let ctx = 0, closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    try { if (ctx) core._vp_destroy(ctx); }
+    finally { runtime.release(); }
+  };
+  try {
+    requireFrameAbi(core);
+    core._vp_set_threads(threads);
+    if (index.codec === 'vvc' && typeof budget === 'object') core._vp_set_vvc_frame_contexts?.(budget.vvcFrameContexts);
+    ctx = core._vp_create();
+    if (!ctx) throw new MediaOpenError('resource', '无法创建 FLV 解码上下文。');
+    return openWasmPackets(index, runtime, ctx, tuning, close);
+  } catch (error) { close(); throw error; }
+}
+
+function openWasmPackets(index: PacketConfiguration, { core, heap }: Awaited<ReturnType<typeof loadCore>>, ctx: number,
+  tuning: Parameters<typeof createVvcTuner>[3], close: () => void): PacketDecoder {
   if (typeof core._vp_packet_open !== 'function') throw new MediaOpenError('decode', 'WASM core 版本过旧，请同步带 FLV 压缩包接口的产物。');
-  const call = (name: string, types: string[], args: unknown[], result: string | null = 'number') => core.ccall(name, result, types, args);
-  call('vp_set_threads', ['number'], [threads], null);
-  if (index.codec === 'vvc' && typeof budget === 'object') core._vp_set_vvc_frame_contexts?.(budget.vvcFrameContexts);
-  const ctx = call('vp_create', [], []);
-  if (!ctx) throw new MediaOpenError('resource', '无法创建 FLV 解码上下文。');
   const tuner = createVvcTuner(core, heap, ctx, tuning);
   const configure = (next: PacketConfiguration) => {
     const description = next.codec === 'av1' ? next.description.subarray(4) : next.description;
@@ -222,18 +234,18 @@ export async function wasmFlvDecoder(index: PacketConfiguration, glueURL: string
         const ptr=core._malloc(40) >>> 0;if(!ptr)throw new MediaOpenError('resource','Cannot allocate packet parameters');
         const p=next.codecParameters;
         try{const view=new DataView(heap().buffer);[1,40,p.width,p.height,p.sarNum,p.sarDen,p.colorPrimaries,p.colorTransfer,p.colorSpace,p.colorRange].forEach((v,i)=>view.setInt32(ptr+i*4,v,true));
-          status=call('vp_packet_open_config',['number','string','number','number','number'],[ctx,next.codec,extra,description.length,ptr]);
+          status=core.ccall('vp_packet_open_config','number',['number','string','number','number','number'],[ctx,next.codec,extra,description.length,ptr]);
         }finally{core._free(ptr);}
-      }else status=call('vp_packet_open', ['number', 'string', 'number', 'number'], [ctx, next.codec, extra, description.length]);
+      }else status=core.ccall('vp_packet_open', 'number', ['number', 'string', 'number', 'number'], [ctx, next.codec, extra, description.length]);
       if(status!==0) throw new MediaOpenError('decode', `WASM 无法初始化 ${next.codec} 解码器。`);
     } finally { core._free(extra); }
   };
-  try { configure(index); } catch (error) { call('vp_destroy', ['number'], [ctx], null); throw error; }
+  configure(index);
   const canRetry = typeof core._vp_packet_try_send === 'function';
   let packetPending = false;
   const submit = (pts: bigint, dts: bigint, key: number, eof: number) => {
-    const status = call(canRetry ? 'vp_packet_try_send' : 'vp_packet_send',
-      ['number', 'i64', 'i64', 'number', 'number'], [ctx, pts, dts, key, eof]);
+    const status = canRetry ? core._vp_packet_try_send(ctx, pts, dts, key, eof)
+      : core.ccall('vp_packet_send', 'number', ['number', 'i64', 'i64', 'number', 'number'], [ctx, pts, dts, key, eof]);
     if (canRetry && status === 1) return false;
     if (status !== 0) throw new MediaOpenError('decode', `WASM 无法提交${eof ? '解码结束信号' : '视频包'}（返回值 ${status}）。`);
     return true;
@@ -243,14 +255,14 @@ export async function wasmFlvDecoder(index: PacketConfiguration, glueURL: string
     kind: 'ffmpeg-wasm', tuneVvc, recordInputWait: tuneVvc ? tuner!.recordInputWait : undefined,
     async reconfigure(next) { packetPending = false; configure(next); },
     metadata() {
-      return { ...decoderConcurrency(core, ctx), colorSource: 'decoder', pixelFormat: typeof core._vp_pixel_format === 'function' ? call('vp_pixel_format', ['number'], [ctx], 'string') || null : null,
-        color: ffmpegColorInfo({ colorPrimaries: call('vp_color_primaries', ['number'], [ctx]), colorTransfer: call('vp_color_transfer', ['number'], [ctx]),
-          colorSpace: call('vp_color_space', ['number'], [ctx]), colorRange: call('vp_color_range', ['number'], [ctx]) }) };
+      return { ...decoderConcurrency(core, ctx), colorSource: 'decoder', pixelFormat: typeof core._vp_pixel_format === 'function' ? core.ccall('vp_pixel_format', 'string', ['number'], [ctx]) || null : null,
+        color: ffmpegColorInfo({ colorPrimaries: core.ccall('vp_color_primaries', 'number', ['number'], [ctx]), colorTransfer: core.ccall('vp_color_transfer', 'number', ['number'], [ctx]),
+          colorSpace: core.ccall('vp_color_space', 'number', ['number'], [ctx]), colorRange: core.ccall('vp_color_range', 'number', ['number'], [ctx]) }) };
     },
-    reset() { packetPending = false; call('vp_packet_reset', ['number'], [ctx], null); },
+    reset() { packetPending = false; core._vp_packet_reset(ctx); },
     async send(bytes, packet) {
       if (!packetPending) {
-        const ptr = call('vp_packet_alloc', ['number', 'number'], [ctx, bytes.length], 'pointer');
+        const ptr = core._vp_packet_alloc(ctx, bytes.length) >>> 0;
         if (!ptr) throw new MediaOpenError('resource', '无法分配视频包内存。');
         checkedHeap(heap(), ptr, bytes.length, '写入压缩视频包').set(bytes, ptr);
       }
@@ -259,14 +271,14 @@ export async function wasmFlvDecoder(index: PacketConfiguration, glueURL: string
       return !packetPending;
     },
     receive(minimum, recycle) {
-      const status = call('vp_packet_receive', ['number', 'i64'], [ctx, BigInt(minimum)]);
+      const status = core._vp_packet_receive(ctx, BigInt(minimum));
       if (status < 0) throw new MediaOpenError('decode', 'WASM 无法解码 FLV 视频包。');
       if (!status) return null;
       const output=readWasmFrame(core,heap,ctx,recycle);
       return {...output,width:output.description.width,height:output.description.height};
     },
     async drain() { return submit(0n, 0n, 0, 1); },
-    close() { call('vp_destroy', ['number'], [ctx], null); },
+    close,
   };
 }
 

@@ -1,3 +1,4 @@
+import type { PlaybackWasmCore } from './playback-core.ts';
 import type * as Wasm from './runtime-types.d.ts';
 declare const WebAssembly: typeof Wasm;
 /** Capture the actual memory through Emscripten's public instantiation hook.
@@ -5,18 +6,20 @@ declare const WebAssembly: typeof Wasm;
  * worker. External callers must get a current view from memory.buffer instead.
  */
 export async function instantiateCore(
-  factory: (options: Record<string, unknown>) => Promise<any>, binary: Uint8Array, maxMemoryBytes?: number, pthreadPoolSize?: number,
+  factory: (options: Record<string, unknown>) => Promise<PlaybackWasmCore>, input: Uint8Array | { module: Wasm.Module },
+  maxMemoryBytes?: number, pthreadPoolSize?: number, onMemory?: (memory: Wasm.Memory) => void,
 ) {
-  const module = await WebAssembly.compile(binary as Uint8Array<ArrayBuffer>);
+  const module = input instanceof Uint8Array ? await WebAssembly.compile(input as Uint8Array<ArrayBuffer>) : input.module;
   let memory: Wasm.Memory | undefined;
   const core = await factory({
-    wasmBinary: binary, vpPthreadPoolSize: pthreadPoolSize,
+    wasmBinary: input instanceof Uint8Array ? input : undefined, vpPthreadPoolSize: pthreadPoolSize,
     instantiateWasm(imports: Wasm.Imports, receive: (instance: Wasm.Instance, module: Wasm.Module) => void) {
       const instance = new WebAssembly.Instance(module, imports);
       const memories = new Set([...Object.values(instance.exports), ...Object.values(imports).flatMap(Object.values)].filter(value => value instanceof WebAssembly.Memory));
       if (memories.size !== 1) throw new Error('WASM core 必须提供唯一的线性内存。');
       memory = [...memories][0] as Wasm.Memory;
       if (maxMemoryBytes !== undefined) limitMemoryGrowth(memory, maxMemoryBytes);
+      onMemory?.(memory);
       receive(instance, module);
       return instance.exports;
     },

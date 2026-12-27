@@ -219,12 +219,17 @@ test('WASM fallback handles an MPEG-2 TS sample through the finite JS PES adapte
     assert.equal(source.info.codec, 'mpeg2video');
     assert.equal(source.info.width, 1280); assert.equal(source.info.height, 720);
     assert.equal(source.info.firstPtsUs, 316667);
-    assert.ok(Math.abs(source.info.durationUs - 10000000) <= 100);
     const first = await source.frameAt(0);
-    assert.equal(first.ptsUs, 0); assert.equal(first.sourcePtsUs, 316667);
+    try { assert.equal(first.ptsUs, 0); assert.equal(first.sourcePtsUs, 316667); }
+    finally { first.close(); }
+    // The first TS picture can precede EOF. Check full duration only once the scan finishes.
+    await source.ensureIndexed!();
+    assert.equal(source.info.indexState, 'complete');
+    assert.ok(Math.abs(source.info.durationUs - 10000000) <= 100);
     const after = await source.framesAfter(0, 2);
     assert.equal(after.length, 2);
     assert.ok(Math.abs(after[0].ptsUs - 16667) <= 2 && Math.abs(after[1].ptsUs - 33333) <= 2);
+    after.forEach(frame => frame.close());
     assert.ok(source.framesFollowing, 'actual FFmpeg source supplies strict playback successors');
     const stream=source.framesFollowing!(0),sequence:number[]=[];
     for(let i=0;i<3;i++){const next=await stream.next();assert.equal(next.done,false);sequence.push(next.value!.ptsUs);next.value!.close();}
@@ -238,6 +243,7 @@ test('WASM fallback handles an MPEG-2 TS sample through the finite JS PES adapte
     const back = await source.frameAt(0);
     assert.equal(back.ptsUs, 0);
     assert.ok(late.ptsUs > 4999000 && late.ptsUs <= 5000000);
+    late.close(); back.close();
   } finally { source.dispose(); }
 });
 
