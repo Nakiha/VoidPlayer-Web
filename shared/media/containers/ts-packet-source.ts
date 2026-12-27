@@ -172,24 +172,38 @@ export class TsPacketSource {
     }
     return { ...evidence, vclNalUnits, irap };
   }
+  /** InputTrack.id is the parser's track ordinal. Only the transport PSI
+   * identifies the PID. Reuse the probed prefix in both IO paths. */
+  private async transportHead(indexing: boolean, expected?: number) {
+    const size = Math.min(188 * 348, Math.floor(this.reader.size / 188) * 188);
+    const head = await this.read(0, size, indexing);
+    let valid = 0;
+    while (valid < size && head[valid] === 0x47) valid += 188;
+    const psi = staticTsPsi(head.subarray(0, valid));
+    if (psi.videoStreams.length !== 1) throw new TsCombinationNotMigrated('requires one video stream');
+    const { pid, type } = psi.videoStreams[0];
+    if (expected !== undefined && pid !== expected) throw new TsSourceChangedError();
+    return { head, psi, pid, type };
+  }
   /** Seeking has its own cursor. It can never pull the forward-only scanner
    * ahead, or count playback IO against the index budget. */
-  private playbackInput() {
+  private playbackInput(head: Uint8Array) {
+    const read = withTsHead((at, n) => this.read(at, n), head);
     return this.input ??= new Input({ formats: [MPEG_TS], source: new CustomSource({
       getSize: () => this.index?.transportLimit ?? this.reader.size,
-      read: (start, end) => this.read(start, end - start), maxCacheSize: 1024 * 1024, prefetchProfile: 'fileSystem',
+      read: (start, end) => read(start, end - start), maxCacheSize: 1024 * 1024, prefetchProfile: 'fileSystem',
     }) });
   }
-  private async videoTrack(input: Input) {
+  private async videoTrack(input: Input, type: number) {
     await input.getFormat();
     this.check();
     const tracks = await input.getVideoTracks();
     if (tracks.length !== 1) throw new TsCombinationNotMigrated('requires one H.264/HEVC video track');
+    if (await tracks[0].getInternalCodecId() !== type) throw new TsSourceChangedError();
     return tracks[0];
   }
-  private async initialize(input: Input, pid?: number) {
-    const track = await this.videoTrack(input);
-    if (pid !== undefined && track.id !== pid) fail('video PID changed');
+  private async initialize(input: Input, type: number) {
+    const track = await this.videoTrack(input, type);
     const codec = await track.getCodec();
     if(codec!=='avc'&&codec!=='hevc')throw new TsCombinationNotMigrated('requires H.264/HEVC video');
     this.codec=codec==='avc'?'h264':'hevc';
@@ -216,14 +230,15 @@ export class TsPacketSource {
     this.configuration = configuration;
     const firstPicture = this.validatePicture(first.data, configuration, framing);
     if (!firstPicture.closedRandomAccess) fail('first picture must prove IDR');
-    return { track, sink, first, configuration, firstPicture };
+    return { sink, first, configuration, firstPicture };
   }
   finishServerPlayback(index: TsPacketIndex) {
     this.index = index;
     this.playbackPrefix = undefined;
   }
   async startServerPlayback(prefix: TsPlaybackPrefix) {
-    const { sink, first, configuration } = await this.initialize(this.playbackInput(), prefix.pid);
+    const { head, type } = await this.transportHead(false, prefix.pid);
+    const { sink, first, configuration } = await this.initialize(this.playbackInput(head), type);
     if (prefix.codec !== this.codec || !equal(Uint8Array.from(prefix.configuration), configuration)) throw new TsSourceChangedError();
     this.sink = sink;
     this.cursor = { au: 0, packet: first };
@@ -239,16 +254,10 @@ export class TsPacketSource {
       const restored = candidate && isVerifiedCompleteTsIndex(candidate) ? candidate : undefined;
       if (serverPlayback && !restored) throw new MediaOpenError('input', '服务端 TS 播放索引与媒体不一致。');
       const scan = new TsTransportScan(this.reader.size), clocks = new Map<number, PesClock>();
-      let input: Input, pid: number | undefined;
-      if (restored) input = this.playbackInput();
+      const { head, psi, pid, type } = await this.transportHead(true, restored?.pid);
+      let input: Input;
+      if (restored) input = this.playbackInput(head);
       else {
-        const size = Math.min(188 * 348, Math.floor(this.reader.size / 188) * 188);
-        const head = await this.read(0, size, true);
-        let valid = 0;
-        while (valid < size && head[valid] === 0x47) valid += 188;
-        const psi = staticTsPsi(head.subarray(0, valid));
-        if (psi.videoStreams.length !== 1) throw new TsCombinationNotMigrated('requires one video stream');
-        pid = psi.videoStreams[0].pid;
         // Hand the same aligned blocks to PSI, raw-clock validation and the
         // demuxer. A zero high-water mark keeps the first-frame pause real.
         const video = new TsVideoTransport();
@@ -258,7 +267,7 @@ export class TsPacketSource {
             const next = await blocks.next();
             this.check();
             if (next.done) { controller.close(); return; }
-            video.collect(next.value, this.scannedBytes, pid!, clocks);
+            video.collect(next.value, this.scannedBytes, pid, clocks);
             this.scannedBytes += next.value.length;
             this.publishProgress();
             controller.enqueue(next.value);
@@ -267,10 +276,10 @@ export class TsPacketSource {
         }, { highWaterMark: 0 });
         input = this.scanning = new Input({ formats: [MPEG_TS], source: new ReadableStreamSource(stream) });
       }
-      const { track, sink, first, configuration, firstPicture } = await this.initialize(input, pid);
+      const { sink, first, configuration, firstPicture } = await this.initialize(input, type);
       if (restored) {
         this.sink = sink;
-        if (!this.exactPictureMapping && restored.exactPictureMapping!==false || restored.codec !== this.codec || restored.pid !== track.id || !equal(Uint8Array.from(restored.configuration), configuration)
+        if (!this.exactPictureMapping && restored.exactPictureMapping!==false || restored.codec !== this.codec || !equal(Uint8Array.from(restored.configuration), configuration)
           || restored.packets[0].locator !== first.sequenceNumber || restored.packets[0].size !== first.byteLength
           || restored.packets[0].timestamp !== first.timestamp) throw new TsSourceChangedError();
         this.index = sealCompleteIndex(restored); this.indexReused = true; this.cursor = { au: 0, packet: first }; return restored;
@@ -279,7 +288,7 @@ export class TsPacketSource {
       const packets: TsPacketRecord[] = [], presentationTimes = new Set<number>();
       let highPts = -Infinity, lastIrap = -1;
       const publish = async (nextPtsUs: number) => {
-        const prefix = extendTsPrefix(this.playbackPrefix, this.codec, track.id, configuration, packets, packets.length, nextPtsUs);
+        const prefix = extendTsPrefix(this.playbackPrefix, this.codec, pid, configuration, packets, packets.length, nextPtsUs);
         this.playbackPrefix = prefix;
         await publishPrefix!(prefix);
         this.check();
@@ -326,7 +335,7 @@ export class TsPacketSource {
       if (!packets.length) fail('missing packet presentation timestamps');
       this.index = { schema: 2, ...(!this.exactPictureMapping?{exactPictureMapping:false as const}:{}), completeness: { state: 'complete', packets: packets.length }, kind: 'js-ts-packets', build: TS_PACKET_BUILD, sourceVersion: this.sourceVersion, size: this.reader.size,
         ...(scan.damage ? { indexIntegrity: 'prefix', indexTruncatedAt: scan.limit, transportLimit: scan.limit } : {}),
-        streamKey: 'video:0', pid: track.id, codec: this.codec, configuration: [...configuration], packets };
+        streamKey: 'video:0', pid, codec: this.codec, configuration: [...configuration], packets };
       this.indexedPackets = packets.length;
       this.index = sealCompleteIndex(this.index);
       this.publishProgress(true);
@@ -351,8 +360,8 @@ export class TsPacketSource {
     if (!this.sink && au === 0 && this.first) packet = this.first;
     else {
       if (!this.sink) {
-        const track = await this.videoTrack(this.playbackInput());
-        if (track.id !== index!.pid) throw new TsSourceChangedError();
+        const { head, type } = await this.transportHead(false, index!.pid);
+        const track = await this.videoTrack(this.playbackInput(head), type);
         this.sink = new EncodedPacketSink(track);
         this.first = undefined;
         if (au === 1) {

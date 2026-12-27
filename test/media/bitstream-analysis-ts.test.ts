@@ -9,7 +9,7 @@ import {analyzePicture,analyzeRange,analyzeStream} from '../../shared/analysis/b
 import {openAnalysisInput} from '../../shared/analysis/bitstream/input.ts';
 import {isAnnexB,nalRanges} from '../../shared/media/codecs/nal-framing.ts';
 import {pictureId} from '../../shared/analysis/bitstream/contract.ts';
-import {TsPacketSource,readTsPesClocks} from '../../shared/media/containers/ts-packet-source.ts';
+import {TsPacketSource, TsSourceChangedError, readTsPesClocks} from '../../shared/media/containers/ts-packet-source.ts';
 import {JsContainerEngine} from '../../src/media/decoding/js-container-engine.ts';
 import {JS_TS_MEDIA_INDEX_IDENTITY} from '../../shared/media/indexing/media-index-identity.ts';
 import {resolve} from 'node:path';
@@ -18,6 +18,13 @@ const signal=()=>new AbortController().signal;
 const sourceVersion='static-ts-fixture';
 test('lossless TS preserves all source VCLs, static config and independent block answers',async()=>{
  const f=await tsFixture(),core=await loadTsCore();
+ const pes = f.index.packets[0].pesOffset!;
+ assert.ok(pes >= 0 && f.bytes[pes] === 0x47);
+ assert.equal(f.index.pid, f.bytes.readUInt16BE(pes + 1) & 0x1fff);
+ const changed = new TsPacketSource(f.reader(), sourceVersion, signal());
+ try {
+   await assert.rejects(changed.startServerPlayback({ ...f.index, pid: f.index.pid ^ 1, nextPtsUs: f.pts(1) }), TsSourceChangedError);
+ } finally { changed.close(); }
  const input=await openAnalysisInput(f.reader(),signal(),false,{sourceVersion});
  const source=fs.readFileSync('fixtures/video/h264_9s_1920x1080.mp4');
  const mp4=await openAnalysisInput({size:source.length,read:async(o,n)=>source.subarray(o,o+n),close(){}},signal());
