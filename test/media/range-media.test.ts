@@ -61,8 +61,10 @@ test('Range reads cache blocks, reject invalid responses before consuming bodies
 });
 
 for (const name of ['h266_10s_1920x1080.mp4', 'h264_high422p_1s_320x180.mp4', 'hevc-packet-1080p.mp4', 'ffv1_yuv422p_8bit.mkv', 'mpeg2_10s_1280x720.ts']) {
-  test(`Remote WASM ${name}: bounded Range IO and frame-exact random/forward/backward/tail decoding`, { timeout: 120000 }, async () => {
+  test(`Remote WASM ${name}: bounded Range IO and frame-exact random/forward/backward/tail decoding`, { timeout: 120000 }, async t => {
     const bytes = await packetFixture(name), host = await serve(bytes);
+    // The local reference may fail before the remote decoder is created.
+    t.after(() => host.close());
     const coreDeps = await deps();
     const format=name.endsWith('.mp4')?'mp4':name.endsWith('.mkv')?'matroska':'ts',file=new File([bytes],name);const reference=await openPacketMedia(format,{file},file,{...coreDeps,forceWasm:true,sourceVersion:name});
     let source;
@@ -88,7 +90,7 @@ for (const name of ['h266_10s_1920x1080.mp4', 'h264_high422p_1s_320x180.mp4', 'h
       try { assert.equal(visiblePixelHash(actual.description, actual.pixels!), visiblePixelHash(expected.description, expected.pixels!)); }
       finally { actual.close(); expected.close(); }
       assert.deepEqual(await source.framesAfter(source.info.durationUs, 3), []);
-    } finally { source?.dispose(); reference.dispose(); await host.close(); }
+    } finally { source?.dispose(); reference.dispose(); }
   });
 }
 
