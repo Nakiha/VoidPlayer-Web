@@ -17,6 +17,7 @@ await withBrowserFixture({ caseName: 'theme', engine: name, pageOptions: {viewpo
  assert.equal(await theme(),'light');
  assert.equal(await windowColor(), '#f5f5f7');
  await page.locator('#settings-open').click();
+ await page.locator('#settings[open]').waitFor();
  assert.equal(await windowColor(), '#bcbec2', 'the app window matches the light settings backdrop');
  await page.locator('[data-theme-choice=dark]').click();
  assert.equal(await windowColor(), '#0d0d0d', 'the native backdrop follows a theme change while settings are open');
