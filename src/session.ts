@@ -7,8 +7,6 @@ import { OpportunisticAudio } from './media/audio/opportunistic-audio.ts';
 import { mediaDiagnostic } from '../shared/media/io/media-errors.ts';
 import type { MediaDiagnostic } from '../shared/media/io/media-errors.ts';
 import { SessionResources } from './session/resources.ts';
-import { schedulePresentationTick } from './presentation/presentation-tick.ts';
-import { wasmThreadMode } from './media/policy/wasm-threads.ts';
 import { type ReferenceDecode, type ColorMode, type DecodeConfiguration } from '../shared/color/decode-policy-types.ts';
 import { defaultColorOutput } from '../shared/color/color-output.ts';
 import type { ColorOutput } from '../shared/color/color-output.ts';
@@ -26,20 +24,17 @@ import { SessionAnnotations } from './session/annotations.ts';
 import { getTrackAnalysisCapabilities, locateTrackAnalysisSample, queryTrackAnalysis, rankTrackAnalysisFrame, resolveTrackAnalysisSeek } from './session/metadata-analysis.ts';
 import { currentColorEvidence, currentComparisonConditions, isSameColorConfiguration, persistColorConfiguration } from './session/color.ts';
 import { offerSessionThumbnail } from './session/thumbnail.ts';
-import { decoderPressureKind, type DecoderPressure, FrameQueue, PlaybackMeasurements, PlaybackStarvationMonitor, VvcGrowthPolicy, vvcInputLimited } from './session/playback.ts';
+import type { DecoderPressure } from './session/playback.ts';
+import { PlaybackCoordinator, type Track } from './session/playback-coordinator.ts';
 import { planBackwardStep, planForwardStep, slotValue, timeUs } from '../shared/review/model.ts';
 import type { FrameInfo, MediaInfo } from '../shared/media/types.ts';
 import type { Slot } from '../shared/review/model.ts';
-import type { DecodedFrame, MediaSource, VvcTuningAxis, VvcTuningState } from './media/contract.ts';
+import type { DecodedFrame, MediaSource } from './media/contract.ts';
 import type { AnalysisAxis, AnalysisQuery, AnalysisRank, AnalysisRankOptions, AnalysisResult, AnalysisSample, AnalysisStatus } from '../shared/analysis/metadata/types.ts';
 import { contextLog, log, operationContext, traceOperation, withLogContext } from './logging/log.ts';
 
 const errorText = (e: unknown) => e instanceof Error ? e.message : String(e);
 
-type Track = { visible?: boolean; source: MediaSource; frame: FrameInfo | null; offsetUs:number; failure?: { message: string; positionUs: number; reason?: string }; syncState?: 'index-wait' | 'catching-up';
-  /** source 实例 generation：每次打开/重建（含色彩模式切换）递增，
-   * 与稳定 mediaId 分离——mediaId 供标注/工作区引用，generation 隔离旧实例的异步结果。 */
-  sourceGen: number };
 type SourceOpener = (signal: AbortSignal, onProgress: MediaOpenProgress, configuration: DecodeConfiguration) => Promise<MediaSource>;
 export class ReviewSession {
   private metadataSource?: MediaSource;
@@ -112,7 +107,7 @@ export class ReviewSession {
       try{
         // Buffered frames belong to the old decoder/presentation contract, including
         // when an in-place reconfiguration later has to roll back.
-        this.releaseReaders('color-mode', entries.map(([, track]) => track.source));
+        this.playback.release('color-mode', entries.map(([, track]) => track.source));
         this.configuration.apply(requested);
         for(const [slot,track] of entries){
           const reusesSession=!!track.source.reconfigureColorMode;
@@ -137,7 +132,7 @@ export class ReviewSession {
         await this.onColorModeChange?.();
         if(!current() || signal.aborted)throw new DOMException('切换已取消。','AbortError');
         for(const p of prepared)this.draw(p.slot,p.frame);
-        this.releaseReaders('color-mode');
+        this.playback.release('color-mode');
         for(const p of prepared){
           if(!p.reusesSession){p.track.source.onInfoChange=undefined;p.track.source.dispose();}
           recordPresentedFrame(p.source,p.frame);
@@ -161,7 +156,7 @@ export class ReviewSession {
   private async rollbackPresentation(entries: [Slot, Track][], current: () => boolean, signal: AbortSignal,
     error: unknown, label: string, restoreSources: { slot: Slot; track: Track }[] = []) {
     const { colorMode: previous, referenceDecode: previousDecode } = this.configuration.snapshot();
-    this.releaseReaders('rollback', entries.map(([, track]) => track.source));
+    this.playback.release('rollback', entries.map(([, track]) => track.source));
     const rollbackErrors: Error[] = [];
     const isolate = (slot: Slot, track: Track, phase: 'source' | 'presentation' | 'redraw', cause: unknown) => {
       const failure = new Error(`${label}回滚失败（${phase}）：${errorText(cause)}`, {cause});
@@ -244,18 +239,7 @@ export class ReviewSession {
     return this.getState();
   }
   private revision = 0;
-  private stopPlayback: (() => void) | undefined;
-  // Playback state belongs to a source, not to its position in a track array.
-  private readers = new Map<MediaSource, FrameQueue>();
-  private releaseReaders(reason: string, sources: Iterable<MediaSource> = this.readers.keys()) {
-    for (const source of sources) {
-      const reader = this.readers.get(source);
-      if (!reader) continue;
-      reader.stop(); this.readers.delete(source);
-      log.debug('session', '释放播放队列', { mediaId: source.info.id, reason });
-    }
-  }
-  private measurements: PlaybackMeasurements | null = null;
+  private readonly playback = new PlaybackCoordinator(this.resources);
   private busy = false;
   private playing = false;
   private positionUs = 0;
@@ -410,7 +394,7 @@ export class ReviewSession {
    * Never include pixels, file contents or annotation bodies. */
   captureDiagnostics(reason: string, failure?: unknown) {
     const context = { reason, positionUs: this.positionUs, playing: this.playing, busy: this.busy };
-    log.warn('session', '故障现场：会话', { ...context, durationUs: this.durationUs, error: failure === undefined ? this.error : errorText(failure), mediaLoad: this.mediaLoad, playback: this.measurements?.snapshot() ?? null });
+    log.warn('session', '故障现场：会话', { ...context, durationUs: this.durationUs, error: failure === undefined ? this.error : errorText(failure), mediaLoad: this.mediaLoad, playback: this.playback.snapshot() });
     for (const [slot, track] of this.tracks) {
       const info = track.source.info;
       log.warn('session', '故障现场：轨道', { ...context, slot, mediaId: info.id, name: info.name, decoder: info.decoder,
@@ -419,7 +403,7 @@ export class ReviewSession {
         failure: track.failure ?? null,
         container: info.container, indexKind: info.indexKind, seekStrategy: info.seekStrategy, seekAnchorCount: info.seekAnchorCount,
         indexState: info.indexState, indexError: info.indexError, indexProgress: info.indexProgress, indexWaiting: info.indexWaiting, syncState: track.syncState, color: info.color });
-      log.warn('session', '故障现场：播放队列', { reason, slot, mediaId: info.id, queue: this.readers.get(track.source)?.snapshot() ?? null });
+      log.warn('session', '故障现场：播放队列', { reason, slot, mediaId: info.id, queue: this.playback.queueSnapshot(track.source) });
     }
   }
   get trackCount() { return this.tracks.size; }
@@ -436,7 +420,7 @@ export class ReviewSession {
       version: 1, busy: this.busy, playing: this.playing, positionUs: this.positionUs,
       durationUs: this.durationUs, error: this.error, lastDecodeMs: this.decodeMs,
       mediaLoad: this.mediaLoad,
-      playback: this.measurements?.snapshot() ?? null,
+      playback: this.playback.snapshot(),
       resources: this.resources.snapshot(),
       frameEvidence: 'decoded-and-drawn-to-canvas', audio: this.audioSlot ? 'opportunistic' : 'muted', audioSlot: this.audioSlot, audioStatus: this.audioOutput.status, audioPacketsPlayed: this.audioOutput.playedPackets,
       color: currentColorEvidence(this.configuration.snapshot()), ...this.configuration.snapshot(),
@@ -571,7 +555,11 @@ export class ReviewSession {
     }
     return resolved;
   }
-  private get durationUs() { return Math.max(0, ...[...this.tracks.values()].filter(t => !t.failure).map(t => t.source.info.durationUs + t.offsetUs)); }
+  private get durationUs() {
+    let end = 0;
+    for (const track of this.tracks.values()) if (!track.failure) end = Math.max(end, track.source.info.durationUs + track.offsetUs);
+    return end;
+  }
   pause() {
     this.audioOutput.pause();
     const wasPlaying = this.playing;
@@ -580,8 +568,7 @@ export class ReviewSession {
     // 中止旧定位的解码等待，使其快速释放会话队列；后台 frameAt 仍在继续时，
     // 其迟到帧由各 drawAt/step 的 releaseLate 负责 close，不提交、不改游标。
     this.decodeAbort?.abort(new DOMException('定位已取消。', 'AbortError'));
-    this.stopPlayback?.();
-    this.stopPlayback = undefined;
+    this.playback.pause();
     this.playing = false;
     this.busy = false;
     if (wasPlaying) log.info('session', '暂停播放', { positionUs: this.positionUs });
@@ -683,7 +670,7 @@ export class ReviewSession {
           // buffered frames, alignment offsets and annotation anchors survive.
           this.draw(slot, frame); recordPresentedFrame(opened, frame);
           const resume = this.playing;
-          if (resume) { ++this.revision; this.stopPlayback?.(); this.stopPlayback = undefined; }
+          if (resume) { ++this.revision; this.playback.pause(); }
           const behind = resume && frame.ptsUs + frame.durationUs <= this.positionUs && opened.info.durationUs > this.positionUs;
           this.tracks.set(slot, { source: opened, frame: this.frameInfo(frame), offsetUs: 0, sourceGen: ++this.nextSourceGen, ...(behind ? { syncState: 'catching-up' as const } : {}) });
           this.catalog.set(opened.info.id, opened.info);
@@ -732,11 +719,11 @@ export class ReviewSession {
     ++this.analysisIntentSeq;
     await this.run('removeTrack', { slot }, async (current, signal) => {
       const track = this.tracks.get(slot);
-      if (track) this.releaseReaders('remove', [track.source]);
+      if (track) this.playback.release('remove', [track.source]);
       this.tracks.delete(slot);
       this.pruneCatalog();
       if (track && !track.failure) track.source.dispose();
-      if (!this.tracks.size) { this.positionUs = 0; this.measurements = null; }
+      if (!this.tracks.size) { this.positionUs = 0; this.playback.resetMeasurements(); }
       else if (this.positionUs >= this.durationUs) await this.drawAt(this.durationUs - 1, current, this.tracks, undefined, undefined, undefined, signal);
       log.info('session', '关闭轨道', { slot, mediaId: track?.source.info.id });
     });
@@ -757,7 +744,7 @@ export class ReviewSession {
       if (this.tracks.get(slot) !== track || !track.frame) throw new DOMException('轨道已变更。', 'AbortError');
       const started = performance.now(), position = this.positionUs;
       const local = fromOffsetUs === undefined || fromOffsetUs === track.offsetUs ? undefined : position - fromOffsetUs;
-      this.releaseReaders('offset-step', [track.source]);
+      this.playback.release('offset-step', [track.source]);
       const frame = await adjacentOffsetFrame(track.source, direction, signal, track.frame.ptsUs, local);
       try {
         signal.throwIfAborted();
@@ -802,7 +789,7 @@ export class ReviewSession {
     // 先记录 failure 再拍快照：captureDiagnostics 的轨道事件才能带上失败原因。
     track.failure = { message: errorText(error), positionUs: this.positionUs };
     this.captureDiagnostics(`track-${slot}-failure`, error);
-    this.releaseReaders('track-failed', [track.source]);
+    this.playback.release('track-failed', [track.source]);
     try { track.source.dispose(); } catch (cleanup) { log.warn('session', '故障轨道释放失败', { slot, error: errorText(cleanup) }); }
     log.warn('session', '轨道已停用，其余轨道继续', { slot, mediaId: track.source.info.id, ...track.failure });
   }
@@ -862,7 +849,7 @@ export class ReviewSession {
   // frame on tracks the target does not move.
   private async stepForward(entries: [Slot, Track][], current: () => boolean, signal?: AbortSignal) {
     const start = performance.now();
-    const readers = entries.map(([, t]) => this.frameReader(t));
+    const readers = entries.map(([, t]) => this.playback.reader(t));
     readers.forEach(reader => reader.suspend());
     const count = entries.length === 1 ? 1 : 2;
     const probed = await Promise.allSettled(readers.map((reader, i) =>
@@ -890,7 +877,7 @@ export class ReviewSession {
     this.decodeMs = Math.round(performance.now() - start);
   }
   private async stepBackward(entries: [Slot, Track][], current: () => boolean, signal?: AbortSignal) {
-    this.releaseReaders('step', entries.map(([, t]) => t.source));
+    this.playback.release('step', entries.map(([, t]) => t.source));
     const decodeTasks = entries.map(async ([slot, t]) => {
       const currentUs = t.frame!.ptsUs;
       if (currentUs <= 0) return [slot, null] as const;
@@ -923,16 +910,6 @@ export class ReviewSession {
     const kept = new Set(entries.map(([slot]) => slot).filter(slot => !selected.has(slot)));
     await this.drawAt(target, current, this.tracks, undefined, selected, kept, signal);
   }
-  private frameReader(track: Track) {
-    let reader = this.readers.get(track.source);
-    if (!reader) {
-      const pts = track.frame!.ptsUs;
-      const frames = track.source.framesFollowing?.(pts) ?? track.source.framesFrom(pts);
-      reader = new FrameQueue(frames, 4, undefined, this.resources, track.source.info.width * track.source.info.height * 4);
-      this.readers.set(track.source, reader);
-    }
-    return reader;
-  }
   private presentFrame(slot: Slot, track: Track, frame: DecodedFrame) {
     this.draw(slot, frame);
     recordPresentedFrame(track.source, frame);
@@ -953,7 +930,7 @@ export class ReviewSession {
   private async drawAt(ptsUs: number, current: () => boolean, tracks = this.tracks, commit?: () => void, selected?: Map<Slot, DecodedFrame>, kept?: Set<Slot>, signal?: AbortSignal) {
     const entries = [...tracks].filter(([, t]) => !t.failure);
     const start = performance.now();
-    this.releaseReaders('position', entries.filter(([slot]) => !kept?.has(slot)).map(([, t]) => t.source));
+    this.playback.release('position', entries.filter(([slot]) => !kept?.has(slot)).map(([, t]) => t.source));
     // Kept tracks hold their current frame (a fair-step target that does not
     // move them); re-resolving them by time could jump past an unseen frame.
     // REVIEW-03：解码等待可随新意图中止；迟到帧在 releaseLate 中 close，不提交。
@@ -1003,7 +980,7 @@ export class ReviewSession {
     this.error = null; this.errorDiagnostic = undefined;
     ++this.revision;
     this.playing = true;
-    this.measurements = null;
+    this.playback.resetMeasurements();
     scoped.info('session', '开始播放', { positionUs: this.positionUs });
     const revision = this.revision;
     const base = this.positionUs;
@@ -1012,202 +989,44 @@ export class ReviewSession {
     void this.playbackLoop(revision, base, start);
     return this.getState();
   }
-  private readonly vvcGrowth = new WeakMap<MediaSource, { policy: VvcGrowthPolicy; blocked: Set<VvcTuningAxis>; pending: boolean }>();
   onDecoderPressure?: (kind: DecoderPressure) => void;
-  private readonly reportedPressure = new Set<DecoderPressure>();
-  // Decoders run independently. A bounded queue provides backpressure; the
-  // common clock waits for both tracks instead of leaving their frames behind.
   private async playbackLoop(revision: number, base: number, start: number) {
-    const scoped = contextLog();
     const active = () => this.playing && revision === this.revision;
-    const entries = this.playableEntries();
-    const readers = entries.map(([slot, t]) => {
-      const reused = this.readers.has(t.source);
-      const reader = this.frameReader(t);
-      scoped.debug('session', '播放队列就绪', { slot, mediaId: t.source.info.id, reused, frameUs: t.frame!.ptsUs, buffer: reader.snapshot() });
-      return reader;
-    });
-    readers.forEach(r => r.resume());
-    const metrics = this.measurements = new PlaybackMeasurements(Object.fromEntries(entries.map(([slot, track]) => [slot, track.sourceGen])));
-    const pressureWatches = this.onDecoderPressure && wasmThreadMode() === 'auto' ? entries.flatMap(([, track], i) => {
-      const kind = decoderPressureKind(track.source);
-      return kind && !this.reportedPressure.has(kind) ? [{ kind, track, i, monitor: new PlaybackStarvationMonitor(), inputWaitMs: track.source.inputWaitMs ?? 0 }] : [];
-    }) : [];
-    const tuningSource = this.tracks.size === 1 ? entries[0]?.[1].source : undefined;
-    const tuneVvc = tuningSource?.tuneVvc?.bind(tuningSource);
-    const monitor = tuneVvc ? new PlaybackStarvationMonitor() : null;
-    let tuning = tuningSource && this.vvcGrowth.get(tuningSource);
-    if (tuneVvc && tuningSource && !tuning) {
-      const blocked = new Set<VvcTuningAxis>();
-      tuning = { blocked, policy: new VvcGrowthPolicy(blocked), pending: false };
-      this.vvcGrowth.set(tuningSource, tuning);
-    }
-    const growth = tuning;
-    growth?.policy.restartObservation();
-    let deferred: { core: VvcTuningState; window: NonNullable<ReturnType<PlaybackStarvationMonitor['sample']>>; deadline: number } | undefined;
-    const grow = async (axis: VvcTuningAxis, core: VvcTuningState, window: NonNullable<ReturnType<PlaybackStarvationMonitor['sample']>>) => {
-      if (!active() || this.tracks.size !== 1 || globalThis.document?.visibilityState === 'hidden') return;
-      try {
-        const result = await tuneVvc!(axis);
-        growth?.policy.applied(axis, window, core, result);
-        if (!active()) return;
-        monitor?.reset();
-        scoped.info('media', 'VVC 实时扩容结果', { mediaId: tuningSource?.info.id, axis, observation: window, before: core, result });
-      } catch (error) {
-        if (active()) scoped.warn('media', 'VVC 实时扩容失败', { mediaId: tuningSource?.info.id, axis, error: errorText(error) });
-        growth?.blocked.add(axis);
-      }
-    };
-    let lastTick = start, lastEmit = start, lastSample = start, lastProgress = start;
-    let cancelTick: (() => void) | undefined;
-    const stop = () => { readers.forEach(r => r.suspend()); cancelTick?.(); };
-    this.stopPlayback = stop;
-    const tick = () => new Promise<void>(resolve => {
-      const finish = () => { cancelTick = undefined; resolve(); };
-      cancelTick = schedulePresentationTick(finish);
-    });
+    // A listener can pause, seek or resume synchronously during play's emit().
+    if (!active()) return;
     try {
-      while (active()) {
-        await tick();
-        if (!active()) break;
-        const now = performance.now();
-        const elapsed = now - lastTick; lastTick = now;
-        readers.forEach((reader, i) => { if (reader.error && !entries[i][1].failure) this.failTrack(...entries[i], reader.error); });
-        if (!entries.some(([, t]) => !t.failure)) throw new Error('所有轨道均已停用，请重新载入片源。');
-        // A future indexed frame proves coverage, including VFR timestamp gaps.
-        // Only a drained producer proves that the final frame covers the end.
-        readers.forEach((reader, i) => {
-          const track = entries[i][1];
-          if (track.source.info.indexWaiting && reader.frames.length === 0) track.syncState = 'index-wait';
-          else if (track.syncState) track.syncState = reader.ended || (reader.frames.at(-1)?.ptsUs ?? track.frame!.ptsUs) + track.offsetUs >= this.positionUs ? undefined : 'catching-up';
-        });
-        const waitingForIndex = (i: number) => !!entries[i][1].syncState;
-        const trackCoverage = readers.map((r, i) => entries[i][1].failure || waitingForIndex(i) ? Infinity : r.ended ? this.durationUs - 1
-          : (r.frames.at(-1)?.ptsUs ?? entries[i][1].frame!.ptsUs) + entries[i][1].offsetUs);
-        const coverage = Math.min(...trackCoverage);
-        const target = Math.max(this.positionUs, Math.min(this.durationUs - 1,
-          this.positionUs + Math.round(elapsed * 1000), coverage));
-        const advance = target - this.positionUs;
-        metrics.waitingMs += Math.max(0, elapsed - advance / 1000);
-        for (const watch of pressureWatches) {
-          const { kind, track, i } = watch;
-          if (this.reportedPressure.has(kind)) continue;
-          const { info } = track.source;
-          const localTime = target - track.offsetUs;
-          const eligible = !track.failure && !track.syncState && !readers[i].ended && !readers[i].error && !info.indexWaiting
-            && (!info.indexState || info.indexState === 'complete') && localTime >= 0 && localTime < info.durationUs
-            && globalThis.document?.visibilityState !== 'hidden' && decoderPressureKind(track.source) === kind;
-          // Attribute lost clock time only to a track that actually exhausted its frame coverage.
-          const starved = trackCoverage[i] === coverage && coverage < this.positionUs + elapsed * 1000
-            && (readers[i].frames.length > 0 || readers[i].producing);
-          const inputWaitMs = track.source.inputWaitMs ?? 0;
-          const sample = watch.monitor.sample(elapsed, advance, starved, eligible, Math.max(0, inputWaitMs - watch.inputWaitMs));
-          watch.inputWaitMs = inputWaitMs;
-          if (sample?.grow && sample.speed > 0 && wasmThreadMode() === 'auto') {
-            this.reportedPressure.add(kind);
-            this.onDecoderPressure?.(kind);
+      await this.playback.run(base, start, {
+        active, entries: this.playableEntries(),
+        durationUs: () => this.durationUs, trackCount: () => this.tracks.size,
+        presentFrame: (slot, track, frame) => this.presentFrame(slot, track, frame),
+        failTrack: (slot, track, failure) => this.failTrack(slot, track, failure),
+        onDecoderPressure: this.onDecoderPressure ? kind => this.onDecoderPressure?.(kind) : undefined,
+        advance: (target, advancing) => {
+          this.positionUs = target;
+          const track = this.audioSlot && this.tracks.get(this.audioSlot);
+          if (track && track.source === this.audioSource && !track.failure) {
+            try { this.audioOutput.tick(target, track.offsetUs, advancing); }
+            catch { this.audioOutput.pause(); }
           }
-        }
-        if (monitor && tuneVvc && tuningSource && growth && !growth.pending) {
-          const reader = readers[0];
-          const eligible = !reader.ended && !reader.error && tuningSource.info.indexState === 'complete'
-            && this.durationUs - target > 2_000_000 && globalThis.document?.visibilityState !== 'hidden';
-          const window = monitor.sample(elapsed, advance, coverage <= this.positionUs && !reader.frames.length, eligible);
-          if (!eligible) deferred = undefined;
-          if (deferred && (reader.frames.length >= 2 || now >= deferred.deadline)) {
-            const request = deferred; deferred = undefined;
-            growth.pending = true;
-            void grow('contexts', request.core, request.window).finally(() => { growth.pending = false; });
-          } else if (window && !deferred) {
-            growth.pending = true;
-            void tuneVvc().then(async core => {
-              if (!active() || !core) return;
-              scoped.debug('media', 'VVC 扩容采样', { ...window, ...core });
-              if (vvcInputLimited(core)) {
-                monitor.reset();
-                growth.policy.restartObservation();
-                return;
-              }
-              const assessment = growth.policy.assess(window);
-              if (assessment) {
-                scoped.info('media', 'VVC 实时扩容效果', { mediaId: tuningSource.info.id, ...assessment, heapBytes: core.heapBytes });
-                monitor.reset();
-                return;
-              }
-              const axis = growth.policy.choose(window, core);
-              if (axis === 'contexts' && reader.frames.length < 2) {
-                deferred = { core, window, deadline: performance.now() + 750 };
-              } else if (axis) {
-                await grow(axis, core, window);
-              }
-            }).catch(error => {
-              if (active()) scoped.debug('media', 'VVC 扩容采样失败', { mediaId: tuningSource.info.id, error: errorText(error) });
-            }).finally(() => { growth.pending = false; });
-          }
-        }
-        if (advance > 0) { lastProgress = now; metrics.firstAdvanceMs ??= now - metrics.startedMs; }
-        if (now - lastProgress > 15000) {
-          readers.forEach((reader, i) => {
-            const [slot, track] = entries[i];
-            if (!track.failure && !track.source.info.indexWaiting && !reader.ended && (reader.frames.at(-1)?.ptsUs ?? track.frame!.ptsUs) + track.offsetUs <= this.positionUs)
-              this.failTrack(slot, track, new Error('解码超过 15 秒没有推进，请重新载入此轨道。'));
-          });
-          lastProgress = now; continue;
-        }
-        for (let i = 0; i < entries.length; i++) {
-          const [slot, track] = entries[i];
-          if (track.failure) continue;
-          metrics.buffer(slot, readers[i]);
-          if(target < track.offsetUs) metrics.holdBeforeStart(slot,now);
-          const { frame, dropped } = readers[i].take(target-track.offsetUs);
-          if (!frame) continue;
-          try {
-            if (frame.ptsUs !== track.frame?.ptsUs) {
-              this.presentFrame(slot, track, frame);
-              metrics.draw(slot, performance.now(), dropped);
-            }
-          } catch (error) { this.failTrack(slot, track, error); } finally { frame.close(); }
-        }
-        this.positionUs = target;
-        if (this.audioSlot) {
-          const audioTrack = this.tracks.get(this.audioSlot);
-          if (audioTrack && audioTrack.source === this.audioSource && !audioTrack.failure) {
-            try { this.audioOutput.tick(target, audioTrack.offsetUs, advance > 0); } catch { this.audioOutput.pause(); }
-          }
-        }
-        metrics.wallMs = performance.now() - start;
-        metrics.mediaUs = target - base;
-        // Holding a finished track is intentional, not decoder lag or track skew.
-        const pts = entries.map(([, t], i) => t.failure ? target : readers[i].ended && target >= t.source.info.durationUs+t.offsetUs
-          ? target : Math.min(target,Math.max(0,t.frame!.ptsUs+t.offsetUs)));
-        metrics.maxFrameLagUs = Math.max(metrics.maxFrameLagUs, target - Math.min(...pts));
-        metrics.maxFrameSkewUs = Math.max(metrics.maxFrameSkewUs, Math.max(...pts) - Math.min(...pts));
-        this.emitProgress();
-        // Rich UI/state snapshots remain throttled; progress follows every presentation tick.
-        if (now - lastEmit >= 100) { lastEmit = now; this.emit(); }
-        if (now - lastSample >= 2000) {
-          lastSample = now;
-          scoped.debug('session', '播放采样', metrics.snapshot());
-        }
-        if (target >= this.durationUs - 1 && !this.playableEntries().some(([, t]) => t.source.info.indexState === 'building')) {
-          this.playing = false;
-          scoped.info('session', '播放到末尾结束', { positionUs: target });
-        }
-      }
+        },
+        progress: () => this.emitProgress(),
+        emit: () => this.emit(),
+      });
     } catch (error) {
       if (active()) {
         this.captureDiagnostics('playback-error', error);
-        this.playing = false;
-        this.error = errorText(error); this.errorDiagnostic = mediaDiagnostic(error);
-        scoped.warn('session', '播放中断', { positionUs: this.positionUs, error: this.error });
+        this.error = errorText(error);
+        this.errorDiagnostic = mediaDiagnostic(error);
+        contextLog().warn('session', '播放中断', { positionUs: this.positionUs, error: this.error });
       }
     } finally {
-      // Pause retains the iterator and unseen frames. A seek/replacement has
-      // already detached and stopped these readers; an older loop must never
-      // stop readers that a rapid resume has adopted.
-      if (revision === this.revision) this.releaseReaders('playback-finished');
-      scoped.info('session', '播放统计', metrics.snapshot());
-      if (revision === this.revision) { this.audioOutput.pause(); this.stopPlayback = undefined; this.emit(); }
+      // A newer run may already have adopted these readers.
+      if (revision === this.revision) {
+        this.playing = false;
+        this.playback.release('playback-finished');
+        this.audioOutput.pause();
+        this.emit();
+      }
     }
   }
   addMark(input: { slot: unknown; text: unknown; severity?: unknown; origin?: unknown; region?: unknown; drawings?: unknown }) {
@@ -1274,7 +1093,7 @@ export class ReviewSession {
           this.catalog = new Map(document.media.map(info => [info.id, info]));
           this.tracks = new Map();
           this.order = [...document.tracks.map(track => track.slot), ...SLOTS.filter(slot => !document.tracks.some(track => track.slot === slot))];
-          this.annotations.replace(document.marks); this.measurements = null; this.positionUs = document.positionUs;
+          this.annotations.replace(document.marks); this.playback.resetMeasurements(); this.positionUs = document.positionUs;
           this.emit();
         }
         await this.onColorModeChange?.();
@@ -1333,7 +1152,7 @@ export class ReviewSession {
         }
         const duration = Math.max(0, ...[...next.values()].map(t => t.source.info.durationUs + t.offsetUs));
         await this.drawAt(Math.min(document.positionUs, Math.max(0, duration - 1)), current, next, () => {
-          this.releaseReaders('restore');
+          this.playback.release('restore');
           for (const track of this.tracks.values()) if (!track.failure && ![...next.values()].some(candidate => candidate.source === track.source)) track.source.dispose();
           this.tracks = next; this.order = [...next.keys(), ...SLOTS.filter(slot => !next.has(slot))];
           this.catalog = new Map(document.media.map(info => [info.id, info]));
@@ -1341,7 +1160,7 @@ export class ReviewSession {
             this.catalog.set(track.source.info.id, track.source.info);
             track.source.onInfoChange = () => { if ([...this.tracks.values()].some(t => t.source === track.source)) this.emit(); };
           }
-          this.annotations.replace(document.marks); this.measurements = null; this.pruneCatalog(); committed = true;
+          this.annotations.replace(document.marks); this.playback.resetMeasurements(); this.pruneCatalog(); committed = true;
           this.incoming.status = null;
           // URI restoration commits the same verified first frame as an open.
           // Offer before drawAt releases it; no extra decode or seek for covers.
@@ -1378,7 +1197,7 @@ export class ReviewSession {
   }
   async dispose() {
     this.cancelLoad(); this.pause();this.bitstream.dispose();this.frameListeners.clear();this.presentedFrames.clear();
-    this.releaseReaders('dispose');
+    this.playback.release('dispose');
     // pagehide cannot await the session queue. Terminate owned workers and
     // audio synchronously, while the departing document can still run cleanup.
     for (const t of this.tracks.values()) if (!t.failure) t.source.dispose();

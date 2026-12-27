@@ -984,6 +984,38 @@ test('removal that clamps the clock invalidates surviving producers before repos
   } finally { await session.dispose(); }
 });
 
+test('a synchronous pause from the play notification never starts a stale reader', async () => {
+  const fixture = media('pause-before-start');
+  let reads = 0;
+  fixture.source.framesFrom = async function* () { reads++; yield await fixture.source.frameAt(0); };
+  const session = new ReviewSession(() => {});
+  try {
+    await session.load('A', async () => fixture.source);
+    session.subscribe(() => { if (session.getViewState().playing) session.pause(); });
+    await session.play();
+    assert.equal(session.getState().playing, false);
+    assert.equal(reads, 0);
+    assert.equal(session.resources.totalBytes, 0);
+  } finally { await session.dispose(); }
+});
+
+test('a reader that throws on creation is isolated before the first playback tick', { timeout: 2000 }, async () => {
+  const a = media('healthy-reader'), b = media('invalid-reader');
+  b.source.framesFrom = () => { throw new Error('cannot create reader'); };
+  const session = new ReviewSession(() => {});
+  try {
+    await session.load('A', async () => a.source);
+    await session.load('B', async () => b.source);
+    const advanced = new Promise<void>(resolve => session.subscribeProgress(time => { if (time > 0) resolve(); }));
+    await session.play();
+    await advanced;
+    const state = session.getState();
+    assert.equal(state.tracks[0].failure, undefined);
+    assert.match(state.tracks[1].failure!.message, /cannot create reader/);
+    assert.equal(b.disposed, 1);
+  } finally { await session.dispose(); }
+});
+
 test('playback failure records queue and track snapshots before releasing readers', async () => {
   const { getLogEvents } = await import('../../src/logging/log.ts');
   const fixture = media('failure-snapshot');
