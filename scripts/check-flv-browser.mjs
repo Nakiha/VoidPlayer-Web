@@ -96,6 +96,9 @@ try {
       assert.equal(result.states[4].tracks[0].frame.sourcePtsUs, reference.times[1]);
       if (result.benchmark) assert.equal(result.benchmark.passed, true, JSON.stringify(result.benchmark));
       if (name === 'standard-h264') {
+        // The file picker appends at the current playhead. Start an empty
+        // session to check the renamed FLV's own first frame and time origin.
+        await page.evaluate(() => window.voidPlayer.tools.find(t => t.name === 'remove_review_track').execute({ slot: 'A' }));
         await page.locator('#file-A').setInputFiles({ name: 'renamed.bin', mimeType: 'application/octet-stream', buffer: await readFile(path.join(root, 'fixtures/flv', name + '.flv')) });
         await waitForAsyncCondition(page, async () => {
           const session = await window.voidPlayer.tools.find(t => t.name === 'get_review_session').execute({});

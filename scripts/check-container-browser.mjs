@@ -9,6 +9,25 @@ import { chromium, webkit } from './testing/browser-engines.mjs';
 import { MediaLibraryIndex } from '../server/library.ts';
 import { createMediaServer } from '../server/app.ts';
 
+// Injected inside the decoder Worker. Direct calls and ccall both resolve the
+// same Emscripten module exports, so each actual C call is counted once.
+function observePacketWork(core) {
+  const work = { accepted: 0, receives: 0, containerOpens: 0 };
+  for (const name of ['_vp_packet_send', '_vp_packet_try_send', '_vp_packet_receive', '_vp_open', '_vp_open_blob', '_vp_open_range']) {
+    const original = core[name];
+    if (typeof original !== 'function') continue;
+    core[name] = function (...args) {
+      const result = original.apply(this, args);
+      if (name === '_vp_packet_receive') work.receives++;
+      else if (name.startsWith('_vp_open')) work.containerOpens++;
+      else if (args[4] === 0 && result === 0) work.accepted++;
+      self.postMessage({ type: 'container-test-work', work });
+      return result;
+    };
+  }
+  return core;
+}
+
 const root = await mkdtemp(path.join(tmpdir(), 'vp-containers-'));
 const engine = process.argv[2] ?? 'chromium';
 let library, server, browser;
@@ -68,7 +87,10 @@ try {
     await page.addInitScript(()=>{window.__packetWork={accepted:0,receives:0,containerOpens:0};window.__indexStreams=[];const Base=Worker;window.Worker=class extends Base{constructor(url,options){super(url,options);this.addEventListener('message',event=>{if(event.data?.type==='container-test-work')window.__packetWork=event.data.work;if(event.data?.type==='container-test-index'){const message=event.data;let stream=window.__indexStreams.find(stream=>stream.id===message.id);if(!stream){stream={id:message.id,events:[],done:false,error:null};window.__indexStreams.push(stream);}if(message.error)stream.error=message.error;if(message.event){stream.events.push(message.event);if(message.event.type==='complete')stream.done=true;}}});}};});
     await context.route(/voidplayer-core(?:-mt)?\.js(?:\?|$)/,async route=>{
       const response=await route.fetch(),body=await response.text();let matched=false;
-      const wrapped=body.replace(/export\s+default\s+([\w$]+)\s*;/,(_,name)=>{matched=true;return `const original=${name};export default async options=>{const core=await original(options),work={accepted:0,receives:0,containerOpens:0},ccall=core.ccall;core.ccall=function(name,result,types,args){const value=ccall.call(core,name,result,types,args);if((name==='vp_packet_send'||name==='vp_packet_try_send')&&args?.[4]===0&&value===0)work.accepted++;if(name==='vp_packet_receive')work.receives++;if(['vp_open','vp_open_blob','vp_open_range'].includes(name))work.containerOpens++;self.postMessage({type:'container-test-work',work:{...work}});return value;};return core;};`;});
+      const wrapped = body.replace(/export\s+default\s+([\w$]+)\s*;/, (_, name) => {
+        matched = true;
+        return `export default async options => (${observePacketWork})(await ${name}(options));`;
+      });
       assert.ok(matched,'real core export is instrumented');await route.fulfill({response,body:wrapped});
     });
     page.on('pageerror', e => errors.push(e.message));
