@@ -53,7 +53,6 @@ async function buildInfo() {
   }
   return { ...identity, buildId, coreAssetDigests, builtAt: new Date().toISOString(), sourceDigest: hash.digest('hex'), wasmDigests };
 }
-let playerAssets: string[] = [];
 let outputDirectory = resolve(import.meta.dirname, 'dist');
 let productionBuildInfo: ReturnType<typeof buildInfo> | undefined;
 const transformBuildInfo = async (_code: string, id: string) => {
@@ -156,12 +155,14 @@ export default defineConfig(({ mode }) => {
         { tag: 'script', attrs: { 'data-startup-preload': '' }, injectTo: 'head',
         children: `if(globalThis.isSecureContext&&location.pathname!=='/connection'){for(const href of ${JSON.stringify(urls)}){const link=document.createElement('link');link.rel='modulepreload';link.crossOrigin='anonymous';link.href=href;document.head.append(link);}}` }];
     } },
-    async generateBundle(_options, bundle) {
+    async generateBundle() {
       this.emitFile({ type: 'asset', fileName: 'licenses/javascript.txt', source: await javascriptNotices(import.meta.dirname) });
-      playerAssets = Object.keys(bundle).filter(isPlayerAsset);
     },
-    async writeBundle() {
+    async writeBundle(_options, bundle) {
       if (!productionBuildInfo) return;
+      // CSS extraction can remove style-only JS chunks late in generateBundle.
+      // Hash only the final outputs, keeping missing files a hard failure.
+      const playerAssets = Object.keys(bundle).filter(isPlayerAsset);
       // Classic bootstrap scripts run before the module graph. Pin them to the HTML that selected them.
       for (const file of ['theme-init.js', 'startup-guard.js']) {
         const bytes = await readFile(resolve(outputDirectory, file));
