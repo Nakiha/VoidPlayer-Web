@@ -19,13 +19,15 @@ import { PollingCadence } from '../services/polling-cadence.ts';
 
 /** Each media version owns an independent cursor and draft queue. Layout changes never select an annotation collection. */
 export function installAnnotationSync(session: ReviewSession, editing: () => boolean) {
-  const storage = new AnnotationStorage(), life = new AbortController(), client = new AnnotationClient(life.signal);
+  const storage = new AnnotationStorage(), life = new AbortController();
+  const client = localOnly ? undefined : new AnnotationClient(life.signal);
   const activity = installAnnotationActivity(life.signal), eventsByTarget = new Map<string, AnnotationEvent[]>(), origins = new Map<string, string>();
   const pending = new AnnotationPendingQueue(), cadence = new PollingCadence(3000);
   const targets = new Map<string, { cursor: number; eventCursor?: number; epoch: number; initialized: boolean }>();
   const targetMedia = new Map<string, import('../../shared/media/types.ts').MediaInfo>();
   const assignments = new Map<string, string>(), versions = new Map<string, number>(), managed = new Set<string>();
-  let actor = currentActor()?.id ?? 'local', available = false, working = false, saving = 0, generation = 0;
+  let actor = localOnly ? 'local' : currentActor()?.id ?? 'local';
+  let available = false, working = false, saving = 0, generation = 0;
   let activityFailed = false, renderedConflicts = '';
   let idle: Promise<void> = Promise.resolve();
   let localFailure = false;
@@ -162,7 +164,7 @@ export function installAnnotationSync(session: ReviewSession, editing: () => boo
         const mark = documents.find(document => document.mark.id === id)?.mark;
         if (mark && preview.signature === thumbnailSignature(mark)) publishMarkPreview(id, preview);
       }
-      if (available && !target.startsWith('local-')) for (const record of records) if (!record.deleted) {
+      if (!localOnly && available && !target.startsWith('local-')) for (const record of records) if (!record.deleted) {
         if (!annotationThumbnails.get(record.id)?.url.startsWith('data:') || annotationThumbnails.get(record.id)?.signature !== thumbnailSignature(record.document.mark)) publishMarkPreview(record.id,
           { url: `/api/annotations/media/${target}/${record.id}/preview?revision=${record.revision}`, width: 320, height: 180 });
       }
@@ -204,8 +206,8 @@ export function installAnnotationSync(session: ReviewSession, editing: () => boo
       for (const [key, value] of pending.snapshot()) await persist(key, value);
       if (pending.size) return;
       localFailure = false;
-      for (const [target, state] of targets) {
-        if (!available || target.startsWith('local-')) continue;
+      if (client && available) for (const [target, state] of targets) {
+        if (target.startsWith('local-')) continue;
         for (const queued of (await storage.drafts(target, actorId)).filter(draft => own(draft) && !draft.conflict)) {
           if (stamp !== generation || actorId !== actor) return;
           const draft = await storage.change(queued.key, current => {
@@ -258,7 +260,7 @@ export function installAnnotationSync(session: ReviewSession, editing: () => boo
       failure = '';
       if (stamp === generation) await apply();
       if (stamp === generation) activity.update(available ? 'media' : 'local', [...eventsByTarget.values()].flat().sort((a, b) => a.sequence - b.sequence).slice(-50), activityFailed, origins);
-      if (stamp === generation) await uploadPreviews().catch(() => {});
+      if (!localOnly && stamp === generation) await uploadPreviews().catch(() => {});
       cadence.observe([...targets].map(([target, state]) => [target, state.cursor, state.eventCursor]), activityFailed || !!saving || !!pending.size || drafts.some(draft => own(draft) && !draft.conflict));
     } catch (error) {
       if (!life.signal.aborted && stamp === generation) {
@@ -295,8 +297,14 @@ export function installAnnotationSync(session: ReviewSession, editing: () => boo
   const resume = () => { cadence.reset(); if (!document.hidden) void sync(); };
   const timer = setInterval(() => { if (cadence.ready(!document.hidden)) void sync(); }, 1000);
   window.addEventListener('focus', resume, { signal: life.signal });
-  window.addEventListener('online', () => void connect(), { signal: life.signal });
-  window.addEventListener('voidplayer-identity-change', () => { generation++; actor = currentActor()?.id ?? 'local'; void connect(); }, { signal: life.signal });
+  if (!localOnly) {
+    window.addEventListener('online', () => void connect(), { signal: life.signal });
+    window.addEventListener('voidplayer-identity-change', () => {
+      generation++;
+      actor = currentActor()?.id ?? 'local';
+      void connect();
+    }, { signal: life.signal });
+  }
   document.addEventListener('visibilitychange', resume, { signal: life.signal });
   window.addEventListener('beforeunload', event => { if (saving || pending.size || localFailure) { event.preventDefault(); event.returnValue = ''; } }, { signal: life.signal });
   onLanguageChange(() => { renderedConflicts = ''; status(); }, life.signal);

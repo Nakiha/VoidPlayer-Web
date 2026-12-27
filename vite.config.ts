@@ -1,3 +1,4 @@
+import { buildProfilePlugin } from './scripts/testing/build-profile.mjs';
 import { javascriptNotices } from './scripts/tools/release/notices.mjs';
 import { FRONTEND_ENTRIES, FRONTEND_HTML_INPUTS } from './scripts/frontend-entries.mjs';
 import { isPlayerAsset, writePlayerWorker } from './scripts/pwa/build.mjs';
@@ -65,9 +66,9 @@ export default defineConfig(({ mode }) => {
   return {
   // Vite builds Worker entrypoints in a separate plugin pipeline. Their WASM
   // URLs must use the same content versions as the main-thread glue URLs.
-  worker: { plugins: () => [{ name: 'voidplayer-worker-build-evidence', transform: transformBuildInfo }] },
+  worker: { plugins: () => [buildProfilePlugin(import.meta.dirname, sites), { name: 'voidplayer-worker-build-evidence', transform: transformBuildInfo }] },
   build: { rollupOptions: { input: Object.fromEntries(Object.entries(entries).map(([name,file]) => [name,resolve(import.meta.dirname,file)])) } },
-  plugins: [{ name: 'voidplayer-i18n-catalog-url', enforce: 'pre',
+  plugins: [buildProfilePlugin(import.meta.dirname, sites), { name: 'voidplayer-i18n-catalog-url', enforce: 'pre',
     configResolved(config) {
       buildCatalog = config.command === 'build';
       outputDirectory = resolve(config.root, config.build.outDir);

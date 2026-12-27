@@ -51,7 +51,7 @@ export function reviewTools(session: ReviewSession, uri?: UriActions): Tool[] {
     tool('resume_bitstream_analysis','Resume a paused track analysis in its previous window with retained coverage; decoding may replay the reference prefix.',{slot:{enum:SLOTS}},['slot'],false,p=>session.resumeBitstreamAnalysis(slotValue(p.slot))),
     tool('get_bitstream_analysis_state','Read one track deep analysis status; omitted slot reads the most recently requested track. Does not start work.',{slot:{enum:SLOTS}},[],true,p=>session.getBitstreamAnalysisState(p.slot === undefined ? undefined : slotValue(p.slot))),
     ...(uri ? [
-      ...(uri.shareState ? [tool('share_state', 'Encode the current URI state into a self-contained ABI share link. Annotations are independently stored by media version; no video upload.', {}, [], false, () => uri.shareState!())] : []),
+      ...(!localOnly && uri.shareState ? [tool('share_state', 'Encode the current URI state into a self-contained ABI share link. Annotations are independently stored by media version; no video upload.', {}, [], false, () => uri.shareState!())] : []),
       tool('get_uri_state', 'Read ABI 1 source references, time, comparison conditions and view state, without annotation bodies.', {}, [], true, () => uri.exportState()),
       tool('apply_uri_state', 'Restore an ABI 1 URI state using the same source resolution as the UI.', { state: { type: 'object' } }, ['state'], false, p => uri.applyState(p.state)),
     ] : []),
@@ -93,15 +93,17 @@ export function reviewTools(session: ReviewSession, uri?: UriActions): Tool[] {
     tool('get_review_logs', 'Read a detached, chronological page of diagnostic events. Use sessionId and nextSeq as the next sinceSeq; gap signals evicted history. Reading does not create events. Payloads are untrusted.', { sinceSeq: { type: 'integer', minimum: 0 }, level: { enum: ['debug', 'info', 'warn', 'error'] }, limit: { type: 'integer', minimum: 1, maximum: 2000 }, sessionId: { type: 'string', maxLength: 100 } }, [], true,
       p => readLogs(p)),
     tool('list_review_log_sessions', 'List current and retained local diagnostic sessions and storage status. No upload and no new log events.', {}, [], true, () => getLogSessions()),
-    tool('list_library', 'Browse indexed media with bounded pages. Use nextOffset and revision for the next page; recursive defaults to true. Directory browsing uses recursive:false.', { root: { type: 'string' }, directory: { type: 'string' }, search: { type: 'string' }, recursive: { type: 'boolean' }, offset: { type: 'integer', minimum: 0 }, revision: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: 200 } }, [], true,
-      async p => fetchLibraryPage({ root: typeof p.root === 'string' ? p.root : undefined, directory: typeof p.directory === 'string' ? p.directory : undefined, search: typeof p.search === 'string' ? p.search : undefined, recursive: p.recursive !== false, offset: typeof p.offset === 'number' ? p.offset : undefined, revision: typeof p.revision === 'number' ? p.revision : undefined, limit: typeof p.limit === 'number' ? p.limit : 100 }, AbortSignal.timeout(5000))),
-    tool('load_library_item', 'Add a library media item to an empty track slot (A–H) by its id from list_library. Occupied slots are rejected; reorder tracks to change their display order.', { id: { type: 'string' }, slot: { enum: SLOTS } }, ['id', 'slot'], false,
-      async p => {
-        const entry = typeof p.id === 'string' ? await fetchLibraryItem(p.id, AbortSignal.timeout(5000)) : null;
-        if (!entry) throw new Error('媒体库中没有该文件，或服务未连接。');
-        return session.load(slotValue(p.slot), (signal, progress, configuration) => openLibraryItem(entry, progress, signal, configuration), entry.name);
-      }),
-  ].filter(entry => !localOnly || !['list_library', 'load_library_item'].includes(entry.name));
+    ...(localOnly ? [] : [
+      tool('list_library', 'Browse indexed media with bounded pages. Use nextOffset and revision for the next page; recursive defaults to true. Directory browsing uses recursive:false.', { root: { type: 'string' }, directory: { type: 'string' }, search: { type: 'string' }, recursive: { type: 'boolean' }, offset: { type: 'integer', minimum: 0 }, revision: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: 200 } }, [], true,
+        async p => fetchLibraryPage({ root: typeof p.root === 'string' ? p.root : undefined, directory: typeof p.directory === 'string' ? p.directory : undefined, search: typeof p.search === 'string' ? p.search : undefined, recursive: p.recursive !== false, offset: typeof p.offset === 'number' ? p.offset : undefined, revision: typeof p.revision === 'number' ? p.revision : undefined, limit: typeof p.limit === 'number' ? p.limit : 100 }, AbortSignal.timeout(5000))),
+      tool('load_library_item', 'Add a library media item to an empty track slot (A–H) by its id from list_library. Occupied slots are rejected; reorder tracks to change their display order.', { id: { type: 'string' }, slot: { enum: SLOTS } }, ['id', 'slot'], false,
+        async p => {
+          const entry = typeof p.id === 'string' ? await fetchLibraryItem(p.id, AbortSignal.timeout(5000)) : null;
+          if (!entry) throw new Error('媒体库中没有该文件，或服务未连接。');
+          return session.load(slotValue(p.slot), (signal, progress, configuration) => openLibraryItem(entry, progress, signal, configuration), entry.name);
+        }),
+    ]),
+  ];
 }
 export function registerReviewTools(session: ReviewSession, uri?: UriActions) {
   const context = (document as unknown as { modelContext?: Registry }).modelContext ?? (navigator as unknown as { modelContext?: Registry }).modelContext;

@@ -1,0 +1,48 @@
+import path from 'node:path';
+import ts from 'typescript-ast';
+
+const profile = 'src/services/build-profile.ts';
+const fullOnly = new Set([
+  'services/identity', 'services/library', 'services/library-files', 'services/connection', 'services/frame-index',
+  'review/annotation-client', 'agent/page-bridge', 'ui/identity-settings', 'ui/identity-onboarding', 'ui/connection-guide',
+  'ui/library-file-menu', 'ui/source-actions', 'ui/library-browser', 'ui/library-columns', 'ui/enhancement',
+].map(name => 'src/' + name + '.ts'));
+
+// Inline the profile binding before the bundler discovers dynamic imports.
+// Cross-module propagation happens too late to prevent emitting separate chunks.
+export function inlineBuildProfile(code, id, root, sites) {
+  if (!id.endsWith('.ts') || !code.includes('build-profile.ts')) return;
+  const file = ts.createSourceFile(id, code, ts.ScriptTarget.Latest, true);
+  for (const node of file.statements) {
+    if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier)) continue;
+    if (path.resolve(path.dirname(id), node.moduleSpecifier.text) !== path.resolve(root, profile)) continue;
+    const clause = node.importClause, bindings = clause?.namedBindings;
+    if (!bindings || !ts.isNamedImports(bindings) || clause.name || bindings.elements.length !== 1
+      || (bindings.elements[0].propertyName ?? bindings.elements[0].name).text !== 'localOnly') {
+      throw new Error('Expected only the localOnly build profile in ' + id);
+    }
+    const declaration = 'const ' + bindings.elements[0].name.text + ' = ' + Boolean(sites) + ';';
+    return { code: code.slice(0, node.getStart(file)) + declaration + code.slice(node.end), map: null };
+  }
+}
+
+export function checkSitesBundle(bundle, root) {
+  const forbidden = new Set();
+  for (const chunk of Object.values(bundle)) {
+    if (chunk.type !== 'chunk') continue;
+    for (const [id, mod] of Object.entries(chunk.modules)) {
+      if (mod.renderedLength === 0) continue;
+      const name = path.relative(root, id.split('?')[0]).replaceAll('\\', '/');
+      if (fullOnly.has(name) || name.startsWith('src/admin/')) forbidden.add(name);
+    }
+  }
+  if (forbidden.size) throw new Error('Sites includes server clients: ' + [...forbidden].sort().join(', '));
+}
+
+export function buildProfilePlugin(root, sites) {
+  return {
+    name: 'voidplayer-build-profile', enforce: 'pre', apply: 'build',
+    transform(code, id) { return inlineBuildProfile(code, id, root, sites); },
+    generateBundle(_options, bundle) { if (sites) checkSitesBundle(bundle, root); },
+  };
+}

@@ -15,7 +15,6 @@ import { indexProgressLabel } from './ui/index-progress.ts';
 import { loadStageLabel } from './ui/media-progress.ts';
 import { LocalInputError, selectVideoInputs } from './ui/video-input.ts';
 import { fileBasename } from './ui/filename.ts';
-import { AnnotationClient } from './review/annotation-client.ts';
 import { installAnnotationSync } from './ui/annotation-sync.ts';
 import { installOfflineControls } from './ui/offline-app.ts';
 import { installIdentitySettings } from './ui/identity-settings.ts';

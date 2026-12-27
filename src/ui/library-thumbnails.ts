@@ -1,3 +1,4 @@
+import { localOnly } from '../services/build-profile.ts';
 import type { SourceItem } from './source-catalog.ts';
 import { localCacheKey, serverCacheKey, thumbnailImageUrl } from '../../shared/thumbnails/contract.ts';
 import { fillThumbnailImage, getLiveObjectUrl, materializeThumbnailUrl, onThumbnailReady } from '../thumbnails/client.ts';
@@ -35,7 +36,8 @@ export function installLibraryThumbnails(lists: HTMLElement[], signal: AbortSign
   function attachThumb(row: HTMLElement, item: SourceItem) {
     const id = item.library?.id ?? item.libraryId;
     const version = item.library?.version ?? item.version;
-    if (id) {
+    if (id && localOnly) return;
+    if (!localOnly && id) {
       if (item.library?.storage === 'provider' || !version || (item.library?.state && item.library.state!=='ready')) return;
       const key = serverCacheKey({mediaId:id,mediaVersion:version});
       row.dataset.thumbnailKey = key;

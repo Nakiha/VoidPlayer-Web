@@ -79,14 +79,15 @@ export function installUriState(session: ReviewSession, options: {
   async function focusMark(state: UriState, signal: AbortSignal, current: () => boolean) {
     focusedMark = undefined;
     if (!state.mark) return;
-    const { annotationTarget } = await import('../../shared/review/annotation-target.ts');
-    const { AnnotationClient } = await import('../review/annotation-client.ts');
-    const client = new AnnotationClient(signal);
     for (const track of session.getViewState().tracks) {
       const requested = state.tracks.find(item => item.slot === track.slot);
       if (!requested) continue;
       let mark = session.getViewState().marks.find(mark => mark.id === state.mark && mark.mediaId === track.id);
-      if (!mark && track.source && !localOnly) {
+      if (!localOnly && !mark && track.source) {
+        const { annotationTarget } = await import('../../shared/review/annotation-target.ts');
+        const { AnnotationClient } = await import('../review/annotation-client.ts');
+        if (!current()) return;
+        const client = new AnnotationClient(signal);
         try { const record = await client.read(await annotationTarget(track, location.href), state.mark); if (!record.deleted) mark = record.document.mark; }
         catch (error) { if ((error as { status?: number }).status !== 404) throw error; }
       }
@@ -98,15 +99,30 @@ export function installUriState(session: ReviewSession, options: {
     }
     throw new Error(t(msg('uriState.markUnavailable', '当前片源版本中找不到这条标注。')));
   }
+  const actorId = () => localOnly ? undefined : currentActor()?.id;
+  async function resolveLibraryTrack(track: UriState['tracks'][number], signal: AbortSignal): Promise<MediaInfo> {
+    const origin = track.origin ?? location.origin;
+    const response = await fetch(`${origin}/api/media/${track.id}`, {
+      cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+    });
+    if (!response.ok) throw new Error(t(msg('uriState.sourceReadFailed', '无法读取片源 {id}（HTTP {status}）。'), { id: track.id, status: response.status }));
+    const entry = await response.json();
+    if (entry.id !== track.id || entry.version !== track.version || entry.state !== 'ready') {
+      throw new Error(t(msg('uriState.sourceChanged', '片源已不可用或内容版本发生变化。')));
+    }
+    return { id: `${track.slot}-${track.id}`, name: entry.name, size: entry.size, lastModified: entry.lastModified,
+      codec: '', decoder: 'webcodecs', width: 0, height: 0, durationUs: 1e12, firstPtsUs: 0,
+      source: { kind: 'library', id: track.id, url: `${origin}/api/media/${track.id}/content?v=${track.version}` } };
+  }
   async function restoreState(value: unknown, dismissSettings = true, enhancements?: WorkspaceFile['enhancements']) {
-    const state = parseUriState(value), capturedActor = currentActor()?.id, stamp = ++epoch;
+    const state = parseUriState(value), capturedActor = actorId(), stamp = ++epoch;
     operation.abort();
     operation = new AbortController();
     const signal = AbortSignal.any([life.signal, operation.signal]);
     const sourceSignature = () => JSON.stringify(session.getViewState().tracks.map(track => [track.slot, track.id, track.source?.url]));
     const expectedSources = sourceSignature();
     let staged = false;
-    const current = () => !signal.aborted && stamp === epoch && capturedActor === currentActor()?.id && (staged || sourceSignature() === expectedSources);
+    const current = () => !signal.aborted && stamp === epoch && capturedActor === actorId() && (staged || sourceSignature() === expectedSources);
     opening = true; root.toggleAttribute('data-workspace-opening', state.tracks.length > 0); options.openingChanged?.();
     try {
       if (localOnly && state.tracks.some(track => !track.local)) throw new Error(t(msg('sites.remoteUnavailable', '此版本仅支持本地文件，请使用完整版访问媒体服务')));
@@ -117,12 +133,7 @@ export function installUriState(session: ReviewSession, options: {
           : loaded.source?.id === track.id && new URL(loaded.source.url, location.href).searchParams.get('v') === track.version && new URL(loaded.source.url, location.href).origin === (track.origin ?? location.origin));
       });
       if (sameSources && state.tracks.length) {
-        for (const track of state.tracks) if (!track.local) {
-          const response = await fetch(`${track.origin ?? location.origin}/api/media/${track.id}`, { cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]) });
-          if (!response.ok) throw new Error(t(msg('uriState.sourceReadFailed', '无法读取片源 {id}（HTTP {status}）。'), { id: track.id, status: response.status }));
-          const entry = await response.json();
-          if (entry.id !== track.id || entry.version !== track.version || entry.state !== 'ready') throw new Error(t(msg('uriState.sourceChanged', '片源已不可用或内容版本发生变化。')));
-        }
+        if (!localOnly) for (const track of state.tracks) if (!track.local) await resolveLibraryTrack(track, signal);
         if (!current()) return false;
         staged = true;
         options.beforeRestore();
@@ -146,14 +157,7 @@ export function installUriState(session: ReviewSession, options: {
           media.push({ id: track.id, ...track.local, codec: '', decoder: 'webcodecs', width: 0, height: 0, durationUs: 1e12, firstPtsUs: 0 });
           continue;
         }
-        const origin = track.origin ?? location.origin;
-        const response = await fetch(`${origin}/api/media/${track.id}`, { cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]) });
-        if (!response.ok) throw new Error(t(msg('uriState.sourceReadFailed', '无法读取片源 {id}（HTTP {status}）。'), { id: track.id, status: response.status }));
-        const entry = await response.json();
-        if (entry.id !== track.id || entry.version !== track.version || entry.state !== 'ready') throw new Error(t(msg('uriState.sourceChanged', '片源已不可用或内容版本发生变化。')));
-        media.push({ id: `${track.slot}-${track.id}`, name: entry.name, size: entry.size, lastModified: entry.lastModified,
-          codec: '', decoder: 'webcodecs', width: 0, height: 0, durationUs: 1e12, firstPtsUs: 0,
-          source: { kind: 'library', id: track.id, url: `${origin}/api/media/${track.id}/content?v=${track.version}` } });
+        if (!localOnly) media.push(await resolveLibraryTrack(track, signal));
       }
       if (!current()) return false;
       const document = parseWorkspace({ schema: 'voidplayer-workspace', version: 1, generatedAt: new Date().toISOString(),
@@ -171,6 +175,7 @@ export function installUriState(session: ReviewSession, options: {
             throw new Error(t(msg('uriState.sourceChanged', '片源已不可用或内容版本发生变化。')));
           return openMedia(file, undefined, progress, signal, configuration);
         }
+        if (localOnly) throw new Error(t(msg('sites.remoteUnavailable', '此版本仅支持本地文件，请使用完整版访问媒体服务')));
         const source = await openMediaFromUrl(info.source.url, info, undefined, progress, signal, undefined, configuration);
         updateMediaInfo(source, { source: info.source }, 'identity'); return source;
       }, { signal, progressive: session.getViewState().tracks.length === 0, skipUnavailable: false });
@@ -218,10 +223,11 @@ export function installUriState(session: ReviewSession, options: {
     }
   }
   let sharing: Promise<{ url: string; abi: 1 }> | undefined;
-  const shareButtons = ['workspace-share'].flatMap(id => {
+  const shareButtons = localOnly ? [] : ['workspace-share'].flatMap(id => {
     const element = document.getElementById(id) as HTMLButtonElement | null; return element ? [element] : [];
   });
   function controls() {
+    if (localOnly) return;
     const tracks = session.getViewState().tracks;
     const reason = tracks.some(track => !track.source) ? t(msg('uriState.localShare', '本地文件不能分享，请先放入媒体库。'))
       : opening ? t(msg('uriState.wait', '请等待状态载入或分享完成')) : !tracks.length ? t(msg('sharing.addVideo', '请先添加视频再分享')) : '';
@@ -247,13 +253,15 @@ export function installUriState(session: ReviewSession, options: {
     try { return await sharing; }
     finally { sharing = undefined; controls(); }
   }
-  for (const button of shareButtons) button.addEventListener('click', () => void options.act(shareState, 'state.share'), { signal: life.signal });
+  if (!localOnly) for (const button of shareButtons) {
+    button.addEventListener('click', () => void options.act(shareState, 'state.share'), { signal: life.signal });
+  }
   const unsubscribe = session.subscribe(() => { controls(); changed(); });
   const unsubscribeProgress = session.subscribeProgress(changed);
   for (const event of ['click', 'input', 'change', 'pointermove', 'pointerup', 'keyup'])
     window.addEventListener(event, scheduleChanged, { signal: life.signal });
   window.addEventListener('popstate', () => void options.act(() => openAddress(new URL(location.href)), 'state.navigate'), { signal: life.signal });
-  window.addEventListener('voidplayer-identity-change', () => {
+  if (!localOnly) window.addEventListener('voidplayer-identity-change', () => {
     if (startupPending && !syncingUrl) return;
     epoch++; addressEpoch++; addressOperation.abort(); operation.abort(); opening = false;
     root.removeAttribute('data-workspace-opening'); controls(); }, { signal: life.signal });

@@ -16,6 +16,7 @@ import { referenceVersion } from '../../../shared/media/io/media-reference.ts';
 import { openMedia } from '../../media/source.ts';
 import { installLibraryBrowser } from '../library-browser.ts';
 import { installLibraryColumns } from '../library-columns.ts';
+import { installSourceFileMenu } from '../source-file-menu.ts';
 import { installLibraryFileMenu } from '../library-file-menu.ts';
 import { installLocalSourcesResize } from '../local-sources-resize.ts';
 import { installSourceScrollbar } from '../source-scrollbar.ts';
@@ -32,7 +33,8 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 export function createSourcesPane(shared: WorkbenchShared) {
   const { session, act, view, catalog, lifecyle } = shared;
   const save = () => shared.save();
-  const fileMenu = installLibraryFileMenu(shared.workspace, act, shared.notify, lifecyle.signal);
+  const installMenu = localOnly ? installSourceFileMenu : installLibraryFileMenu;
+  const fileMenu = installMenu(shared.workspace, act, shared.notify, lifecyle.signal);
   let refreshing: Promise<void> | undefined;
   let libraryChecked = false;
   let disposed = false;
@@ -104,7 +106,7 @@ export function createSourcesPane(shared: WorkbenchShared) {
   const recentGroup = {section:listing.recentGroup};
   const thumbnails = installLibraryThumbnails(['source-list','local-list','start-library-list'].map(id => $(id)), lifecyle.signal);
   const attachThumb = thumbnails.attach;
-  if (views) {
+  if (!localOnly && views) {
     columns = installLibraryColumns($('source-list'),views.columnsHost,lifecyle.signal,{
       fileRow:(item,home) => sourceRow(item,false,home),navigate:libraryBrowser.navigate,registerMount:fileMenu.registerMount,more:remoteBrowser!.more,
       manageLink:remoteBrowser!.manageLink,fingerprint:sourceFingerprint,localizeRow:(row,item,home) => patchLibraryRow(row,sourceRow(item,true,home)),
@@ -140,7 +142,7 @@ export function createSourcesPane(shared: WorkbenchShared) {
   }
 
   async function load(item: SourceItem, slot: Slot) {
-    if (loadingSource?.key === item.key || (!item.file && !item.library) || sourceInUse(item, session.getViewState().tracks)) return;
+    if (loadingSource?.key === item.key || (!item.file && (localOnly || !item.library)) || sourceInUse(item, session.getViewState().tracks)) return;
     const pendingLoad: NonNullable<typeof loadingSource> = { key: item.key, status: () => t(msg("sources.loading", "正在载入")) };
     loadingSource = pendingLoad; loadingConfirmed = false; sourceLoadError = null;
     clearTimeout(confirmTimer);
@@ -158,7 +160,9 @@ export function createSourcesPane(shared: WorkbenchShared) {
         try {
           await session.load(slot, async (signal, report, configuration) => {
             const onProgress = (stage: MediaLoadStage) => { progress(stage); report(stage); };
-            const source = await (item.file ? openMedia(item.file, undefined, onProgress, signal, configuration) : openLibraryItem(item.library!, onProgress, signal, configuration));
+            const source = !localOnly && item.library && !item.file
+              ? await openLibraryItem(item.library, onProgress, signal, configuration)
+              : await openMedia(item.file!, undefined, onProgress, signal, configuration);
             if (loadingSource === pendingLoad) { pendingLoad.status = () => t(msg("sources.showingFirstFrame", "正在显示首帧")); renderSources(); }
             return source;
           }, item.name);
@@ -496,7 +500,7 @@ export function createSourcesPane(shared: WorkbenchShared) {
     const track = session.getViewState().tracks.find(track => track.slot === slot);
     if (!track) return;
     let key: string;
-    if (track.source) {
+    if (!localOnly && track.source) {
       let entry: LibraryEntry | null;
       try { entry = await fetchLibraryItem(track.source.id, signal); }
       catch (error) { if (signal.aborted) return; throw error; }
@@ -540,18 +544,20 @@ export function createSourcesPane(shared: WorkbenchShared) {
   function wireSourceControls() {
     const more = $('start-library-more');
     if (more) more.onclick = () => shared.setPanel('sources', true);
-    const identity = $('start-identity');
-    const showIdentity = () => { if (identity) {
-      const actorName = currentActor()?.name ?? t(msg("sources.guest", "访客"));
-      const name = document.createElement('span'); name.className = 'start-identity-name'; name.textContent = actorName;
-      const prefix = document.createElement('span'); prefix.className = 'start-identity-prefix'; prefix.textContent = t(msg("sources.currentIdentityPrefix", "当前身份 · "));
-      identity.replaceChildren(prefix, name);
-      identity.title = t(msg("sources.identityTitle", "点击打开用户设置（当前身份：{name}）"), {name:actorName});
-      identity.setAttribute('aria-label', t(msg("sources.identityAria", "当前身份：{name}，打开用户设置"), {name:actorName}));
-    } };
-    showIdentity();
-    refreshIdentity = showIdentity;
-    window.addEventListener('voidplayer-identity-change', showIdentity, { signal: lifecyle.signal });
+    if (!localOnly) {
+      const identity = $('start-identity');
+      const showIdentity = () => { if (identity) {
+        const actorName = currentActor()?.name ?? t(msg("sources.guest", "访客"));
+        const name = document.createElement('span'); name.className = 'start-identity-name'; name.textContent = actorName;
+        const prefix = document.createElement('span'); prefix.className = 'start-identity-prefix'; prefix.textContent = t(msg("sources.currentIdentityPrefix", "当前身份 · "));
+        identity.replaceChildren(prefix, name);
+        identity.title = t(msg("sources.identityTitle", "点击打开用户设置（当前身份：{name}）"), {name:actorName});
+        identity.setAttribute('aria-label', t(msg("sources.identityAria", "当前身份：{name}，打开用户设置"), {name:actorName}));
+      } };
+      showIdentity();
+      refreshIdentity = showIdentity;
+      window.addEventListener('voidplayer-identity-change', showIdentity, { signal: lifecyle.signal });
+    }
     $('source-files').onchange = async () => {
       const input = $<HTMLInputElement>('source-files');
       const candidates = Array.from(input.files ?? [], file => ({file}));

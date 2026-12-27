@@ -1,3 +1,4 @@
+import { inlineBuildProfile, checkSitesBundle } from '../../scripts/testing/build-profile.mjs';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {buildFingerprint} from '../../scripts/testing/build.mjs';
 import assert from 'node:assert/strict';
@@ -9,6 +10,23 @@ import test from 'node:test';
 import { checkModuleBoundaries, moduleEdges } from '../../scripts/testing/module-boundaries.mjs';
 const root = path.resolve(import.meta.dirname, '../..');
 test('production modules respect host boundaries and resolve their relative imports and Worker URLs', () => checkModuleBoundaries(root));
+test('the selected build profile removes server-only dependencies before emitting Sites chunks', () => {
+  const file = path.join(root, 'src', 'ui', 'shell.ts');
+  const code = "import { localOnly as local } from '../services/build-profile.ts';export const value = local;";
+  for (const sites of [true, false]) {
+    const output = inlineBuildProfile(code, file, root, sites).code;
+    assert.match(output, new RegExp('const local = ' + sites));
+    assert.doesNotMatch(output, /build-profile/);
+  }
+  const chunk = (name, renderedLength = 1) => ({ type: 'chunk', modules: { [path.join(root, name)]: { renderedLength } } });
+  const local = chunk('src/ui/annotation-sync.ts');
+  for (const name of ['services/library', 'services/identity', 'review/annotation-client', 'agent/page-bridge', 'admin/main']) {
+    const file = 'src/' + name + '.ts';
+    assert.throws(() => checkSitesBundle({ local, lazy: chunk(file) }, root), /Sites includes server clients/);
+    checkSitesBundle({ local, removed: chunk(file, 0) }, root);
+  }
+});
+
 test('vendor directory URLs retain asset resolution without installed binaries', () => {
   const manifest=JSON.parse(readFileSync(path.join(root,'scripts/testing/manifest.json'),'utf8'));
   const folders=new Set(['core','analysis-core'].flatMap(name=>manifest.fixtures[name].paths.map(file=>path.dirname(path.join(root,file)))));
