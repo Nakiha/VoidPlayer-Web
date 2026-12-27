@@ -77,7 +77,7 @@ export function installWorkbench(session: ReviewSession, act: Action, addMark: (
   function select(slot: Slot) {
     view.selected = slot;
     tracks.resetInspectorSignature();
-    render(session.getState());
+    render(session.getViewState());
     analysis.refreshTarget();
   }
   function syncPanels() {
@@ -97,7 +97,7 @@ export function installWorkbench(session: ReviewSession, act: Action, addMark: (
     view.setPanel(panel, open, window.innerWidth);
     syncPanels();
     if (!open) { tracks.hideSeekPreview(); annotations.hidePreview(); }
-    render(session.getState());
+    render(session.getViewState());
     if (panel === 'sources' && open) {
       sources.renderSources();
       sources.ensureLibrary();
@@ -206,7 +206,7 @@ export function installWorkbench(session: ReviewSession, act: Action, addMark: (
   resize(dockHeight); syncPanels();
   void sources.refreshLibrary();
   return {
-    localize() { tracks.localize(session.getState()); sources.localize(); bitstream.localize(); syncPanels();
+    localize() { tracks.localize(session.getViewState()); sources.localize(); bitstream.localize(); syncPanels();
       resizer.setAttribute('aria-valuetext',t(msg('ui.pixelWidth','{width} 像素'),{width:dockHeight}));
       analysisResizer.setAttribute('aria-valuetext',t(msg('ui.pixelWidth','{width} 像素'),{width:analysisHeight})); },
     render, renderProgress, refreshLibrary: () => sources.refreshLibrary(), selected: () => view.selected,
@@ -223,7 +223,7 @@ export function installWorkbench(session: ReviewSession, act: Action, addMark: (
       const sourcesState = layout.sources ?? { tab: 'available', query: '', root: '', directory: '', search: '', all: false };
       const browsing = sources.beginRestore(sourcesState);
       tracks.resetSignatures();
-      syncPanels(); render(session.getState());
+      syncPanels(); render(session.getViewState());
       await sources.finishRestore(browsing);
       await analysis.ready();
     },

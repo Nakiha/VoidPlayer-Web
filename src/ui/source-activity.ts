@@ -51,7 +51,7 @@ export function installSourceActivity(session: ReviewSession, signal: AbortSigna
     else if (right > tabs.scrollLeft + tabs.clientWidth) tabs.scrollLeft = right - tabs.clientWidth;
   }
   function render() {
-    const state = session.getState(), incoming = state.mediaLoad;
+    const state = session.getViewState(), incoming = state.mediaLoad;
     const bySlot = new Map(state.tracks.map(track => [track.slot as string, track]));
     let reveal = false;
     if (incoming) {

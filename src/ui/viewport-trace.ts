@@ -32,7 +32,7 @@ export function installViewportTrace(session: ReviewSession, viewport: Viewport,
   let longFrames: PerformanceObserver | undefined;
   const stages = new Map<Slot, DOMRect>(), images = new Map<Slot, Bounds>();
   function snapshot() {
-    const state = session.getState();
+    const state = session.getViewState();
     return { buildId: buildInfo?.buildId, browser: navigator.userAgent, dpr: devicePixelRatio, width: innerWidth, height: innerHeight,
       standalone: matchMedia('(display-mode: standalone), (display-mode: window-controls-overlay)').matches,
       viewport: viewport.snapshot(), wheelBehavior: wheelBehavior(), playing: state.playing,

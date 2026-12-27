@@ -200,7 +200,7 @@ test('optional overlay defers imports and ignores closed, obsolete and disposed 
   for (const end of ['open', 'close', 'replace', 'dispose']) {
     let loads = 0, installs = 0, opens = 0, generation = 1;
     const trigger = { onclick: null, setAttribute() {}, removeAttribute() {} } as unknown as HTMLButtonElement;
-    const session = { getState: () => ({ tracks: [{ slot: 'A', sourceGen: generation }] }) } as unknown as ReviewSession;
+    const session = { getViewState: () => ({ tracks: [{ slot: 'A', sourceGen: generation }] }) } as unknown as ReviewSession;
     const ready = deferred<void>();
     const controller = {
       render() {}, localize() {}, dispose() {}, setOpen() { opens++; }, inspectQuality() { opens++; },
@@ -211,7 +211,7 @@ test('optional overlay defers imports and ignores closed, obsolete and disposed 
         await ready.promise;
         return { installBitstreamControls: () => { installs++; return controller; } };
       });
-    lazy.render(session.getState());
+    lazy.render(session.getViewState());
     assert.equal(loads, 0);
     const click = () => trigger.onclick!.call(trigger, {} as PointerEvent);
     if (end === 'replace') { lazy.inspectQuality('A'); generation++; }

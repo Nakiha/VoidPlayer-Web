@@ -40,7 +40,7 @@ export function installAnnotationSync(session: ReviewSession, editing: () => boo
   function status() {
     const conflicts = drafts.filter(draft => own(draft) && draft.conflict);
     const queued = drafts.filter(draft => own(draft) && !draft.space.startsWith('local-'));
-    const remote = available && (queued.length > 0 || session.getState().tracks.some(track => !!track.source));
+    const remote = available && (queued.length > 0 || session.getViewState().tracks.some(track => !!track.source));
     const message = failure || (saving || pending.size ? t(msg('sync.savingLocal', '正在保存到本机…'))
       : conflicts.length ? t(msg('sync.pendingCount', '{n, plural, other {# 条标注需要处理}}'), { n: conflicts.length })
       : queued.length && remote ? t(msg('sync.savedPendingSync', '已存本机 · 等待同步'))
@@ -128,7 +128,7 @@ export function installAnnotationSync(session: ReviewSession, editing: () => boo
     }).catch(error => { localFailure = true; failure = (error as Error).message; }).finally(() => { saving--; status(); });
   });
   async function discover() {
-    for (const track of session.getState().tracks) {
+    for (const track of session.getViewState().tracks) {
       const target = await annotationTarget(track, location.href); targetState(target); targetMedia.set(target, track);
       if (track.source) origins.set(target, new URL(track.source.url, location.href).origin);
     }
@@ -173,7 +173,7 @@ export function installAnnotationSync(session: ReviewSession, editing: () => boo
   }
   const uploaded = new Map<string, string>();
   async function uploadPreviews() {
-    if (!available || session.getState().playing || editing()) return;
+    if (!available || session.getViewState().playing || editing()) return;
     let count = 0;
     for (const [target, state] of targets) {
       if (target.startsWith('local-')) continue;
@@ -277,7 +277,7 @@ export function installAnnotationSync(session: ReviewSession, editing: () => boo
   }, { signal: life.signal });
   let signature = '';
   const unsubscribe = session.subscribe(() => {
-    const next = session.getState().tracks.map(track => [track.id, track.source?.url].join(':')).join('|');
+    const next = session.getViewState().tracks.map(track => [track.id, track.source?.url].join(':')).join('|');
     if (next !== signature) { signature = next; cadence.reset(); void discover().then(apply).catch(error => { failure = (error as Error).message; status(); }); }
   });
   async function connect() {

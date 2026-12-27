@@ -21,7 +21,7 @@ export function installTrackDrag(session: ReviewSession) {
     if (e.button !== 0 || !(e.target instanceof Element)) return;
     const container = e.target.closest<HTMLElement>('[data-track-drag]');
     if (!container || (e.target.closest('button,input,select,a,label,summary') && !e.target.closest('[data-drag-surface]'))) return;
-    if (session.getState().tracks.length < 2) return;
+    if (session.getViewState().tracks.length < 2) return;
     drag = { slot: container.dataset.trackDrag as Slot, pointer: e.pointerId, x: e.clientX, y: e.clientY, active: false, element: container };
   }, { signal: life.signal });
   document.addEventListener('pointermove', e => {
@@ -31,7 +31,7 @@ export function installTrackDrag(session: ReviewSession) {
       drag.active = true;
       document.body.classList.add('sorting-tracks');
       document.documentElement.setPointerCapture(drag.pointer);
-      const track = session.getState().tracks.find(t => t.slot === drag!.slot);
+      const track = session.getViewState().tracks.find(t => t.slot === drag!.slot);
       if (!track) { clear(); return; }
       preview = document.createElement('div'); preview.className = 'track-drag-preview'; preview.setAttribute('aria-hidden', 'true');
       const badge = document.createElement('span'); badge.className = `slot slot-${drag.slot}`; badge.textContent = drag.slot;
@@ -53,7 +53,7 @@ export function installTrackDrag(session: ReviewSession) {
     drag.target = target?.dataset.trackDrag as Slot | undefined;
     if (target && drag.target !== drag.slot) {
       target.classList.add('track-drop-target');
-      const order = session.getState().tracks.map(t => t.slot);
+      const order = session.getViewState().tracks.map(t => t.slot);
       target.dataset.dropEdge = order.indexOf(drag.slot) < order.indexOf(drag.target!) ? 'after' : 'before';
     }
   }, { signal: life.signal });
@@ -63,7 +63,7 @@ export function installTrackDrag(session: ReviewSession) {
     suppressClick = active;
     clear();
     if (active && target && target !== slot) {
-      const order = session.getState().tracks.map(t => t.slot);
+      const order = session.getViewState().tracks.map(t => t.slot);
       const from = order.indexOf(slot), to = order.indexOf(target);
       if (from >= 0 && to >= 0) { order.splice(from, 1); order.splice(to, 0, slot); session.reorderTracks(order); }
     }
@@ -78,7 +78,7 @@ export function installTrackDrag(session: ReviewSession) {
     if (!e.altKey || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
     e.preventDefault(); e.stopPropagation();
     const slot = (e.target.closest('[data-drag-surface]') as HTMLElement).dataset.dragSurface as Slot;
-    const order = session.getState().tracks.map(t => t.slot), from = order.indexOf(slot);
+    const order = session.getViewState().tracks.map(t => t.slot), from = order.indexOf(slot);
     const to = Math.max(0, Math.min(order.length - 1, from + (['ArrowLeft', 'ArrowUp'].includes(e.key) ? -1 : 1)));
     if (from >= 0 && from !== to) {
       const surface = e.target.closest('.subtrack-row') ? '.subtrack-row [data-drag-surface]'

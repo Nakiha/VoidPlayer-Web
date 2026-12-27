@@ -38,7 +38,7 @@ const performanceFormat = new Intl.NumberFormat('en-US', { ...inspectorNumberOpt
 export function createTracksPane(shared: WorkbenchShared) {
   const { session, act, view } = shared;
   let trackSignature = '', selectorSignature = '', inspectorSource = '';
-  const features = createCodingFeatures(() => session.getState().tracks);
+  const features = createCodingFeatures(() => session.getViewState().tracks);
   const beforeFeatures = document.createElement('div'), afterFeatures = document.createElement('div');
   $('track-properties').replaceChildren(beforeFeatures, features.details, afterFeatures);
   let metadataWait: Promise<void> | undefined;
@@ -97,7 +97,7 @@ export function createTracksPane(shared: WorkbenchShared) {
   }
   window.addEventListener('resize', hideSeekPreview, { signal: shared.lifecyle.signal });
   document.querySelector('.subtrack-scroll')!.addEventListener('scroll', hideSeekPreview, { signal: shared.lifecyle.signal });
-  $('subtrack-add-mark').onclick = () => { if (!session.getState().busy) shared.addMark(view.selected); };
+  $('subtrack-add-mark').onclick = () => { if (!session.getViewState().busy) shared.addMark(view.selected); };
 
   function propertyRows(track: ReviewTrack, state: WorkbenchState) {
     const color = track.color;
@@ -216,14 +216,14 @@ export function createTracksPane(shared: WorkbenchShared) {
     void session.rankAnalysisFrame(selected.slot, selected.frame.ptsUs + selected.offsetUs, 'pts', { cachedOnly: true })
       .catch(() => ({ reason: 'unavailable' })).then(result => {
         if (shared.lifecyle.signal.aborted) return;
-        const state = session.getState(), current = state.tracks.find(track => track.slot === view.selected);
+        const state = session.getViewState(), current = state.tracks.find(track => track.slot === view.selected);
         if (!current || frameRankKey(current) !== key) return;
         frameRank = { key, result };
         if (view.panels.inspector && inspectorSource === inspectorSourceKey(current)) renderFrameTiming(current, state.positionUs, result);
       }).finally(() => {
         frameRankPending = false;
         if (shared.lifecyle.signal.aborted || !view.panels.inspector) return;
-        const state = session.getState(), current = state.tracks.find(track => track.slot === view.selected);
+        const state = session.getViewState(), current = state.tracks.find(track => track.slot === view.selected);
         if (current && frameRankKey(current) !== key) renderInspector(state);
       });
   }
@@ -273,7 +273,7 @@ export function createTracksPane(shared: WorkbenchShared) {
           if (metadataWait !== ready) return;
           metadataWait = undefined;
           if (shared.lifecyle.signal.aborted || !view.panels.inspector) return;
-          const current = session.getState(), track = current.tracks.find(t => t.slot === view.selected);
+          const current = session.getViewState(), track = current.tracks.find(t => t.slot === view.selected);
           if (track?.trackMetadata && inspectorSourceKey(track) === source) renderInspector(current);
         });
       }
@@ -343,7 +343,7 @@ export function createTracksPane(shared: WorkbenchShared) {
   function renderDock(state: WorkbenchState, annotations: { render(items: { mark: Mark; slot: Slot; offsetUs: number }[]): void }) {
     // Rebuild only for data captured by dock geometry/handlers. Inspector-only
     // codec/channel updates must preserve editable offsets, focus and ruler nodes.
-    const signature = JSON.stringify(state.tracks.map(t => [t.slot, t.id, t.name, t.offsetUs, t.durationUs])) + JSON.stringify(state.marks);
+    const signature = JSON.stringify([session.marksRevision, state.tracks.map(t => [t.slot, t.sourceGen, t.name, t.offsetUs, t.durationUs])]);
     if (signature !== dockSignature) {
       dockSignature = signature;
       hideSeekPreview(); cursors.clear();
@@ -387,7 +387,7 @@ export function createTracksPane(shared: WorkbenchShared) {
         lane.onpointerleave = hideSeekPreview;
         seek.onblur = hideSeekPreview;
         lane.onclick = e => {
-          const ptsUs = e.detail === 0 ? session.getState().positionUs : targetAt(e.clientX).ptsUs;
+          const ptsUs = e.detail === 0 ? session.getViewState().positionUs : targetAt(e.clientX).ptsUs;
           void act(() => session.seek(ptsUs), 'ui.subtrack-seek', { slot: track.slot, ptsUs });
         };
         lane.append(seek);
@@ -409,20 +409,20 @@ export function createTracksPane(shared: WorkbenchShared) {
         const offset = document.createElement('input'); offset.type = 'text'; offset.className = 'track-offset offset-input';
         offset.setAttribute('aria-label', t(msg("tracks.trackOffsetMilliseconds", "轨道 {p0} 偏移，毫秒"), { p0: track.slot })); offset.dataset.tooltip = t(msg("tracks.syncOffsetPositiveDelaysNegativeAdvancesMilliseconds", "同步偏移：正值延后，负值提前（毫秒）"));
         installTimeInput(offset, {
-          read: () => session.getState().tracks.find(t => t.slot === track.slot)?.offsetUs ?? 0,
+          read: () => session.getViewState().tracks.find(t => t.slot === track.slot)?.offsetUs ?? 0,
           format: value => `${+(value / 1000).toFixed(3)} ms`, parse: value => parseTimeInput(value, 'ms', true), begin: () => session.pause(),
           commit: offsetUs => act(() => session.setTrackOffset(track.slot, offsetUs), 'ui.track-offset', { slot: track.slot, offsetUs }),
         });
         const audio = createIconButton({ glyph: 'speakerMuted', label: audioLabel(state, track), className: 'track-audio' });
         audio.onclick = () => {
-          const enabled = session.getState().audioSlot !== track.slot;
+          const enabled = session.getViewState().audioSlot !== track.slot;
           shared.onAudioToggle(enabled);
           // Keep user activation: do not defer this action through an async UI queue.
           session.setTrackAudio(track.slot, enabled);
         };
         const visibility = createIconButton({ glyph: 'eye', label: t(msg("tracks.hideTrack", "隐藏轨道 {slot}"), { slot: track.slot }), className: 'track-visibility' });
         visibility.onclick = () => {
-          const current = session.getState().tracks.find(t => t.slot === track.slot);
+          const current = session.getViewState().tracks.find(t => t.slot === track.slot);
           if (current) session.setTrackVisibility(track.slot, !current.visible);
         };
         const remove = createIconButton({ glyph: 'close', label: t(msg('shell.closeTrack', '关闭轨道 {p0}'), { p0: track.slot }),

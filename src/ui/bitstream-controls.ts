@@ -121,7 +121,7 @@ export function installBitstreamControls(session: ReviewSession, canvases: Recor
       <div id="bitstream-frame-region" class="bitstream-fold-region" inert><div class="bitstream-fold-clip"><div id="bitstream-frame-inspector"></div></div></div>
     </div>`;
   const entries = new Map<Slot, Entry>();
-  let lastState = session.getState();
+  let lastState = session.getViewState();
   const life = new AbortController();
   const hoverCard = installBlockHoverCard(viewport, life.signal);
   const opacityChoice = installNumericChoice('bitstream-opacity', { glyph: 'opacity', presets: [0, 10, 25, 50, 75, 100], suffix: '%', min: 0, max: 100,

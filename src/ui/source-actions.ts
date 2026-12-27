@@ -75,7 +75,7 @@ export function installSourceActions(session: ReviewSession, act: Action, onReco
       address:status.href, state:connection, rtt:state === 'connected' && rttMs !== undefined ? `${Math.round(rttMs)}ms` : '—',
     });
   }
-  function render(state = session.getState()) {
+  function render(state = session.getViewState()) {
     for (const slot of SLOTS) {
       const track = state.tracks.find(t => t.slot === slot);
       const copy = document.getElementById(`copy-path-${slot}`) as HTMLButtonElement;

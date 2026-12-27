@@ -1215,7 +1215,7 @@ export function installAnalysisPanel(session: ReviewSession, act: Action, hooks:
 
   const onSession = () => {
     if (signal.aborted) return;
-    const state = session.getState();
+    const state = session.getViewState();
     positionUs = state.positionUs;
     durationUs = state.durationUs;
     status.syncFrames(state.tracks);

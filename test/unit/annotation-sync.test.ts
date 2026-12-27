@@ -43,7 +43,7 @@ test('shared annotation polling backs off, caps idle delay, and wakes for edits,
   t.mock.timers.enable({ apis: ['setInterval'] });
   let change!: (id: string, document: AnnotationDocument | null) => void;
   const controller = installAnnotationSync({ subscribe: () => () => {}, subscribeMarkChanges: (callback: typeof change) => { change = callback; return () => {}; },
-    getState: () => ({ tracks: [{id:'track',source:{id:'a'.repeat(24),url:'http://localhost/api/media/'+ 'a'.repeat(24)+'/content?v='+ 'b'.repeat(24)}}], marks: [], playing: false }), applyStoredAnnotations() {} } as unknown as ReviewSession, () => false);
+    getViewState: () => ({ tracks: [{id:'track',source:{id:'a'.repeat(24),url:'http://localhost/api/media/'+ 'a'.repeat(24)+'/content?v='+ 'b'.repeat(24)}}], marks: [], playing: false }), applyStoredAnnotations() {} } as unknown as ReviewSession, () => false);
   const settle = async () => { for (let i = 0; i < 60; i++) await setImmediate(); };
   t.after(async () => {
     await settle(); await controller.dispose();

@@ -32,7 +32,7 @@ export function installDrawingEditor(session: ReviewSession, sources: Record<Slo
   let text: { slot: Slot; drawing: Drawing; box: SVGForeignObjectElement; div: HTMLDivElement; before: Snapshot; observer?: ResizeObserver } | undefined;
   let gesture: { slot: Slot; pointer: number; start: Point; previous: Point; before: Snapshot; original?: Drawing; originalBox?: { x: number; y: number; width: number; height: number }; mode: 'pending' | 'draw' | 'move' | 'resize' | 'erase'; corner?: string; clickId?: string; drawingTool?: Drawing['tool']; liveText?: boolean } | undefined;
   let lastTap: { id: string; slot: Slot; time: number; x: number; y: number } | undefined;
-  let positioned = false, savedSignature = '', observedMarks = '', viewSignature = '', thumbTimer: ReturnType<typeof setTimeout> | undefined;
+  let positioned = false, savedSignature = '', observedMarks = -1, viewSignature = '', thumbTimer: ReturnType<typeof setTimeout> | undefined;
   const layer = (slot: Slot) => $<SVGSVGElement>(`drawing-${slot}`);
   const aspect = (slot: Slot) => sources[slot].width / Math.max(1, sources[slot].height);
   const all = (slot: Slot) => drafts.get(slot)?.groups.flatMap(g => g.drawings) ?? [];
@@ -45,10 +45,11 @@ export function installDrawingEditor(session: ReviewSession, sources: Record<Slo
   }
   function ensure(slot: Slot) {
     if (!drafts.has(slot)) {
-      const track = session.getState().tracks.find(t => t.slot === slot);
+      const state = session.getViewState();
+      const track = state.tracks.find(t => t.slot === slot);
       if (!track?.frame) return null;
-      const groups = session.getState().marks.filter(m => m.mediaId === track.id && m.frame.ptsUs === track.frame!.ptsUs).map(mark => {
-        const drawings = (mark.drawings ?? []).map(d => ({ ...d, id: d.id ?? randomUUID() }));
+      const groups = state.marks.filter(m => m.mediaId === track.id && m.frame.ptsUs === track.frame!.ptsUs).map(mark => {
+        const drawings = structuredClone(mark.drawings ?? []).map(d => ({ ...d, id: d.id ?? randomUUID() }));
         if (mark.text && !drawings.some(d => d.tool === 'text')) drawings.push({ id: randomUUID(), tool: 'text', text: mark.text, points: [{ x: .05, y: .05 }] });
         return { markId: mark.id, drawings };
       });
@@ -134,7 +135,7 @@ export function installDrawingEditor(session: ReviewSession, sources: Record<Slo
   let encodingThumbnail = false;
   async function refreshThumbnails() {
     if (encodingThumbnail) { thumbnails(); return; }
-    const state = session.getState();
+    const state = session.getViewState();
     if (state.playing || state.busy || !annotationAnchorsCurrent([...drafts].map(([slot, draft]) => ({ slot, ...draft })), state.tracks)) return;
     const jobs = [...drafts].flatMap(([slot, draft]) => draft.groups.map(group => ({slot, group: structuredClone(group)})));
     encodingThumbnail = true;
@@ -144,14 +145,14 @@ export function installDrawingEditor(session: ReviewSession, sources: Record<Slo
         if (!mark || !g.drawings.length) continue;
         const signature = thumbnailSignature(mark);
         if (annotationThumbnails.get(mark.id)?.url.startsWith('data:') && annotationThumbnails.get(mark.id)?.signature === signature) continue;
-        const current = session.getState();
+        const current = session.getViewState();
         if (current.playing || current.busy || current.tracks.find(track=>track.slot===slot)?.frame?.ptsUs!==mark.frame.ptsUs) break;
         const source = captureFrame(sources[slot]), thumb = document.createElement('canvas'); thumb.width = 320; thumb.height = Math.max(1, Math.round(320 / aspect(slot)));
         const ctx = thumb.getContext('2d')!; ctx.drawImage(source, 0, 0, thumb.width, thumb.height);
         drawAnnotations(ctx, g.drawings.filter(d=>d.tool!=='text'||d.text?.trim()), thumb.width, thumb.height, DEFAULT_ANNOTATION_COLOR, thumb.width / annotationFrameRect(layer(slot)).width);
         const blob = await new Promise<Blob|null>(resolve=>thumb.toBlob(resolve,'image/jpeg',.78));
         if (!blob || blob.size>128*1024) continue;
-        const latest = session.getState().marks.find(candidate=>candidate.id===mark.id);
+        const latest = session.getViewState().marks.find(candidate=>candidate.id===mark.id);
         if (!latest || thumbnailSignature(latest)!==signature) continue;
         const url = await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(reader.error);reader.readAsDataURL(blob);});
         const preview = {url,width:thumb.width,height:thumb.height,signature}; publishMarkPreview(mark.id,preview);
@@ -165,11 +166,11 @@ export function installDrawingEditor(session: ReviewSession, sources: Record<Slo
     if (!active || saving) return;
     saving = true;
     try {
-      const state = session.getState();
+      const state = session.getViewState();
       if (!annotationAnchorsCurrent([...drafts].map(([slot, d]) => ({ slot, ...d })), state.tracks) || state.playing || state.busy) throw new Error(t(msg("drawing.changed", "画面已变化，未将编辑写入其他帧")));
       for (const [slot, draft] of drafts) for (const group of draft.groups) {
         const drawings = group.drawings.filter(d => d.tool !== 'text' || d.text?.trim());
-        const exists = session.getState().marks.find(m => m.id === group.markId);
+        const exists = session.getViewState().marks.find(m => m.id === group.markId);
         if (!drawings.length) { if (exists) session.deleteMark(exists.id); group.markId = undefined; continue; }
         const value = { text: drawings.filter(d => d.tool === 'text').map(d => d.text).join('\n').slice(0, 2000), drawings };
         if (exists) { if (JSON.stringify(exists.drawings) !== JSON.stringify(drawings) || exists.text !== value.text) session.updateMark(exists.id, value); }
@@ -253,7 +254,7 @@ export function installDrawingEditor(session: ReviewSession, sources: Record<Slo
     if (!active || closing) return;
     closing = true; finishText(); clearTimeout(thumbTimer); refreshThumbnails(); active = false; gesture = undefined; drafts.clear(); undo.length = redo.length = 0; selectedId = undefined;
     styleMenus.forEach(menu => menu.sync('', '', false));
-    bar.hidden = true; $('toggle-annotations').setAttribute('aria-expanded','false'); document.body.classList.remove('annotating'); redraw(); savedSignature = ''; render(session.getState()); closing = false;
+    bar.hidden = true; $('toggle-annotations').setAttribute('aria-expanded','false'); document.body.classList.remove('annotating'); redraw(); savedSignature = ''; render(session.getViewState()); closing = false;
   }
   function positionBar() {
     if (!active) return;
@@ -327,7 +328,7 @@ export function installDrawingEditor(session: ReviewSession, sources: Record<Slo
       gesture = { slot, pointer, start: p, previous: p, before, mode: 'draw' };
     }
     svg.onpointerdown = e => {
-      if (e.button !== 0 || !active || session.getState().busy) return;
+      if (e.button !== 0 || !active || session.getViewState().busy) return;
       e.preventDefault(); e.stopPropagation();
       const target = e.target as Element, id = target.closest<SVGElement>('[data-shape-id]')?.dataset.shapeId;
       const corner = target.closest<SVGElement>('[data-corner]')?.dataset.corner;
@@ -477,8 +478,8 @@ export function installDrawingEditor(session: ReviewSession, sources: Record<Slo
     const disabled = String(!available || state.busy);
     if (button.getAttribute('aria-disabled') !== disabled) button.setAttribute('aria-disabled', disabled);
     if (active && !saving && !closing && (state.playing || !annotationAnchorsCurrent([...drafts].map(([slot, d]) => ({ slot, ...d })), state.tracks))) { close(); }
-    const marksSignature = JSON.stringify(state.marks);
-    if (active && !saving && !closing && observedMarks && marksSignature !== observedMarks) {
+    const changed = session.marksRevision !== observedMarks;
+    if (active && !saving && !closing && observedMarks >= 0 && changed) {
       // A panel or Agent edit is authoritative; stale draft objects must not
       // recreate a deleted mark or overwrite an external update on the next gesture.
       text?.observer?.disconnect();
@@ -486,11 +487,15 @@ export function installDrawingEditor(session: ReviewSession, sources: Record<Slo
       for (const track of state.tracks) ensure(track.slot);
       redraw();
     }
-    observedMarks = marksSignature;
-    const signature = JSON.stringify([state.tracks.map(t => [t.slot, t.id, t.frame?.ptsUs]), state.marks]);
-    if (signature !== savedSignature) {
+    if (changed) {
+      observedMarks = session.marksRevision;
+      const kept = new Set(state.marks.map(mark => mark.id));
+      for (const id of annotationThumbnails.keys()) if (!kept.has(id)) annotationThumbnails.delete(id);
+    }
+    const signature = state.marks.length
+      ? state.tracks.map(t => `${t.slot}/${t.sourceGen}/${t.frame?.ptsUs}`).join('|') : 'empty';
+    if (changed || signature !== savedSignature) {
       savedSignature = signature;
-      for (const id of annotationThumbnails.keys()) if (!state.marks.some(m => m.id === id)) annotationThumbnails.delete(id);
       for (const slot of SLOTS) {
         const svg = $<SVGSVGElement>(`annotations-${slot}`), track = state.tracks.find(t => t.slot === slot);
         const shapes = state.marks.filter(m => m.mediaId === track?.id && m.frame.ptsUs === track?.frame?.ptsUs).flatMap(m => m.drawings ?? []);
@@ -517,9 +522,9 @@ export function installDrawingEditor(session: ReviewSession, sources: Record<Slo
     render,
     dispose() { close(); clearTimeout(thumbTimer); life.abort(); styleMenus.forEach(menu => menu.dispose()); },
     open(slot: Slot, markId?: string, drawingId?: string) {
-      if (session.getState().busy) return;
+      if (session.getViewState().busy) return;
       if (active) close(); session.pause();
-      const state = session.getState(); if (!state.tracks.some(t => t.slot === slot && t.frame)) return;
+      const state = session.getViewState(); if (!state.tracks.some(t => t.slot === slot && t.frame)) return;
       for (const track of state.tracks) ensure(track.slot);
       $<HTMLInputElement>('drawing-color').value = DEFAULT_ANNOTATION_COLOR;
       active = true; syncStyleMenus(); selectedSlot = slot; selectedId = undefined; positioned = false; bar.hidden = false; $('toggle-annotations').setAttribute('aria-expanded','true'); error.hidden = true; document.body.classList.add('annotating');
@@ -527,7 +532,7 @@ export function installDrawingEditor(session: ReviewSession, sources: Record<Slo
         const group = drafts.get(slot)?.groups.find(g => g.markId === markId);
         selectedId = group?.drawings.find(d => d.id === drawingId)?.id ?? group?.drawings[0]?.id;
       }
-      tool = all(slot).length ? 'select' : 'pen'; selectionStyle(); redraw(); savedSignature = ''; render(session.getState()); positionBar();
+      tool = all(slot).length ? 'select' : 'pen'; selectionStyle(); redraw(); savedSignature = ''; render(session.getViewState()); positionBar();
     },
   };
 }

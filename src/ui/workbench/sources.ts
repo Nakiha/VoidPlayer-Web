@@ -140,7 +140,7 @@ export function createSourcesPane(shared: WorkbenchShared) {
   }
 
   async function load(item: SourceItem, slot: Slot) {
-    if (loadingSource?.key === item.key || (!item.file && !item.library) || sourceInUse(item, session.getState().tracks)) return;
+    if (loadingSource?.key === item.key || (!item.file && !item.library) || sourceInUse(item, session.getViewState().tracks)) return;
     const pendingLoad: NonNullable<typeof loadingSource> = { key: item.key, status: () => t(msg("sources.loading", "正在载入")) };
     loadingSource = pendingLoad; loadingConfirmed = false; sourceLoadError = null;
     clearTimeout(confirmTimer);
@@ -173,55 +173,55 @@ export function createSourcesPane(shared: WorkbenchShared) {
   }
 
   function addToView(item: SourceItem) {
-    if (loadingSource?.key === item.key || sourceInUse(item, session.getState().tracks)) return;
+    if (loadingSource?.key === item.key || sourceInUse(item, session.getViewState().tracks)) return;
     const offline = libraryBrowser.page()?.roots.some(root => root.id === item.library?.rootId && root.state === 'offline');
     if (offline || item.library?.state && item.library.state !== 'ready') return;
     if (!item.file && !item.library) { if (!item.libraryId) void reselectLocal(item); return; }
     if (item.library) remoteBrowser?.selectFile(item.library);
-    const empty = SLOTS.find(slot => !session.getState().tracks.some(track => track.slot === slot));
+    const empty = SLOTS.find(slot => !session.getViewState().tracks.some(track => track.slot === slot));
     if (empty) void load(item, empty);
     else void act(() => { throw new Error(t(msg('sources.noEmptyTracks', '没有空轨道，请先关闭一个视频'))); }, 'ui.source-full');
   }
   function removeFromView(item: SourceItem) {
     void act(async () => {
-      if (session.getState().busy || loadingSource) return;
-      const tracks = session.getState().tracks.filter(track => sourceInUse(item, [track]));
+      if (session.getViewState().busy || loadingSource) return;
+      const tracks = session.getViewState().tracks.filter(track => sourceInUse(item, [track]));
       for (const track of tracks) {
-        if (session.getState().tracks.some(current => current.slot === track.slot && current.id === track.id)) await session.removeTrack(track.slot);
+        if (session.getViewState().tracks.some(current => current.slot === track.slot && current.id === track.id)) await session.removeTrack(track.slot);
       }
     }, 'ui.source-remove', {name:item.name});
   }
   function removeLocalFile(item: SourceItem) {
     void act(async () => {
-      if (session.getState().busy || loadingSource) return;
-      for (const track of session.getState().tracks.filter(track => sourceInUse(item, [track]))) await session.removeTrack(track.slot);
+      if (session.getViewState().busy || loadingSource) return;
+      for (const track of session.getViewState().tracks.filter(track => sourceInUse(item, [track]))) await session.removeTrack(track.slot);
       catalog.removeLocal(item.key);
       save(); renderSources();
     }, 'ui.local-source-remove', { name: item.name });
   }
   function registerFileMenu(row: HTMLElement, item: SourceItem) {
     fileMenu.register(row, item.library, () => {
-      const used = sourceInUse(item, session.getState().tracks), state = session.getState();
+      const used = sourceInUse(item, session.getViewState().tracks), state = session.getViewState();
       const offline = libraryBrowser.page()?.roots.some(root => root.id === item.library?.rootId && root.state === 'offline');
       return { id: used ? 'remove-from-view' : 'add-to-view', label: used ? t(msg('sources.takeOff', '下屏')) : t(msg('sources.putOn', '上屏')),
         glyph: used ? 'close' : 'plus', disabled: state.busy || !!loadingSource || !!offline || item.library?.state === 'pending',
         run: () => { if (used) removeFromView(item); else addToView(item); } };
     }, item.libraryId || item.library ? undefined : { name: item.name, file:item.file, remove: () => removeLocalFile(item),
-      disabled: () => session.getState().busy || !!loadingSource });
+      disabled: () => session.getViewState().busy || !!loadingSource });
   }
 
   function sourceFingerprint(item: SourceItem, home: boolean) {
-    const tracks = session.getState().tracks;
+    const tracks = session.getViewState().tracks;
     return JSON.stringify([home,!!item.file,item.library?.id ?? item.libraryId,item.library?.version ?? item.version,item.library?.state,
       item.library?.root,item.library?.rootId,item.name,item.size,item.lastModified,item.openedAt,
       loadingSource?.key === item.key && loadingConfirmed ? loadingSource.stage ?? 'loading' : null,
       sourceLoadError?.key === item.key ? sourceLoadError.message : null,
-      tracks.filter(track => sourceInUse(item,[track])).map(track => track.slot),session.getState().busy || !!loadingSource,
+      tracks.filter(track => sourceInUse(item,[track])).map(track => track.slot),session.getViewState().busy || !!loadingSource,
       libraryBrowser.page()?.roots.map(root => [root.id,root.name,root.state])]);
   }
 
   function sourceRow(item: SourceItem, copyOnly = false, home = libraryBrowser.isRoot()) {
-    const slots = session.getState().tracks.filter(track => sourceInUse(item, [track])).map(track => track.slot);
+    const slots = session.getViewState().tracks.filter(track => sourceInUse(item, [track])).map(track => track.slot);
     const tooltip = item.library ? t(msg('sources.tooltipLibrary', '{name}（{root}）'), {name:item.name,root:item.library.root}) : item.libraryId ? item.name
       : item.file ? t(msg('sources.tooltipLocalOnly', '{name}（本地文件，仅本机预览）'), {name:item.name})
       : localAccessMessage(item.name, supportsFileHandles() ? 'unavailable' : 'unsupported');
@@ -230,7 +230,7 @@ export function createSourcesPane(shared: WorkbenchShared) {
       loading:loadingSource?.key === item.key && loadingConfirmed ? loadingSource.status() : null,
       failed:sourceLoadError?.key === item.key ? sourceLoadError.message : null,
       offline:libraryBrowser.page()?.roots.some(root => root.id === item.library?.rootId && root.state === 'offline'),
-      removeDisabled:session.getState().busy || !!loadingSource, open:() => addToView(item), remove:() => removeFromView(item),
+      removeDisabled:session.getViewState().busy || !!loadingSource, open:() => addToView(item), remove:() => removeFromView(item),
     });
     if (!copyOnly) attachThumb(row, item);
     if (!copyOnly) registerFileMenu(row, item);
@@ -246,7 +246,7 @@ export function createSourcesPane(shared: WorkbenchShared) {
         : t(msg('sources.openName', '打开：{name}'), {name:item.name}),
       tooltip:needsReselect ? localAccessMessage(item.name, supportsFileHandles() ? 'unavailable' : 'unsupported') : item.name,
       open() {
-        const {busy, tracks} = session.getState();
+        const {busy, tracks} = session.getViewState();
         if (busy || sourceInUse(item, tracks)) return;
         if (staleLocal) { void reselectLocal(item); return; }
         const empty = SLOTS.find(slot => !tracks.some(track => track.slot === slot));
@@ -266,11 +266,11 @@ export function createSourcesPane(shared: WorkbenchShared) {
    * grants access, otherwise the system picker (which also stores a handle
    * for next time), otherwise the legacy file input. */
   async function reselectLocal(item: SourceItem) {
-    if (session.getState().busy || sourceInUse(item, session.getState().tracks)) return;
+    if (session.getViewState().busy || sourceInUse(item, session.getViewState().tracks)) return;
     const openLive = (file: File,previousKey?:string) => {
       if(previousKey)catalog.restoreFile(previousKey,file);else catalog.addFile(file);save();
       const live: SourceItem = { key: handleKey(file), name: file.name, size: file.size, lastModified: file.lastModified, file };
-      const empty = SLOTS.find(slot => !session.getState().tracks.some(t => t.slot === slot));
+      const empty = SLOTS.find(slot => !session.getViewState().tracks.some(t => t.slot === slot));
       if (empty) void load(live, empty);
       else shared.setPanel('sources', true);
     };
@@ -341,7 +341,7 @@ export function createSourcesPane(shared: WorkbenchShared) {
     const list = $('start-library-list');
     if (!list) return;
     const items = catalog.recent();
-    const tracks = session.getState().tracks;
+    const tracks = session.getViewState().tracks;
     // Stable identity only: thumbnail readiness must NOT rebuild rows —
     // completion patches the placeholder <img> in place via notify.
     const fingerprintOfStart = (item: SourceItem) => JSON.stringify([
@@ -393,9 +393,9 @@ export function createSourcesPane(shared: WorkbenchShared) {
     const failedKey = sourceLoadError?.key ?? null;
     // Only source and navigation state affect the list. A seek must not
     // disable every row or rebuild any of their action controls.
-    const sourceSlots = (item: SourceItem) => session.getState().tracks.filter(track => sourceInUse(item, [track])).map(track => track.slot);
+    const sourceSlots = (item: SourceItem) => session.getViewState().tracks.filter(track => sourceInUse(item, [track])).map(track => track.slot);
     const columnState = views?.mode() === 'columns' ? [remoteBrowser?.appliedLocation(),page?.revision,page?.thumbnailEpoch,catalog.recent(),
-      session.getState().tracks.map(track => [track.slot,track.id,track.source]),session.getState().busy] : null;
+      session.getViewState().tracks.map(track => [track.slot,track.id,track.source]),session.getViewState().busy] : null;
     const signature = JSON.stringify([columnState, home, query, page?.directoryChecked ?? null, page?.directoryChecking ?? null, loadingKey, loadingConfirmed, loadingConfirmed ? loadingSource?.stage ?? 'loading' : null, failedKey, sourceLoadError?.message ?? null, folders, mounts.map(mount => [mount.id, mount.name, mount.state, storageText(mount)]), page?.roots.map(root => [root.id, root.name, root.state]), items.map(item => [item.key, !!item.file, item.library?.version, item.library?.state, item.openedAt ?? null, sourceSlots(item)]), local.map(item => [item.key, item.openedAt ?? null, sourceSlots(item)])]);
     const list = $('source-list');
     // Stable per-row identity: thumbnail presence/URLs must NOT rebuild rows.
@@ -407,13 +407,13 @@ export function createSourcesPane(shared: WorkbenchShared) {
       for (const row of container.querySelectorAll<HTMLElement>('.source-row')) {
         const item = byKey.get(row.dataset.sourceKey ?? '');
         if (!item) continue;
-        const used = sourceInUse(item, session.getState().tracks);
+        const used = sourceInUse(item, session.getViewState().tracks);
         const pending = item.library?.state === 'pending';
         const offline = page?.roots.some(root => root.id === item.library?.rootId && root.state === 'offline');
         const blocked = loadingSource?.key === item.key || !!pending || !!offline || !!item.libraryId && !item.library;
         row.setAttribute('aria-disabled', String(!used && !!blocked));
         row.querySelector('.source-open')?.setAttribute('aria-disabled', String(used || !!blocked));
-        row.querySelector('.source-remove')?.setAttribute('aria-disabled', String(session.getState().busy || !!loadingSource));
+        row.querySelector('.source-remove')?.setAttribute('aria-disabled', String(session.getViewState().busy || !!loadingSource));
       }
     };
     if (signature !== sourceSignature) {
@@ -492,17 +492,17 @@ export function createSourcesPane(shared: WorkbenchShared) {
     locateRequest?.abort(); locateRequest = new AbortController();
     const request = locateRequest;
     const signal = AbortSignal.any([lifecyle.signal, request.signal]);
-    const track = session.getState().tracks.find(track => track.slot === slot);
+    const track = session.getViewState().tracks.find(track => track.slot === slot);
     if (!track) return;
     let key: string;
     if (track.source) {
       let entry: LibraryEntry | null;
       try { entry = await fetchLibraryItem(track.source.id, signal); }
       catch (error) { if (signal.aborted) return; throw error; }
-      if (signal.aborted || session.getState().tracks.find(current => current.slot === slot)?.source?.id !== track.source.id) return;
+      if (signal.aborted || session.getViewState().tracks.find(current => current.slot === slot)?.source?.id !== track.source.id) return;
       if (!entry || entry.state === 'missing') { shared.notify(t(msg('sources.locateUnavailable', '片源已不在媒体库中'))); return; }
       libraryBrowser.clearSearch();
-      if (!await libraryBrowser.reveal(entry) || signal.aborted || session.getState().tracks.find(current => current.slot === slot)?.source?.id !== track.source.id) return;
+      if (!await libraryBrowser.reveal(entry) || signal.aborted || session.getViewState().tracks.find(current => current.slot === slot)?.source?.id !== track.source.id) return;
       key = sourceKey(entry, entry.id);
     } else {
       libraryBrowser.clearSearch(); recentGroup.section.open = true; renderSources(); key = sourceKey(track);
@@ -564,9 +564,9 @@ export function createSourcesPane(shared: WorkbenchShared) {
       // picked file matches the row that asked (name/size/mtime identity).
       if (key) {
         const match = files.find(file => sourceKey(file) === key);
-        if (match && !session.getState().busy) {
+        if (match && !session.getViewState().busy) {
           const item: SourceItem = { key, name: match.name, size: match.size, lastModified: match.lastModified, file: match };
-          const empty = SLOTS.find(slot => !session.getState().tracks.some(t => t.slot === slot));
+          const empty = SLOTS.find(slot => !session.getViewState().tracks.some(t => t.slot === slot));
           if (empty) void load(item, empty);
           else shared.setPanel('sources', true);
         }
@@ -595,7 +595,7 @@ export function createSourcesPane(shared: WorkbenchShared) {
     async openLibraryFile(id: string, version: string) {
       if (localOnly) throw new Error(t(msg('sites.remoteUnavailable', '此版本仅支持本地文件，请使用完整版访问媒体服务')));
       const entry = await fetchLibraryItem(id,AbortSignal.any([lifecyle.signal,AbortSignal.timeout(10000)]));
-      if (disposed || session.getState().tracks.length || session.getState().busy) return;
+      if (disposed || session.getViewState().tracks.length || session.getViewState().busy) return;
       if (!entry || entry.version !== version) throw new Error(t(msg('sources.linkUnavailable','该媒体库文件已不存在或版本已变化')));
       await load({...entry,key:sourceKey(entry,entry.id),library:entry},'A');
     },

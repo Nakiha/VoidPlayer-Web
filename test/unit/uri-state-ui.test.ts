@@ -29,7 +29,7 @@ test('URI restoration preserves snapshot addresses and cannot overwrite newer na
   let positionUs = 0, viewport = emptyUriState().viewport;
   let tracks: unknown[] = [];
   let stateChanged = () => {}, progressChanged = () => {};
-  const session = { getState: () => ({ tracks, marks: [], busy: false, positionUs }),
+  const session = { getViewState: () => ({ tracks, marks: [], busy: false, positionUs }),
     subscribe(fn: () => void) { stateChanged = fn; return () => {}; },
     subscribeProgress(fn: () => void) { progressChanged = fn; return () => {}; },
     exportWorkspace: () => ({ schema: 'voidplayer-workspace', version: 1, generatedAt: '', serverUrl: 'http://localhost/', tracks: [], media: [], marks: [], positionUs, viewport }),
@@ -126,7 +126,7 @@ test('sharing keeps controls stable, coalesces repeated clicks and disables loca
   const source = { kind: 'library', id: 'a'.repeat(24), url: 'http://localhost/api/media/a/content?v=' + 'b'.repeat(24) };
   let tracks = [{ slot: 'A', id: 'track-a', source }], changed = () => {};
   const viewport = emptyUriState().viewport;
-  const session = { getState: () => ({ tracks, busy: false }), subscribe(fn: () => void) { changed = fn; return () => {}; },
+  const session = { getViewState: () => ({ tracks, busy: false }), subscribe(fn: () => void) { changed = fn; return () => {}; },
     subscribeProgress: () => () => {},
     exportWorkspace: () => ({ schema: 'voidplayer-workspace', version: 1, generatedAt: '', serverUrl: 'http://localhost/',
       tracks: [{ slot: 'A', mediaId: 'track-a', offsetUs: 0 }], media: [{ id: 'track-a', source }], marks: [], positionUs, viewport }) } as unknown as ReviewSession;

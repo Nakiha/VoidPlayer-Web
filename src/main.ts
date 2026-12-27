@@ -123,16 +123,16 @@ session.onColorModeChange = async () => {
 const colorButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-color-mode]')];
 const outputButtons=[...document.querySelectorAll<HTMLButtonElement>('[data-color-target]')];
 const peakMenu=installChoiceMenu('hdr-source-peak',()=>[1000,2000,4000,10000].map(n=>({value:String(n),label:`${n} nits`})),value=>{
-  const output=session.getState().colorOutput,peak=Number(value);
+  const output=session.getViewState().colorOutput,peak=Number(value);
   void act(()=>session.setColorOutput({...output,preview:{...output.preview,sourcePeakNits:peak,hlgDisplayPeakNits:peak,hlgSystemGamma:1.2+.42*Math.log10(peak/1000)}})).finally(renderColorMode);
 });
 const decoderButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-reference-decoder]')];
 const depthMenu = installChoiceMenu('hardware-buffer-depth', () => [1,2,4,8].map(n=>({value:String(n),label:tr(msg("player.frames", "{count, plural, other {# 帧}}"), { count: n })})), value=>{
-  void act(()=>session.setReferenceDecode({...session.getState().referenceDecode,depth:Number(value) as 1|2|4|8})).finally(renderColorMode);
+  void act(()=>session.setReferenceDecode({...session.getViewState().referenceDecode,depth:Number(value) as 1|2|4|8})).finally(renderColorMode);
 });
 let flowKey = '';
 const renderColorMode=()=>{
-  const state=session.getState(), mode=state.colorMode??savedStartupColorMode, decoder=state.referenceDecode.decoder;
+  const state=session.getViewState(), mode=state.colorMode??savedStartupColorMode, decoder=state.referenceDecode.decoder;
   for(const button of colorButtons){button.setAttribute('aria-pressed',String(button.dataset.colorMode===mode));button.setAttribute('aria-disabled',String(state.busy));}
   for(const button of decoderButtons){button.setAttribute('aria-pressed',String(button.dataset.referenceDecoder===decoder));button.setAttribute('aria-disabled',String(state.busy));}
   $('reference-decode-settings').hidden=mode!=='reference';
@@ -151,9 +151,15 @@ const renderColorMode=()=>{
     $('color-mode-description').textContent=mode==='browser'?tr(msg("player.softwareFallbackIsAnApproximationColorsMay", "软件回退仅近似匹配，颜色可能与原生帧不同")):decoder==='hardware'?tr(msg("player.fallsBackToSoftwareIfFirstFrame", "首帧核对失败则改用软件解码；读回帧有额外开销")):tr(msg("player.preservesOriginalFramePrecisionWithConsistentConversion", "保留原始帧精度，按统一规则转换；HDR 使用明确参数映射"));
   }
 };
-for(const button of outputButtons)button.onclick=()=>{if(session.getState().busy)return;void act(()=>session.setColorOutput({...session.getState().colorOutput,target:button.dataset.colorTarget as 'sdr'|'hdr'})).finally(renderColorMode);};
+for(const button of outputButtons)button.onclick=()=>{if(session.getViewState().busy)return;void act(()=>session.setColorOutput({...session.getViewState().colorOutput,target:button.dataset.colorTarget as 'sdr'|'hdr'})).finally(renderColorMode);};
 let pendingDisplayRefresh=false;
-const refreshDisplay=()=>{const state=session.getState();if(!pendingDisplayRefresh||state.busy||state.playing)return;pendingDisplayRefresh=false;queueMicrotask(()=>void act(()=>session.refreshColorOutput()).finally(renderColorMode));};
+const refreshDisplay = () => {
+  if (!pendingDisplayRefresh || uiEvents.signal.aborted) return;
+  const state = session.getViewState();
+  if (state.busy || state.playing) return;
+  pendingDisplayRefresh = false;
+  queueMicrotask(() => { if (!uiEvents.signal.aborted) void act(() => session.refreshColorOutput()).finally(renderColorMode); });
+};
 matchMedia('(dynamic-range: high)').addEventListener('change', () => {
   pendingDisplayRefresh = true;
   refreshDisplay();
@@ -161,8 +167,8 @@ matchMedia('(dynamic-range: high)').addEventListener('change', () => {
 const removeDisplayRefresh = session.subscribe(refreshDisplay);
 const removeColorRender = session.subscribe(renderColorMode);
 renderColorMode();
-for(const button of colorButtons)button.onclick=()=>{if(session.getState().busy)return;void act(()=>session.setColorMode(button.dataset.colorMode as 'reference'|'browser')).finally(renderColorMode);};
-for(const button of decoderButtons)button.onclick=()=>{if(session.getState().busy)return;void act(()=>session.setReferenceDecode({...session.getState().referenceDecode,decoder:button.dataset.referenceDecoder as 'hardware'|'software'})).finally(renderColorMode);};
+for(const button of colorButtons)button.onclick=()=>{if(session.getViewState().busy)return;void act(()=>session.setColorMode(button.dataset.colorMode as 'reference'|'browser')).finally(renderColorMode);};
+for(const button of decoderButtons)button.onclick=()=>{if(session.getViewState().busy)return;void act(()=>session.setReferenceDecode({...session.getViewState().referenceDecode,decoder:button.dataset.referenceDecoder as 'hardware'|'software'})).finally(renderColorMode);};
 session.onDecoderPressure = kind => {
   if (kind === 'vvc-software') {
     toasts.show(() => tr(msg('player.vvcPlaybackPressure', 'H.266 软件解码轨道持续缺帧，可在「色彩与解码」中选择「自动扩容」或手动设置线程数，重新打开视频后生效')), {
@@ -188,7 +194,7 @@ const viewportChrome = installViewportChrome(document.querySelector<HTMLElement>
 const workbench = installWorkbench(session, act, openMarkDialog, notify, viewportChrome.setPanelOpen);
 const enhancement = localOnly ? undefined : installEnhancement(canvases, uiEvents.signal);
 $('toggle-annotations').onclick = () => {
-  if (session.getState().busy) return;
+  if (session.getViewState().busy) return;
   if (drawingEditor.active()) $('mark-close').click();
   else drawingEditor.open(workbench.selected());
 };
@@ -216,7 +222,7 @@ window.addEventListener('pointercancel', () => {
   timelineDragging = false;
   pendingTimelineUs = null;
   releaseTimelineFocus();
-  renderProgress(session.getState().positionUs, session.getState().durationUs);
+  renderProgress(session.getViewState().positionUs, session.getViewState().durationUs);
 }, { signal: uiEvents.signal });
 function renderProgress(positionUs: number, durationUs: number) {
   const timeline = $<HTMLInputElement>('timeline');
@@ -290,6 +296,7 @@ const uriState = installUriState(session, {
   async restore(document) {
     if (document.enhancements) enhancement?.restore(document.enhancements);
     viewBindings.restoreViewport(document.viewport, document.panBasis);
+    fitTask.schedule();
     setPresentationChannel(viewport.channel);
     await workbench.restore(document.layout ?? workbench.getState());
     render();
@@ -311,15 +318,16 @@ const channelMenu = installChoiceMenu('channel-select', () => (Object.keys(chann
   channelMenu.sync(viewport.channel, channelLabels()[viewport.channel], true);
   void act(redrawPresentationChannel, 'channel.redraw', { channel: viewport.channel });
 },'appearance', undefined, undefined, () => {
-  if (session.getState().colorMode === 'reference') return true;
+  if (session.getViewState().colorMode === 'reference') return true;
   toasts.show(() => tr(msg("player.switchToManagedColorInColorDecoding", "请先在“色彩与解码”中切换为“默认色彩”，再选择 YUV 通道")), {
     action: { label: () => tr(msg("player.openColorSettings", "前往色彩设置")), onClick: () => settings.openPane('performance', $<HTMLElement>('channel-select')) },
   });
   return false;
 });
 function syncZoomSelect(loaded:boolean) { zoomMenu.sync(String(viewport.zoom),`${+viewport.zoom.toFixed(2)}×`,loaded); }
+let lastLayout = '';
 function render() {
-  const state = session.getState();
+  const state = session.getViewState();
   framePositions.update(state.tracks);
   const openingWorkspace = $('app').hasAttribute('data-workspace-opening');
   const openingLocal = openingFileLaunch && state.tracks.length === 0;
@@ -357,7 +365,14 @@ ${label}${fallback?tr(msg("player.fallback", "（已回退）")):''} · ${track.
     $('arrangement').dataset.tooltip = viewport.arrangement === 'grid' ? tr(msg("player.arrangeTracksHorizontally", "横向排列轨道")) : tr(msg("shell.arrangeTracksInAGrid", "田字排列轨道"));
   }
   $('divider').hidden = !splitActive;
-  syncSplitGeometry();
+  const layout = [loaded, viewport.mode, viewport.arrangement, viewport.pixelSize, viewport.splitPos, viewport.zoom,
+    viewport.offsetX, viewport.offsetY, window.devicePixelRatio, ...state.tracks.map(t =>
+      `${t.slot}/${t.sourceGen}/${t.visible}/${t.width}/${t.height}`)].join('|');
+  if (layout !== lastLayout) {
+    lastLayout = layout;
+    syncSplitGeometry();
+    fitTask.schedule();
+  }
   for (const card of cards) {
     const slot = card.dataset.slot as Slot;
     const index = visibleTracks.findIndex(t => t.slot === slot);
@@ -382,7 +397,6 @@ ${label}${fallback?tr(msg("player.fallback", "（已回退）")):''} · ${track.
     const hdrTag = hdr ? (t.presentation?.actualTarget==='hdr' ? tr(msg("player.hdrDisplay", " · HDR 输出")) : t.presentation?.actualTarget==='sdr' ? tr(msg("player.hdrSourceSdrFallback", " · HDR 源（SDR 预览）")) : tr(msg("player.hdrSource", " · HDR 源"))) : '';
     $(`meta-${slot}`).textContent = t ? `${t.width} × ${t.height} · ${t.codec} · ${t.decoder === 'ffmpeg-wasm' ? tr(msg("player.wasmSoftwareDecoding", "WASM 软件解码")) : t.hardwareAcceleration === 'prefer-hardware' ? tr(msg("player.webcodecsPreferHardware", "WebCodecs · 硬件优先")) : tr(msg("player.webcodecsBrowserDecoding", "WebCodecs · 浏览器解码"))}${hdrTag}${t.syncState ? (t.syncState === 'index-wait' ? tr(msg("player.waitingForIndexFrameNotSynchronized", " · 等待索引，画面暂未同步")) : tr(msg("player.catchingUpToPlayback", " · 正在追赶播放位置"))) : ''}${t.indexState === 'building' ? ` · ${indexProgressLabel(t)}` : t.indexState === 'error' ? tr(msg("player.indexFailed", " · 索引失败")) : t.indexWarning ? tr(msg("player.incompleteTailPlayingCompletePortion", " · 尾部不完整，播放完整部分")) : ''}` : tr(msg("player.notLoaded", "尚未载入"));
   }
-  fitTask.schedule();
   for (const button of document.querySelectorAll<HTMLButtonElement>('#layout-mode button')) {
     button.disabled = !loaded || (button.dataset.mode === 'split' && visibleTracks.length < 2);
     button.dataset.tooltip = button.dataset.mode === 'split' ? tr(msg("player.wipeBetweenTheFirstTwoTracksIn", "擦拭对比当前排序的前两个轨道")) : tr(msg("player.showAllTracksSeparately", "独立显示所有轨道"));
@@ -463,17 +477,17 @@ let importRevision = 0;
 for (const slot of SLOTS) $(`remove-track-${slot}`).onclick = async () => {
   ++importRevision;
   await act(() => session.removeTrack(slot), 'ui.remove-track', { slot });
-  const remaining = session.getState().tracks[0];
+  const remaining = session.getViewState().tracks[0];
   if (remaining) document.querySelector<HTMLElement>(`.card-heading [data-drag-surface="${remaining.slot}"]`)?.focus();
   else $('open').focus();
 };
 async function importFiles(files: File[], handles?: (FsFileHandle | undefined)[], openFirst?: FileLaunchOpener) {
-  dropSlots(files.length, session.getState().tracks.map(track => track.slot));
+  dropSlots(files.length, session.getViewState().tracks.map(track => track.slot));
   const context = operationContext();
   const revision = ++importRevision;
   for (let i = 0; i < files.length; i++) {
     if (revision !== importRevision) throw new DOMException(tr(msg("player.fileImportWasSupersededByANewer", "文件导入已被新的请求取代")), 'AbortError');
-    const slot = dropSlots(files.length - i, session.getState().tracks.map(track => track.slot))[0];
+    const slot = dropSlots(files.length - i, session.getViewState().tracks.map(track => track.slot))[0];
     const file = files[i];
     const open: FileLaunchOpener = (i === 0 ? openFirst : undefined)
       ?? ((signal, progress, configuration) => openMedia(file, undefined, progress, signal, configuration));
@@ -487,7 +501,7 @@ async function importFiles(files: File[], handles?: (FsFileHandle | undefined)[]
 }
 const dropFeedback = installFileDropFeedback(document.querySelector<HTMLElement>('.viewport-surface')!);
 const fileActions: LocalFileActions = {
-  loaded: () => session.getState().tracks.map(track => track.slot),
+  loaded: () => session.getViewState().tracks.map(track => track.slot),
   load: (files, slots, handles, origin) => act(() => importFiles(files, handles), `files.${origin}`, { files, slots }),
   error: error => { if (!(error instanceof LocalInputError)) log.warn('ui', '打开本地文件失败', {error}); showError(error); },
 };
@@ -517,8 +531,8 @@ for (const slot of SLOTS) {
   let drawingStart: PointerEvent | undefined;
   let clickedDrawing: string | undefined;
   stage.addEventListener('pointerdown', e => {
-    if (e.pointerType === 'touch' || e.button !== 0 || session.getState().busy || drawingEditor.active() ||
-      (e.target as Element).closest('button, input, label') || !session.getState().tracks.some(t => t.slot === slot && t.frame)) return;
+    if (e.pointerType === 'touch' || e.button !== 0 || session.getViewState().busy || drawingEditor.active() ||
+      (e.target as Element).closest('button, input, label') || !session.getViewState().tracks.some(t => t.slot === slot && t.frame)) return;
     drawingStart = e;
     clickedDrawing = (e.target as Element).closest<SVGElement>('#annotations-' + slot + ' [data-shape-id]')?.dataset.shapeId;
     stage.setPointerCapture(e.pointerId);
@@ -534,7 +548,7 @@ for (const slot of SLOTS) {
     drawingStart = undefined; clickedDrawing = undefined;
     if (!start || e.pointerId !== start.pointerId || !drawingId ||
       Math.hypot(e.clientX - start.clientX, e.clientY - start.clientY) >= 3) return;
-    const state = session.getState(), track = state.tracks.find(t => t.slot === slot);
+    const state = session.getViewState(), track = state.tracks.find(t => t.slot === slot);
     const mark = state.marks.find(m => m.mediaId === track?.id && m.frame.ptsUs === track.frame?.ptsUs && m.drawings?.some(d => d.id === drawingId));
     if (mark) drawingEditor.open(slot, mark.id, drawingId);
   }, { signal: uiEvents.signal });
@@ -544,11 +558,11 @@ installViewportGestures({ $, signal: uiEvents.signal, screens, viewport, session
   annotationActive: drawingEditor.active, cancelAnnotationGesture: drawingEditor.cancelGesture,
   applyViewTransform, zoomAnchor: viewBindings.zoomAnchor, syncSplitGeometry, syncZoomSelect, render });
 installTimeInput($<HTMLInputElement>('position'),{
-  read:()=>session.getState().positionUs,format:formatTime,parse:parseTimeInput,
+  read:()=>session.getViewState().positionUs,format:formatTime,parse:parseTimeInput,
   begin:()=>session.pause(),commit:ptsUs=>act(()=>session.seek(ptsUs),'seek.time',{ptsUs}),
 });
 $('show-all-tracks').onclick = () => {
-  const tracks = session.getState().tracks;
+  const tracks = session.getViewState().tracks;
   for (const track of tracks) if (!track.visible) session.setTrackVisibility(track.slot, true);
   if (tracks[0]) document.querySelector<HTMLButtonElement>(`[data-inspect="${tracks[0].slot}"]`)?.focus();
 };
@@ -572,21 +586,21 @@ document.addEventListener('fullscreenchange', syncFullscreenLabel, { signal: uiE
 onLanguageChange(syncFullscreenLabel, uiEvents.signal);
 $<HTMLButtonElement>('fullscreen').disabled = !document.fullscreenEnabled;
 $('open').onclick = () => {
-  const state = session.getState();
+  const state = session.getViewState();
   const slot = SLOTS.find(slot => !state.tracks.some(t => t.slot === slot));
   if (!slot) { showWarning(tr(msg('sources.noEmptyTracks', '没有空轨道，请先关闭一个视频'))); return; }
   $<HTMLInputElement>(`file-${slot}`).click();
 };
-$('play').onclick = () => { if (!session.getState().busy) void act(() => session.getState().playing ? session.pause() : session.play(), 'play.toggle'); };
-$('previous').onclick = () => { if (!session.getState().busy) void act(() => session.step(-1), 'step.previous'); };
-$('next').onclick = () => { if (!session.getState().busy) void act(() => session.step(1), 'step.next'); };
+$('play').onclick = () => { if (!session.getViewState().busy) void act(() => session.getViewState().playing ? session.pause() : session.play(), 'play.toggle'); };
+$('previous').onclick = () => { if (!session.getViewState().busy) void act(() => session.step(-1), 'step.previous'); };
+$('next').onclick = () => { if (!session.getViewState().busy) void act(() => session.step(1), 'step.next'); };
 $<HTMLInputElement>('timeline').onchange = async e => {
   const ptsUs = Number((e.target as HTMLInputElement).value), request = ++timelineRequest;
   if (!document.documentElement.hasAttribute('data-keyboard-navigation')) releaseTimelineFocus();
   pendingTimelineUs = ptsUs;
   try { await act(async () => { try { await session.seek(ptsUs); } catch (error) { if (!(error instanceof Error && error.name === 'AbortError')) throw error; } }, 'seek.timeline', { ptsUs }); }
   finally {
-    if (request === timelineRequest) { pendingTimelineUs = null; const state = session.getState(); renderProgress(state.positionUs, state.durationUs); }
+    if (request === timelineRequest) { pendingTimelineUs = null; const state = session.getViewState(); renderProgress(state.positionUs, state.durationUs); }
   }
 };
 
@@ -603,7 +617,7 @@ document.addEventListener('keydown', e => {
   });
   if (editingText) return;
   e.preventDefault(); e.stopPropagation();
-  if (e.repeat || !session.getState().tracks.length) return;
+  if (e.repeat || !session.getViewState().tracks.length) return;
   inputTrigger = 'keyboard';
   try {
     if (drawingEditor.active()) $('mark-close').click();
@@ -648,7 +662,7 @@ document.addEventListener('keydown', e => {
     return;
   }
   if (document.querySelector('.popup-menu:popover-open, .header-actions[popover]:popover-open')) return;
-  if (!session.getState().tracks.length || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (!session.getViewState().tracks.length || e.ctrlKey || e.metaKey || e.altKey) return;
   const button = path.find(node => node instanceof HTMLButtonElement);
   if (button && !frameStep && !button.matches('#play,#previous,#next')) return;
   inputTrigger = 'keyboard';
@@ -658,7 +672,7 @@ document.addEventListener('keydown', e => {
     else if (matchesShortcut(e, 'layout')) {
       e.preventDefault();
       if (!e.repeat) {
-        viewport.setMode(viewport.mode === 'split' || session.getState().tracks.filter(t => t.visible).length < 2 ? 'side-by-side' : 'split');
+        viewport.setMode(viewport.mode === 'split' || session.getViewState().tracks.filter(t => t.visible).length < 2 ? 'side-by-side' : 'split');
         log.info('ui', '切换布局模式', { mode: viewport.mode, trigger: 'keyboard' });
         render();
       }
@@ -694,7 +708,7 @@ const api = {
   getState: () => session.getState(),
 
   captureFrame: (slot: Slot) => {
-    if (!SLOTS.includes(slot) || !session.getState().tracks.some(track => track.slot === slot)) throw new Error(tr(msg("player.noReadableFrameInThisTrack", "轨道没有可读取的画面")));
+    if (!SLOTS.includes(slot) || !session.getViewState().tracks.some(track => track.slot === slot)) throw new Error(tr(msg("player.noReadableFrameInThisTrack", "轨道没有可读取的画面")));
     return captureFrame(canvases[slot]);
   },
   loadFile: (slot: Slot, file: File) => apiCall('loadFile', { slot, file }, async () => {
@@ -777,7 +791,7 @@ void gpuReady.then(() => {
   if (uiEvents.signal.aborted) return;
   if (gpuStartupError) { showError(gpuStartupError); return; }
   fitTask.schedule();
-  const state = session.getState();
+  const state = session.getViewState();
   if (hdrDisplayAvailable() && state.colorOutput.target === 'hdr' && state.tracks.some(track => track.presentation?.actualTarget !== 'hdr')) {
     pendingDisplayRefresh = true;
     refreshDisplay();

@@ -55,7 +55,7 @@ export function installMarkPreviewBackfill(session: ReviewSession, sources: Reco
     const blob = await new Promise<Blob | null>(resolve => thumb.toBlob(resolve, 'image/jpeg', .78));
     if (!blob) { log.debug('ui', '跳过标注缩略图补抓', { reason: 'encode-missing', id: short(mark.id) }); return false; }
     if (blob.size > 128 * 1024) { log.debug('ui', '跳过标注缩略图补抓', { reason: 'oversize', id: short(mark.id), size: blob.size }); return false; }
-    const settled = session.getState();
+    const settled = session.getViewState();
     if (settled.playing || settled.busy) { log.debug('ui', '跳过标注缩略图补抓', { reason: 'unsettled', id: short(mark.id) }); return false; }
     const current = settled.marks.find(candidate => candidate.id === mark.id);
     if (!current || thumbnailSignature(current) !== signature) { log.debug('ui', '跳过标注缩略图补抓', { reason: 'mark-changed', id: short(mark.id) }); return false; }
@@ -70,7 +70,7 @@ export function installMarkPreviewBackfill(session: ReviewSession, sources: Reco
   }
   async function fill() {
     if (running) return;
-    const state = session.getState();
+    const state = session.getViewState();
     if (state.playing || state.busy || editing()) {
       log.debug('ui', '跳过标注缩略图补抓', { reason: 'settled', playing: state.playing, busy: state.busy, editing: editing() });
       return;

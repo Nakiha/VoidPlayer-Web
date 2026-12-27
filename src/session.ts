@@ -14,7 +14,8 @@ import { wasmThreadMode } from './media/policy/wasm-threads.ts';
 import { type ReferenceDecode, type ColorMode, type DecodeConfiguration } from '../shared/color/decode-policy-types.ts';
 import { getColorOutput, defaultColorOutput } from '../shared/color/color-output.ts';
 import type { ColorOutput } from '../shared/color/color-output.ts';
-import type { AnnotationDocument } from '../shared/review/annotation-record.ts';import {recordPresentedFrame,updateMediaInfo} from './media/state.ts';
+import type { AnnotationDocument } from '../shared/review/annotation-record.ts';
+import { recordPresentedFrame, updateMediaInfo } from './media/state.ts';
 import { IncomingMedia } from './session/incoming-media.ts';
 import type { MediaLoadStatus, MediaOpenProgress } from './media/progress.ts';
 import { abortableLoad } from '../shared/media/io/media-abort.ts';
@@ -22,14 +23,14 @@ import { parseWorkspace, workspaceUrl } from '../shared/review/workspace-file.ts
 import type { ComparisonConditions, WorkspaceFile } from '../shared/review/workspace-file.ts';
 import { Viewport } from '../shared/presentation/viewport.ts';
 import { SLOTS } from '../shared/review/model.ts';
-import { applyMarkEdit, buildMark, mergeStoredMarks } from '../shared/review/marks.ts';
+import { SessionAnnotations } from './session/annotations.ts';
 import { getTrackAnalysisCapabilities, locateTrackAnalysisSample, queryTrackAnalysis, rankTrackAnalysisFrame, resolveTrackAnalysisSeek } from './session/metadata-analysis.ts';
 import { currentColorEvidence, currentComparisonConditions, isSameColorConfiguration, persistColorConfiguration, validateColorTransition } from './session/color.ts';
 import { offerSessionThumbnail } from './session/thumbnail.ts';
 import { decoderPressureKind, type DecoderPressure, FrameQueue, PlaybackMeasurements, PlaybackStarvationMonitor, VvcGrowthPolicy, vvcInputLimited } from './session/playback.ts';
 import { planBackwardStep, planForwardStep, slotValue, timeUs } from '../shared/review/model.ts';
 import type { FrameInfo, MediaInfo } from '../shared/media/types.ts';
-import type { Mark, Slot } from '../shared/review/model.ts';
+import type { Slot } from '../shared/review/model.ts';
 import type { DecodedFrame, MediaSource, VvcTuningAxis, VvcTuningState } from './media/contract.ts';
 import type { AnalysisAxis, AnalysisQuery, AnalysisRank, AnalysisRankOptions, AnalysisResult, AnalysisSample, AnalysisStatus } from '../shared/analysis/metadata/types.ts';
 import { contextLog, log, operationContext, traceOperation, withLogContext } from './logging/log.ts';
@@ -228,23 +229,18 @@ export class ReviewSession {
   private tracks = new Map<Slot, Track>();
   private nextSourceGen = 0;
   private catalog = new Map<string, MediaInfo>();
-  private marks: Mark[] = [];
-  private markListeners = new Set<(id: string, document: AnnotationDocument | null) => void>();
-  subscribeMarkChanges(listener: (id: string, document: AnnotationDocument | null) => void) { this.markListeners.add(listener); return () => this.markListeners.delete(listener); }
-  private markChanged(id: string) {
-    const mark = this.marks.find(mark => mark.id === id);
-    const ids = new Set(mark ? [mark.mediaId, ...mark.comparison.map(item => item.mediaId)] : []);
-    const document = mark ? structuredClone({ mark, media: [...this.catalog.values()].filter(media => ids.has(media.id)) }) : null;
-    for (const listener of this.markListeners) listener(id, document);
+  private readonly annotations = new SessionAnnotations(() => this.catalog);
+  private get marks() { return this.annotations.marks; }
+  get marksRevision() { return this.annotations.revision; }
+  subscribeMarkChanges(listener: (id: string, document: AnnotationDocument | null) => void) {
+    return this.annotations.subscribe(listener);
   }
   /** Persistence ingress only: update annotations without touching decoder/clock state. */
   applyStoredAnnotations(documents: AnnotationDocument[], removeIds: string[]) {
     const loaded = [...this.tracks.values()].map(track => track.source.info);
-    const next = mergeStoredMarks(this.marks, documents, removeIds, loaded, this.catalog);
-    if (next) { this.marks = next; this.emit(); }
+    if (this.annotations.merge(documents, removeIds, loaded)) this.emit();
   }
-  private actor: { id: string; name: string } | null = null;
-  setActor(actor: { id: string; name: string } | null) { this.actor = actor ? { id: actor.id, name: actor.name } : null; }
+  setActor(actor: { id: string; name: string } | null) { this.annotations.setActor(actor); }
   private queue: Promise<unknown> = Promise.resolve();
   private readonly incoming = new IncomingMedia();
   private get mediaLoad() { return this.incoming.status; }
@@ -444,7 +440,7 @@ export class ReviewSession {
       return [{ slot, width, height, visible: track.visible !== false }];
     });
   }
-  getState() {
+  private stateWithoutMarks() {
     return structuredClone({
       version: 1, busy: this.busy, playing: this.playing, positionUs: this.positionUs,
       durationUs: this.durationUs, error: this.error, lastDecodeMs: this.decodeMs,
@@ -453,9 +449,12 @@ export class ReviewSession {
       resources: this.resources.snapshot(),
       frameEvidence: 'decoded-and-drawn-to-canvas', audio: this.audioSlot ? 'opportunistic' : 'muted', audioSlot: this.audioSlot, audioStatus: this.audioOutput.status, audioPacketsPlayed: this.audioOutput.playedPackets, color: currentColorEvidence(),colorMode:getColorMode(),referenceDecode:getReferenceDecode(),colorOutput:getColorOutput(),
       tracks: this.order.flatMap(slot => { const t = this.tracks.get(slot); return t ? [{ slot, ...t.source.info, frame: t.frame, visible: t.visible !== false, offsetUs:t.offsetUs, failure:t.failure,syncState:t.syncState, sourceGen:t.sourceGen }] : []; }),
-      marks: this.marks,
     });
   }
+  /** Public state is detached, including annotations editable by API consumers. */
+  getState() { return { ...this.stateWithoutMarks(), marks: structuredClone(this.marks) }; }
+  /** UI readers share the immutable annotation snapshot across position updates. */
+  getViewState() { return { ...this.stateWithoutMarks(), marks: this.marks }; }
   setTrackVisibility(slot: Slot, visible: boolean) {
     const track = this.tracks.get(slot);
     if (!track) throw new Error('轨道尚未载入。');
@@ -1195,10 +1194,9 @@ export class ReviewSession {
     if (!track?.frame || track.failure) throw new Error('当前轨道没有可标注的有效画面，请重新载入停用的片源。');
     const peers = [...this.tracks].filter(([, t]) => t.frame && !t.failure && !t.syncState)
       .map(([s, t]) => ({ slot: s, mediaId: t.source.info.id, frame: this.frameInfo(t.frame!), offsetUs: t.offsetUs }));
-    const mark = buildMark(input, { slot, mediaId: track.source.info.id, frame: this.frameInfo(track.frame), offsetUs: track.offsetUs },
-      peers, this.positionUs, this.actor);
-    this.marks.push(mark); this.markChanged(mark.id);
-    log.info('session', '添加标注', { id: mark.id, authorId: this.actor?.id ?? null, slot, severity: mark.severity, origin: mark.origin, frameUs: mark.frame.ptsUs, hasRegion: !!mark.region });
+    const mark = this.annotations.add(input, { slot, mediaId: track.source.info.id, frame: this.frameInfo(track.frame), offsetUs: track.offsetUs },
+      peers, this.positionUs);
+    log.info('session', '添加标注', { id: mark.id, authorId: this.annotations.actor?.id ?? null, slot, severity: mark.severity, origin: mark.origin, frameUs: mark.frame.ptsUs, hasRegion: !!mark.region });
     this.emit();
     return structuredClone(mark);
   }
@@ -1209,13 +1207,12 @@ export class ReviewSession {
     if (this.busy || (editingFrame && this.playing)) throw new Error('请暂停并等待画面定位完成后再编辑标注。');
     const track = [...this.tracks.values()].find(t => t.source.info.id === mark.mediaId);
     if (editingFrame && (!track?.frame || track.failure || track.syncState || track.frame.ptsUs !== mark.frame.ptsUs)) throw new Error('请返回标注对应的画面后再编辑。');
-    applyMarkEdit(mark, input, this.actor); this.markChanged(id);
+    const updated = this.annotations.update(mark, input);
     log.info('session', '修改标注', { id, frameUs: mark.frame.ptsUs }); this.emit();
-    return structuredClone(mark);
+    return structuredClone(updated);
   }
   deleteMark(id: string) {
-    if (!this.marks.some(mark => mark.id === id)) throw new Error('标注不存在。');
-    this.marks = this.marks.filter(mark => mark.id !== id); this.markChanged(id);
+    this.annotations.remove(id);
     this.pruneCatalog();
     log.info('session', '删除标注', { id });
     this.emit();
@@ -1253,7 +1250,7 @@ export class ReviewSession {
           this.catalog = new Map(document.media.map(info => [info.id, info]));
           this.tracks = new Map();
           this.order = [...document.tracks.map(track => track.slot), ...SLOTS.filter(slot => !document.tracks.some(track => track.slot === slot))];
-          this.marks = document.marks; this.measurements = null; this.positionUs = document.positionUs;
+          this.annotations.replace(document.marks); this.measurements = null; this.positionUs = document.positionUs;
           this.emit();
         }
         await this.onColorModeChange?.();
@@ -1320,7 +1317,7 @@ export class ReviewSession {
             this.catalog.set(track.source.info.id, track.source.info);
             track.source.onInfoChange = () => { if ([...this.tracks.values()].some(t => t.source === track.source)) this.emit(); };
           }
-          this.marks = document.marks; this.measurements = null; this.pruneCatalog(); committed = true;
+          this.annotations.replace(document.marks); this.measurements = null; this.pruneCatalog(); committed = true;
           this.incoming.status = null;
           // URI restoration commits the same verified first frame as an open.
           // Offer before drawAt releases it; no extra decode or seek for covers.
@@ -1364,6 +1361,7 @@ export class ReviewSession {
     this.inspectTrackMetadata(null);
     this.audioSlot = null; this.audioSource = undefined; this.audioOutput.dispose();
     this.tracks.clear();
+    this.annotations.dispose();
     this.listeners.clear();
     this.progressListeners.clear();
     await this.queue.catch(() => {});

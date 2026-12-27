@@ -63,7 +63,7 @@ export function installUriState(session: ReviewSession, options: {
     addressSnapshot = hasUriState(url) ? { pathname: url.pathname, search: url.search, state: stateSignature() } : undefined;
   }
   function changed() {
-    if (!addressSnapshot || life.signal.aborted || opening || syncingUrl || session.getState().busy) return;
+    if (!addressSnapshot || life.signal.aborted || opening || syncingUrl || session.getViewState().busy) return;
     const url = new URL(location.href);
     if (url.pathname !== addressSnapshot.pathname || url.search !== addressSnapshot.search) return;
     if (stateSignature() === addressSnapshot.state) return;
@@ -82,10 +82,10 @@ export function installUriState(session: ReviewSession, options: {
     const { annotationTarget } = await import('../../shared/review/annotation-target.ts');
     const { AnnotationClient } = await import('../review/annotation-client.ts');
     const client = new AnnotationClient(signal);
-    for (const track of session.getState().tracks) {
+    for (const track of session.getViewState().tracks) {
       const requested = state.tracks.find(item => item.slot === track.slot);
       if (!requested) continue;
-      let mark = session.getState().marks.find(mark => mark.id === state.mark && mark.mediaId === track.id);
+      let mark = session.getViewState().marks.find(mark => mark.id === state.mark && mark.mediaId === track.id);
       if (!mark && track.source && !localOnly) {
         try { const record = await client.read(await annotationTarget(track, location.href), state.mark); if (!record.deleted) mark = record.document.mark; }
         catch (error) { if ((error as { status?: number }).status !== 404) throw error; }
@@ -93,7 +93,7 @@ export function installUriState(session: ReviewSession, options: {
       if (!current()) return;
       if (mark) {
         await session.seek(Math.max(0, mark.frame.ptsUs + requested.offsetUs));
-        focusedMark = state.mark; focusedPosition = session.getState().positionUs; return;
+        focusedMark = state.mark; focusedPosition = session.getViewState().positionUs; return;
       }
     }
     throw new Error(t(msg('uriState.markUnavailable', '当前片源版本中找不到这条标注。')));
@@ -103,14 +103,14 @@ export function installUriState(session: ReviewSession, options: {
     operation.abort();
     operation = new AbortController();
     const signal = AbortSignal.any([life.signal, operation.signal]);
-    const sourceSignature = () => JSON.stringify(session.getState().tracks.map(track => [track.slot, track.id, track.source?.url]));
+    const sourceSignature = () => JSON.stringify(session.getViewState().tracks.map(track => [track.slot, track.id, track.source?.url]));
     const expectedSources = sourceSignature();
     let staged = false;
     const current = () => !signal.aborted && stamp === epoch && capturedActor === currentActor()?.id && (staged || sourceSignature() === expectedSources);
     opening = true; root.toggleAttribute('data-workspace-opening', state.tracks.length > 0); options.openingChanged?.();
     try {
       if (localOnly && state.tracks.some(track => !track.local)) throw new Error(t(msg('sites.remoteUnavailable', '此版本仅支持本地文件，请使用完整版访问媒体服务')));
-      const currentState = session.getState();
+      const currentState = session.getViewState();
       const sameSources = state.tracks.length === currentState.tracks.length && state.tracks.every(track => {
         const loaded = currentState.tracks.find(item => item.slot === track.slot);
         return loaded && (track.local ? loaded.id === track.id && !loaded.source
@@ -173,7 +173,7 @@ export function installUriState(session: ReviewSession, options: {
         }
         const source = await openMediaFromUrl(info.source.url, info, undefined, progress, signal, undefined, configuration);
         updateMediaInfo(source, { source: info.source }, 'identity'); return source;
-      }, { signal, progressive: session.getState().tracks.length === 0, skipUnavailable: false });
+      }, { signal, progressive: session.getViewState().tracks.length === 0, skipUnavailable: false });
       if (!current()) return false;
       await options.restore(document, true);
       await focusMark(state, signal, current);
@@ -222,7 +222,7 @@ export function installUriState(session: ReviewSession, options: {
     const element = document.getElementById(id) as HTMLButtonElement | null; return element ? [element] : [];
   });
   function controls() {
-    const tracks = session.getState().tracks;
+    const tracks = session.getViewState().tracks;
     const reason = tracks.some(track => !track.source) ? t(msg('uriState.localShare', '本地文件不能分享，请先放入媒体库。'))
       : opening ? t(msg('uriState.wait', '请等待状态载入或分享完成')) : !tracks.length ? t(msg('sharing.addVideo', '请先添加视频再分享')) : '';
     for (const button of shareButtons) {
@@ -272,7 +272,7 @@ export function installUriState(session: ReviewSession, options: {
   controls();
   onLanguageChange(controls, life.signal);
   async function refreshForUpdate(target: string) {
-    const state = session.getState();
+    const state = session.getViewState();
     if (opening || state.busy || state.playing || !options.editsReady())
       throw new Error(t(msg('update.wait', '请先暂停播放，完成标注并等载入和保存结束，再刷新。')));
     const workspace = exportWorkspace();

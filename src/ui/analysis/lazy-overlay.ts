@@ -22,7 +22,7 @@ export function installLazyOverlay(session: ReviewSession, canvases: Inputs[1], 
     loading = load().then(module => {
       if (disposed || !action) return;
       controller = module.installBitstreamControls(session, canvases, hooks);
-      controller.render(session.getState());
+      controller.render(session.getViewState());
       action(controller);
     }).catch(error => {
       if (!disposed) return act(() => { throw error; }, 'analysis.overlay');
@@ -43,10 +43,10 @@ export function installLazyOverlay(session: ReviewSession, canvases: Inputs[1], 
       if (trigger.disabled) action = undefined;
     },
     inspectQuality(...args: Parameters<Controls['inspectQuality']>) {
-      const track = session.getState().tracks.find(t => t.slot === args[0]);
+      const track = session.getViewState().tracks.find(t => t.slot === args[0]);
       if (!track) return;
       ensure(panel => {
-        if (session.getState().tracks.some(t => t.slot === track.slot && t.sourceGen === track.sourceGen)) panel.inspectQuality(...args);
+        if (session.getViewState().tracks.some(t => t.slot === track.slot && t.sourceGen === track.sourceGen)) panel.inspectQuality(...args);
       });
     },
     localize() {

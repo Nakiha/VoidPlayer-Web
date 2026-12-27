@@ -1601,3 +1601,36 @@ test('opening waits for presentation readiness and superseded requests never sta
     assert.equal(session.getState().tracks.length, 1);
   } finally { gate.resolve(); await session.dispose(); }
 });
+
+test('UI snapshots share immutable marks without changing public state or leaking across updates', async () => {
+  const session = new ReviewSession(() => {});
+  try {
+    await session.load('A', async () => media('annotated').source);
+    const first = session.addMark({ slot: 'A', text: 'old' });
+    const initial = session.getViewState(), revision = session.marksRevision;
+    assert.ok(Object.isFrozen(initial.marks));
+    assert.ok(Object.isFrozen(initial.marks[0].frame));
+    assert.throws(() => { initial.marks[0].text = 'pollute'; }, TypeError);
+    const publicState = session.getState();
+    publicState.marks[0].text = 'external';
+    publicState.marks.splice(0);
+    assert.equal(session.getState().marks[0].text, 'old');
+    await session.seek(0);
+    assert.equal(session.getViewState().marks, initial.marks);
+    assert.equal(session.marksRevision, revision);
+    session.updateMark(first.id, { text: 'new' });
+    assert.equal(initial.marks[0].text, 'old');
+    assert.equal(session.getViewState().marks[0].text, 'new');
+    assert.ok(session.marksRevision > revision);
+    const next = session.getViewState(), second = session.addMark({ slot: 'A', text: 'peer' });
+    assert.equal(session.getViewState().marks[0], next.marks[0]);
+    session.deleteMark(second.id);
+    assert.deepEqual(session.getState().marks, next.marks);
+    assert.equal(session.getViewState().marks[0], next.marks[0]);
+    const original = session.exportWorkspace('http://localhost/');
+    session.deleteMark(first.id);
+    await session.restoreWorkspace(original, async () => media('annotated').source);
+    assert.equal(session.getViewState().marks[0].text, 'new');
+    assert.ok(Object.isFrozen(session.getViewState().marks[0]));
+  } finally { await session.dispose(); }
+});

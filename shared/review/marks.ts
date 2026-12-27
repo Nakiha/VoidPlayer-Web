@@ -90,9 +90,9 @@ export function mergeStoredMarks(current: Mark[], documents: AnnotationDocument[
   const next: Mark[] = [];
   for (const mark of current) {
     const replacement = incomingById.get(mark.id);
-    if (replacement) next.push(replacement);
+    if (replacement) next.push(JSON.stringify(replacement) === JSON.stringify(mark) ? mark : replacement);
     else if (!removed.has(mark.id)) next.push(mark);
   }
   for (const mark of incoming) if (!existing.has(mark.id)) next.push(mark);
-  return JSON.stringify(next) !== JSON.stringify(current) ? next : null;
+  return next.length === current.length && next.every((mark, i) => mark === current[i]) ? null : next;
 }
