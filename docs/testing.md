@@ -228,7 +228,12 @@ IP 访问日志扩充既有 `admin` / `http2` 用例：真实 socket 与生产�
 （TS/JS 容器与包身份）、`ci-node-media-playback`（播放与评审）。
 每个原用例必须恰好属于一组，三组在 Linux/macOS/Windows 上的选择并集必须
 等于完整分区；命令、required、fixture 与整例时限复用原登记，不按 hash、
-改动路径或测得速度跳过用例。当前分组为 8/8/44 项。
+改动路径或测得速度跳过用例。用下列命令查看清单中各分片的用例数量。
+在下方单机复现命令后加 `--list` 可以查看实际平台选中的用例。
+
+```sh
+node -e "const m=require('./scripts/testing/manifest.json'); for(const k of m.ciNodeMediaShards) console.log(k,m.cases.filter(c=>c.suites.includes('ci-node-media-'+k)).length)"
+```
 
 GitHub 的三个 matrix job 有各自的检出、素材、core、服务、Worker 和报告，
 不在同一工作目录并发修改素材。共用固定准备 action 与缓存，`fail-fast: false`
