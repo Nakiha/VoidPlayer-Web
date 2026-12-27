@@ -473,6 +473,7 @@ await withBrowserFixture({ caseName, engine, roots: [directory],
     });
     assert.notEqual(cCanvasSum, yCanvasSum, 'switching Y to CbCr updates the rendered VVC chroma tree');
     await hoverTrack('A');
+    await page.waitForFunction(() => /^CbCr/.test(document.querySelector('.bitstream-hit-tooltip [data-slot="A"] [data-label="intra-detail"]')?.textContent ?? ''));
     assert.match(await card.locator('[data-slot="A"] [data-label="intra-detail"]').textContent(), /^CbCr/, 'hover card reflects CbCr chroma plane');
     await page.locator('#bitstream-pred-plane-y').click();
     await page.waitForFunction(() => document.querySelector('#bitstream-overlay-A')?.dataset.predictionPlane === 'Y');

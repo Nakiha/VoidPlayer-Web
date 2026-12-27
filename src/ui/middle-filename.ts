@@ -1,15 +1,22 @@
 // Keep the full text in the row for tooltips, selection and accessible names.
 // Only the painted label changes when the column or the font changes size.
 const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+const pendingLabels = new Set<MiddleFilename>();
+let fitFrame = 0;
 const observer = new ResizeObserver(entries => {
-  const labels = new Set<MiddleFilename>();
   for (const {target} of entries) {
     const label = target instanceof MiddleFilename ? target : (target.getRootNode() as ShadowRoot).host;
-    if (label instanceof MiddleFilename) labels.add(label);
+    if (label instanceof MiddleFilename) pendingLabels.add(label);
   }
-  // Measure the whole batch before writing, including during a divider drag.
-  const fitted = Array.from(labels, label => [label, label.abbreviate()] as const);
-  for (const [label, display] of fitted) label.display(display);
+  if (fitFrame || !pendingLabels.size) return;
+  // Measure and apply outside ResizeObserver delivery to avoid WebKit notification loops.
+  fitFrame = requestAnimationFrame(() => {
+    fitFrame = 0;
+    const labels = Array.from(pendingLabels).filter(label => label.isConnected);
+    pendingLabels.clear();
+    const fitted = labels.map(label => [label, label.abbreviate()] as const);
+    for (const [label, display] of fitted) label.display(display);
+  });
 });
 
 function fitCount(limit: number, fits: (n: number) => boolean) {
@@ -45,6 +52,7 @@ class MiddleFilename extends HTMLElement {
     observer.observe(this.original);
   }
   disconnectedCallback() {
+    pendingLabels.delete(this);
     observer.unobserve(this);
     observer.unobserve(this.original);
   }

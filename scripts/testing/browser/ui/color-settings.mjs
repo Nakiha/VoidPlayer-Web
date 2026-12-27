@@ -10,7 +10,7 @@ await withBrowserFixture({ caseName: 'color-settings', engine: name, pageOptions
  assert.equal(await page.evaluate(()=>window.voidPlayer.getState().referenceDecode.decoder),'hardware','legacy software preferences do not override a fresh page');
  await page.locator('#settings-open').click();await page.locator('#settings-tab-performance').click();
  const pane=page.locator('#settings-pane-performance');
- await page.locator('#settings').evaluate(e=>Promise.all(e.getAnimations().map(a=>a.finished)));
+ await page.locator('#settings').evaluate(e=>Promise.all(e.getAnimations({subtree:true}).map(a=>a.finished)));
  assert.equal(await page.locator('#settings-tab-performance').innerText(),'色彩与解码');
  assert.equal(await pane.locator('select,details,summary').count(),0);
  assert.equal(await page.locator('#hdr-source-peak-row').isVisible(),false,'SDR hides the HDR peak setting');
@@ -106,6 +106,7 @@ await withBrowserFixture({ caseName: 'color-settings', engine: name, pageOptions
  // A fresh address tests profile defaults; an existing URI owns its explicit comparison settings.
  await page.goto(base);await page.waitForFunction(()=>window.voidPlayer);
  assert.equal(await page.evaluate(()=>window.voidPlayer.tools.find(t=>t.name==='get_review_session').execute({}).colorMode),'reference','saved explicit choice survives reload');
+ await page.locator('#settings-open').click();await page.locator('#settings-tab-performance').click();
  assert.equal(await page.locator('[data-color-target=hdr]').getAttribute('aria-pressed'),'true');assert.match(await page.locator('#hdr-source-peak').innerText(),/4000/);
  assert.deepEqual(await page.evaluate(()=>window.voidPlayer.getState().referenceDecode),{decoder:'hardware',depth:4},'reload resets decoder and preserves buffer depth');
  assert.deepEqual(errors,[]);

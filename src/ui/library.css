@@ -66,6 +66,7 @@
 @container recent-info (max-width: 16em) {
   .source-recent-info .source-meta-columns { column-gap: 2px; }
   .source-recent-info .source-meta-size { gap: 2px; }
+  .source-recent-info .source-annotation-count { display: none; }
 }
 @container recent-info (max-width: 13em) {
   .source-meta-time .recent-time-minutes { display: none; }

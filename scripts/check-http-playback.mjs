@@ -83,7 +83,7 @@ try {
     const clickedButton = await add.elementHandle();
     await add.click();
     await page.waitForFunction(() => document.querySelector('#source-list [aria-busy="true"]'));
-    assert.equal(await row.getAttribute('aria-disabled'), 'true', 'pending row rejects duplicate additions');
+    assert.equal(await row.locator('.source-open').getAttribute('aria-disabled'), 'true', 'pending row rejects duplicate additions');
     assert.equal(await page.locator('#source-activity').getAttribute('data-state'), 'loading');
     // Already queued clicks on the old element cannot start duplicate loads.
     await clickedButton.evaluate(button => { for (let i = 0; i < 30; i++) button.click(); });
