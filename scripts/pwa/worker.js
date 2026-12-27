@@ -118,12 +118,16 @@ async function playerNavigation(request) {
 self.addEventListener('fetch', event => {
   const request = event.request, url = new URL(request.url);
   if (url.origin !== self.location.origin || request.method !== 'GET' || request.headers.has('range') || request.headers.has('authorization')) return;
+  const key = url.pathname + url.search;
+  if (url.pathname.startsWith('/licenses/') && Object.hasOwn(assets, key)) {
+    event.respondWith(cached(key).then(hit => hit ?? fetch(request)));
+    return;
+  }
   if (request.mode === 'navigate') {
     if (url.pathname !== '/' && url.pathname !== '/index.html') return;
     event.respondWith(playerNavigation(request));
     return;
   }
-  const key = url.pathname + url.search;
   if (!Object.hasOwn(assets, key)) {
     // A single window can opt into a waiting build while its siblings still use this worker.
     if (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/vendor/') && /^[a-f0-9]{64}$/.test(url.searchParams.get('v')))

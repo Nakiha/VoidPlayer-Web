@@ -23,7 +23,9 @@ export async function writePlayerWorker(directory, chunks, coreDigests, {sites =
   // Static hosts may redirect index.html or rewrite HTML responses. Publish the
   // exact shell bytes as a text asset that the worker serves for navigation.
   if (sites) await writeFile(path.join(directory, shellPath), await readFile(path.join(directory, 'index.html')));
-  const files = [shellPath, '/theme-init.js', '/startup-guard.js', '/manifest.webmanifest', '/icon-foreground.svg', ...chunks.map(file => '/' + file)];
+  const files = [shellPath, '/theme-init.js', '/startup-guard.js', '/manifest.webmanifest', '/icon-foreground.svg',
+    '/licenses/javascript.txt', '/licenses/voidplayer-web.txt', '/licenses/mediabunny.txt', '/licenses/phosphor-icons.txt',
+    ...chunks.map(file => '/' + file)];
   for (const file of [...new Set(files)].sort()) {
     assets[file] = digest(await readFile(path.join(directory, file)));
   }

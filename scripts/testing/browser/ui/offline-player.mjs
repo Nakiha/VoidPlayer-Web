@@ -379,13 +379,22 @@ export async function verifyOfflinePlayer(browser, browserType, staticDir) {
       const iconUrls = icons.map(icon => new URL(icon.src, location.origin).href);
       const tabIcons = [...document.querySelectorAll('link[rel="icon"], link[rel="apple-touch-icon"]')].map(link => link.href);
       const offlineIcons = await Promise.all([...iconUrls, ...tabIcons].map(async url => (await fetch(url)).ok));
-      const notices = ['/licenses/websr.txt', '/licenses/websr-source.json'];
+      const notices = ['/licenses/websr.txt', '/licenses/websr-source.json', '/licenses/javascript.txt', '/licenses/voidplayer-web.txt',
+        '/licenses/mediabunny.txt', '/licenses/phosphor-icons.txt'];
       const [license, source] = await Promise.all(notices.map(url => fetch(url)));
       return { cacheName, tabIcons, offlineIcons, license: await license.text(), source: await source.json(),
         privateUrls: keys.filter(url => !notices.includes(url.pathname) && (url.search && !url.pathname.startsWith('/vendor/') && !iconUrls.includes(url.href) ||
         !/^\/(?:assets\/|vendor\/|(?:index\.html|theme-init\.js|startup-guard\.js|manifest\.webmanifest|.*\.(?:png|ico|svg))$)/.test(url.pathname))).map(String) };
     }, manifest.icons);
     assert.deepEqual(initial.privateUrls, []);
+    const link = await offline.locator('#settings-pane-about a[href="/licenses/javascript.txt"]').getAttribute('href');
+    const notices = await context.newPage();
+    try {
+      const response = await notices.goto(new URL(link, base).href);
+      assert.ok(response.fromServiceWorker(), 'linked notices open offline in a new tab');
+      const text = await response.text();
+      for (const name of ['mediabunny', 'make-plural', '@phosphor-icons/core', '@messageformat/runtime']) assert.ok(text.includes(name));
+    } finally { await notices.close(); }
     assert.ok(initial.offlineIcons.every(Boolean));
     assert.match(initial.license, /^MIT License/);
     assert.match(initial.source.weights.sha256, /^[a-f0-9]{64}$/);

@@ -1,6 +1,7 @@
 import path from 'node:path';
 import ts from 'typescript-ast';
 import { parseSource } from './source-file.mjs';
+import { checkFrontendNotices } from '../tools/release/notices.mjs';
 
 const sourcePath = id => id.split(/[?#]/, 1)[0];
 const profile = 'src/services/build-profile.ts';
@@ -48,6 +49,9 @@ export function buildProfilePlugin(root, sites) {
   return {
     name: 'voidplayer-build-profile', enforce: 'pre', apply: 'build',
     transform(code, id) { return inlineBuildProfile(code, id, root, sites); },
-    generateBundle(_options, bundle) { if (sites) checkSitesBundle(bundle, root); },
+    generateBundle(_options, bundle) {
+      checkFrontendNotices(bundle);
+      if (sites) checkSitesBundle(bundle, root);
+    },
   };
 }

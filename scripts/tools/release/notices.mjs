@@ -3,6 +3,23 @@ import path from 'node:path';
 
 export const frontendPackages = ['@messageformat/runtime', '@phosphor-icons/core', 'make-plural', 'mediabunny'];
 
+// Keep the list explicit for raw icons and generated catalogs too. A nested
+// installation may carry a different version even if the package name matches.
+export function checkFrontendNotices(bundle) {
+  const missing = new Set();
+  for (const item of Object.values(bundle)) {
+    if (item.type !== 'chunk') continue;
+    for (const [id, module] of Object.entries(item.modules)) {
+      if (module.renderedLength === 0) continue;
+      const parts = ('/' + id.split(/[?#]/, 1)[0].replaceAll('\\', '/')).split('/node_modules/').slice(1);
+      if (!parts.length) continue;
+      const packages = parts.map(part => part.split('/').slice(0, part.startsWith('@') ? 2 : 1).join('/'));
+      if (packages.length !== 1 || !frontendPackages.includes(packages[0])) missing.add(packages.join('/node_modules/'));
+    }
+  }
+  if (missing.size) throw new Error('Missing frontend notice for ' + [...missing].sort().join(', '));
+}
+
 // Browser-only build dependencies ship in the frontend even when they are
 // excluded from the server's production install.
 export async function javascriptNotices(root, { server = false } = {}) {

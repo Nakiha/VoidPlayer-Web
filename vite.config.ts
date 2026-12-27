@@ -103,6 +103,18 @@ export default defineConfig(({ mode }) => {
       });
     },
   }, {
+    name: 'voidplayer-dev-notices',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use((request, response, next) => {
+        if (request.url?.split('?')[0] !== '/licenses/javascript.txt' || !['GET', 'HEAD'].includes(request.method ?? '')) return next();
+        void javascriptNotices(import.meta.dirname).then(text => {
+          response.setHeader('Content-Type', 'text/plain; charset=utf-8');
+          response.end(text);
+        }).catch(next);
+      });
+    },
+  }, {
     name: 'voidplayer-admin-entry',
     configureServer(server) {
       if (sites) return;

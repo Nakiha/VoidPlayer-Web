@@ -4205,6 +4205,10 @@
     "source": "解码器源码",
     "translation": "Decoder source"
   },
+  "settingsShell.dependencies": {
+    "source": "前端依赖",
+    "translation": "Frontend dependencies"
+  },
   "settingsShell.developmentBuild": {
     "source": "开发版本",
     "translation": "Development build"
@@ -4260,6 +4264,10 @@
   "settingsShell.name": {
     "source": "名字",
     "translation": "Name"
+  },
+  "settingsShell.notices": {
+    "source": "第三方许可声明",
+    "translation": "Third-party notices"
   },
   "settingsShell.openSourceCredits": {
     "source": "开源致谢",

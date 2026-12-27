@@ -1032,6 +1032,7 @@ export interface Sources {
   "settingsShell.customAccentColor": "自定义主题色";
   "settingsShell.dark": "暗色";
   "settingsShell.decoderSource": "解码器源码";
+  "settingsShell.dependencies": "前端依赖";
   "settingsShell.developmentBuild": "开发版本";
   "settingsShell.displayMode": "显示模式";
   "settingsShell.enterAName": "输入名字";
@@ -1046,6 +1047,7 @@ export interface Sources {
   "settingsShell.logs": "日志";
   "settingsShell.mediaDemuxing": "媒体解封装";
   "settingsShell.name": "名字";
+  "settingsShell.notices": "第三方许可声明";
   "settingsShell.openSourceCredits": "开源致谢";
   "settingsShell.playbackView": "播放与视图";
   "settingsShell.preferences": "首选项";
@@ -2394,6 +2396,7 @@ export interface MessageParameters {
   "settingsShell.customAccentColor": {  };
   "settingsShell.dark": {  };
   "settingsShell.decoderSource": {  };
+  "settingsShell.dependencies": {  };
   "settingsShell.developmentBuild": {  };
   "settingsShell.displayMode": {  };
   "settingsShell.enterAName": {  };
@@ -2408,6 +2411,7 @@ export interface MessageParameters {
   "settingsShell.logs": {  };
   "settingsShell.mediaDemuxing": {  };
   "settingsShell.name": {  };
+  "settingsShell.notices": {  };
   "settingsShell.openSourceCredits": {  };
   "settingsShell.playbackView": {  };
   "settingsShell.preferences": {  };

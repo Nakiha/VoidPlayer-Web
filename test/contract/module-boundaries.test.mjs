@@ -1,4 +1,4 @@
-import { inlineBuildProfile, checkSitesBundle } from '../../scripts/testing/build-profile.mjs';
+import { inlineBuildProfile, checkSitesBundle, buildProfilePlugin } from '../../scripts/testing/build-profile.mjs';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {buildFingerprint} from '../../scripts/testing/build.mjs';
 import assert from 'node:assert/strict';
@@ -28,6 +28,20 @@ test('the selected build profile removes server-only dependencies before emittin
     const file = 'src/' + name + '.ts';
     assert.throws(() => checkSitesBundle({ local, lazy: chunk(file) }, root), /Sites includes server clients/);
     checkSitesBundle({ local, removed: chunk(file, 0) }, root);
+  }
+});
+
+test('rendered npm modules in full and Sites chunks including Workers must have locked notices', () => {
+  const chunk = (id, renderedLength = 1) => ({ type: 'chunk', modules: { [id]: { renderedLength } } });
+  for (const sites of [true, false]) {
+    const plugin = buildProfilePlugin(root, sites);
+    const entry = chunk(path.join(root, 'node_modules/@phosphor-icons/core/svg/note.svg?raw'));
+    const worker = chunk('/build/node_modules/mediabunny/lib.js');
+    plugin.generateBundle({}, { entry, worker, empty: chunk('/node_modules/dropped/index.js', 0) });
+    for (const id of ['D:\\test\\node_modules\\extra\\entry.js', '/build/node_modules/@org/unknown/file.ts?worker',
+      '/build/node_modules/mediabunny/node_modules/make-plural/index.js']) {
+      assert.throws(() => plugin.generateBundle({}, { entry, worker: chunk(id) }), /Missing frontend notice/);
+    }
   }
 });
 

@@ -4435,6 +4435,10 @@
     "source": "解码器源码",
     "params": {}
   },
+  "settingsShell.dependencies": {
+    "source": "前端依赖",
+    "params": {}
+  },
   "settingsShell.developmentBuild": {
     "source": "开发版本",
     "params": {}
@@ -4489,6 +4493,10 @@
   },
   "settingsShell.name": {
     "source": "名字",
+    "params": {}
+  },
+  "settingsShell.notices": {
+    "source": "第三方许可声明",
     "params": {}
   },
   "settingsShell.openSourceCredits": {
