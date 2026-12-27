@@ -35,7 +35,38 @@ export function textElement(d: Drawing, width: number, height: number, editing =
   if (editing) { div.contentEditable = 'true'; div.role = 'textbox'; div.setAttribute('aria-label', t(msg('drawing.frameText', '画面文字'))); div.spellcheck = false; div.dataset.placeholder = t(msg('drawing.enterText', '输入文字')); }
   box.append(div); return { box, div };
 }
+function strokePath(drawing: Drawing, width: number, height: number, from = 0, base = '') {
+  let path = base;
+  for (let index = from; index < drawing.points.length; index++) {
+    const point = drawing.points[index];
+    path += `${index ? ' L' : 'M'}${point.x * width},${point.y * height}`;
+  }
+  return path;
+}
+
+const activeStrokes = new WeakMap<SVGSVGElement, {
+  drawing: Drawing; paths: SVGPathElement[]; count: number; data: string; aspect: number;
+}>();
+
+/** Only the live pen appends points. Moves, undo and viewport changes use
+ * the complete renderer, which invalidates this per-layer cursor. */
+export function extendPenStroke(svg: SVGSVGElement, drawing: Drawing, aspect: number) {
+  let active = activeStrokes.get(svg);
+  if (!active || active.drawing !== drawing || active.aspect !== aspect) {
+    const paths = [...svg.querySelectorAll<SVGPathElement>('path[data-shape-id]')].filter(p => p.dataset.shapeId === drawing.id);
+    if (paths.length !== 2) return false;
+    active = { drawing, paths, count: 0, data: '', aspect };
+    activeStrokes.set(svg, active);
+  }
+  if (drawing.points.length <= active.count) return true;
+  active.data = strokePath(drawing, 1000, 1000 / aspect, active.count, active.data);
+  active.count = drawing.points.length;
+  for (const path of active.paths) path.setAttribute('d', active.data);
+  return true;
+}
+
 export function renderAnnotations(svg: SVGSVGElement, drawings: Drawing[], aspect: number, editingId?: string) {
+  activeStrokes.delete(svg);
   const width = 1000, height = width / aspect;
   if (!views.has(svg)) svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
   svg.replaceChildren();
@@ -47,7 +78,7 @@ export function renderAnnotations(svg: SVGSVGElement, drawings: Drawing[], aspec
     if (d.tool === 'text') node = textElement(d, width, height).box;
     else if (d.tool === 'rect') node = svgElement('rect', { x: Math.min(x, end.x * width), y: Math.min(y, end.y * height), width: Math.abs(end.x * width - x), height: Math.abs(end.y * height - y) });
     else if (d.tool === 'ellipse') node = svgElement('ellipse', { cx: (start.x + end.x) * width / 2, cy: (start.y + end.y) * height / 2, rx: Math.abs(end.x - start.x) * width / 2, ry: Math.abs(end.y - start.y) * height / 2 });
-    else node = svgElement('path', { d: d.points.map((p, i) => `${i ? 'L' : 'M'}${p.x * width},${p.y * height}`).join(' ') + (d.points.length === 1 ? ` l.1,0` : '') });
+    else node = svgElement('path', { d: strokePath(d, width, height) + (d.points.length === 1 ? ' l.1,0' : '') });
     node.dataset.shapeId = d.id;
     node.classList.add('annotation-object');
     if (d.tool !== 'text') { node.setAttribute('fill', 'none'); node.setAttribute('stroke', d.color ?? DEFAULT_ANNOTATION_COLOR); node.setAttribute('stroke-width', String(drawingStrokeWidth(d))); node.setAttribute('vector-effect', 'non-scaling-stroke'); node.setAttribute('stroke-linecap', 'round'); node.setAttribute('stroke-linejoin', 'round'); }

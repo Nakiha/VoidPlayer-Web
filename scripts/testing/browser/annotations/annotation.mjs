@@ -98,7 +98,16 @@ await withBrowserFixture({ caseName: 'annotation', engine: name, pageOptions: {"
   await page.locator('[data-drawing-tool=rect]').click();
   const textShape = page.locator('#drawing-A foreignObject .annotation-text'); await textShape.dblclick();
   await page.getByRole('textbox', { name: '画面文字' }).fill('改过的文字');
-  await page.locator('[data-drawing-tool=pen]').click(); await drag([.15,.65],[.65,.65]);
+  await page.locator('[data-drawing-tool=pen]').click();
+  await page.mouse.move(...point(.15,.65)); await page.mouse.down();
+  const strokes = page.locator('#drawing-A path.annotation-object');
+  const stroke = await strokes.last().elementHandle();
+  const previous = await stroke.getAttribute('d');
+  await page.mouse.move(...point(.65,.65), { steps: 12 });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+  assert.ok(await stroke.evaluate(el => el.isConnected), 'freehand movement updates the active path in place');
+  assert.notEqual(await stroke.getAttribute('d'), previous);
+  await page.mouse.up();
   await page.locator('[data-drawing-tool=eraser]').click(); await drag([.4,.6],[.4,.7]);
   const erased = (await state()).marks.flatMap(m => m.drawings).filter(d => d.tool === 'pen');
   assert.equal(erased.length, 2, 'eraser splits a stroke instead of painting video pixels');

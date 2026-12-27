@@ -3,10 +3,11 @@ import { t, msg } from '../../i18n.ts';
 import { indexProgressLabel } from '../index-progress.ts';
 import { installTimeInput } from '../time-input.ts';
 import { parseTimeInput } from '../../../shared/review/time-input.ts';
-import type { Slot, Mark } from '../../../shared/review/model.ts';
+import type { Slot } from '../../../shared/review/model.ts';
 import { formatTime } from '../../../shared/review/model.ts';
 import { colorLabel, rangeLabel } from '../media-labels.ts';
 import { isHdrTransfer } from '../../presentation/presentation-color.ts';
+import type { AnnotationEntry } from '../annotation-panel.ts';
 import { markSymbol, identifyMark, bindMarkHover } from '../mark-symbol.ts';
 import { seekTarget, showSeekPreview } from '../seek-preview.ts';
 import { icon } from '../icons.ts';
@@ -340,10 +341,10 @@ export function createTracksPane(shared: WorkbenchShared) {
     return t(msg('tracks.muteAudio', '静音轨道 {slot} · {status}'), { slot: track.slot, status });
   }
 
-  function renderDock(state: WorkbenchState, annotations: { render(items: { mark: Mark; slot: Slot; offsetUs: number }[]): void }) {
+  function renderDock(state: WorkbenchState, annotations: { render(items: AnnotationEntry[]): void }) {
     // Rebuild only for data captured by dock geometry/handlers. Inspector-only
     // codec/channel updates must preserve editable offsets, focus and ruler nodes.
-    const signature = JSON.stringify([session.marksRevision, state.tracks.map(t => [t.slot, t.sourceGen, t.name, t.offsetUs, t.durationUs])]);
+    const signature = JSON.stringify([session.marksRevision, state.tracks.map(t => [t.slot, t.sourceGen, t.name, t.offsetUs, t.durationUs, t.indexState])]);
     if (signature !== dockSignature) {
       dockSignature = signature;
       hideSeekPreview(); cursors.clear();
@@ -461,7 +462,7 @@ export function createTracksPane(shared: WorkbenchShared) {
     if (nextAnnotationSignature !== annotationSignature) {
       annotationSignature = nextAnnotationSignature;
       annotations.render(state.tracks.flatMap(track => marksForTrack(track, state.marks).map(mark => ({
-        mark, slot: track.slot, offsetUs: track.offsetUs,
+        mark, slot: track.slot, offsetUs: track.offsetUs, generation: `${track.sourceGen}/${track.offsetUs}/${track.indexState}`,
       }))).sort((a, b) => (a.mark.frame.ptsUs + a.offsetUs) - (b.mark.frame.ptsUs + b.offsetUs)));
     }
     renderProgress(state.positionUs, state.durationUs);

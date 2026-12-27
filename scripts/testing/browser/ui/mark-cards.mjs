@@ -71,11 +71,20 @@ await withBrowserFixture({ caseName: 'mark-cards', engine: name, pageOptions: {v
  await page.waitForFunction(()=>!window.voidPlayer.getState().busy && window.voidPlayer.getState().positionUs===1083000);
  assert.equal((await call('get_review_session')).positionUs,1083000);
  const mark=(await call('get_review_session')).marks.find(m=>m.id===id);
+ const retained = await page.locator('#selected-marks .annotation-row').first().elementHandle();
  await call('update_review_mark',{id,text:'检查边缘细节',drawings:mark.drawings});assert.deepEqual(await identities(),before);
+ assert.ok(await retained.evaluate(el => el.isConnected), 'editing another annotation keeps the first card mounted');
+ await page.waitForFunction(() => [...document.querySelectorAll('#selected-marks .mark-frame-number')].every(el => !el.textContent.includes('…')));
  await page.locator(`.annotation-row[data-mark-id="${id}"] .mark-entry`).dblclick();await page.locator('#mark-close').waitFor({state:'visible'});await page.locator('#mark-close').click();
 
  await page.locator(`.annotation-row[data-mark-id="${id}"] .annotation-remove`).click();
  assert.equal((await call('get_review_session')).marks.length,3,'delete requires an explicit choice');
+ const prompt = page.getByRole('alertdialog', { name: '删除这条标注？' });
+ assert.ok(await prompt.getByRole('button', { name: '取消' }).evaluate(el => el === document.activeElement && el.type === 'button'));
+ await page.keyboard.press('Escape');
+ assert.equal(await prompt.count(), 0);
+ assert.ok(await page.evaluate(() => document.activeElement.matches('.annotation-remove')));
+ await page.keyboard.press('Enter');
  await page.locator('.annotation-delete-confirm').click();assert.equal((await call('get_review_session')).marks.length,2);assert.equal(await page.locator(`.track-marker[data-mark-id="${id}"]`).count(),0);
 
  // A second track stays in the strip even when another track is selected.

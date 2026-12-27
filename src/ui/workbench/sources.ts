@@ -393,9 +393,10 @@ export function createSourcesPane(shared: WorkbenchShared) {
     const failedKey = sourceLoadError?.key ?? null;
     // Only source and navigation state affect the list. A seek must not
     // disable every row or rebuild any of their action controls.
-    const sourceSlots = (item: SourceItem) => session.getViewState().tracks.filter(track => sourceInUse(item, [track])).map(track => track.slot);
+    const { tracks, busy } = session.getViewState();
+    const sourceSlots = (item: SourceItem) => tracks.filter(track => sourceInUse(item, [track])).map(track => track.slot);
     const columnState = views?.mode() === 'columns' ? [remoteBrowser?.appliedLocation(),page?.revision,page?.thumbnailEpoch,catalog.recent(),
-      session.getViewState().tracks.map(track => [track.slot,track.id,track.source]),session.getViewState().busy] : null;
+      tracks.map(track => [track.slot,track.id,track.source]),busy] : null;
     const signature = JSON.stringify([columnState, home, query, page?.directoryChecked ?? null, page?.directoryChecking ?? null, loadingKey, loadingConfirmed, loadingConfirmed ? loadingSource?.stage ?? 'loading' : null, failedKey, sourceLoadError?.message ?? null, folders, mounts.map(mount => [mount.id, mount.name, mount.state, storageText(mount)]), page?.roots.map(root => [root.id, root.name, root.state]), items.map(item => [item.key, !!item.file, item.library?.version, item.library?.state, item.openedAt ?? null, sourceSlots(item)]), local.map(item => [item.key, item.openedAt ?? null, sourceSlots(item)])]);
     const list = $('source-list');
     // Stable per-row identity: thumbnail presence/URLs must NOT rebuild rows.
@@ -407,13 +408,13 @@ export function createSourcesPane(shared: WorkbenchShared) {
       for (const row of container.querySelectorAll<HTMLElement>('.source-row')) {
         const item = byKey.get(row.dataset.sourceKey ?? '');
         if (!item) continue;
-        const used = sourceInUse(item, session.getViewState().tracks);
+        const used = sourceInUse(item, tracks);
         const pending = item.library?.state === 'pending';
         const offline = page?.roots.some(root => root.id === item.library?.rootId && root.state === 'offline');
         const blocked = loadingSource?.key === item.key || !!pending || !!offline || !!item.libraryId && !item.library;
         row.setAttribute('aria-disabled', String(!used && !!blocked));
         row.querySelector('.source-open')?.setAttribute('aria-disabled', String(used || !!blocked));
-        row.querySelector('.source-remove')?.setAttribute('aria-disabled', String(session.getViewState().busy || !!loadingSource));
+        row.querySelector('.source-remove')?.setAttribute('aria-disabled', String(busy || !!loadingSource));
       }
     };
     if (signature !== sourceSignature) {

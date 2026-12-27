@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createAnnotationRanks } from '../../src/ui/annotation-ranks.ts';
+import { deferred } from '../helpers/deferred.ts';
 import { drawingsValue, drawingStrokeWidth } from '../../shared/review/annotation.ts';
 
 test('annotation workspace geometry is finite and copied before entering the session', () => {
@@ -59,4 +61,38 @@ test('stroke widths are CSS pixels and legacy widths have a stable fallback', ()
   for (const width of [.001, .01, .1]) assert.equal(drawingStrokeWidth({ ...rect, width }), 4);
   for (const strokeWidth of [2, 4, 8]) assert.equal(drawingStrokeWidth(drawingsValue([{ ...rect, strokeWidth }])[0]), strokeWidth);
   for (const strokeWidth of [0, -1, 65, Infinity, '4']) assert.throws(() => drawingsValue([{ ...rect, strokeWidth }]));
+});
+
+test('frame labels query only visible frames, deduplicate preview and bound outstanding decoder work', async t => {
+  const old = Object.getOwnPropertyDescriptor(globalThis, 'IntersectionObserver');
+  t.after(() => {
+    if (old) Object.defineProperty(globalThis, 'IntersectionObserver', old);
+    else Reflect.deleteProperty(globalThis, 'IntersectionObserver');
+  });
+  let notify!: (entries: { target: Element; isIntersecting: boolean }[]) => void;
+  Object.defineProperty(globalThis, 'IntersectionObserver', { configurable: true, value: class {
+    constructor(cb: typeof notify) { notify = cb; }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } });
+  const calls: number[] = [], gate = deferred<void>();
+  const ranks = createAnnotationRanks({ async rankAnalysisFrame(_slot, ptsUs) {
+    calls.push(ptsUs);
+    await gate.promise;
+    return { rank: ptsUs, ordinal: ptsUs, total: 5, complete: true, sourceDtsUs: null };
+  } });
+  const labels = [1, 1, 2, 3, 4, 5].map(pts => {
+    const element = { textContent: '', isConnected: true } as unknown as Element;
+    ranks.attach(element, 'A', pts, '1');
+    return element;
+  });
+  notify(labels.slice(0, -1).map(target => ({ target, isIntersecting: true })));
+  assert.deepEqual(calls, [1, 2]);
+  ranks.release({ querySelectorAll: () => [labels[2], labels[3]] } as unknown as Element);
+  gate.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, [1, 2, 4]);
+  assert.deepEqual(labels.map(label => label.textContent), ['· #1', '· #1', '', '', '· #4', '']);
+  ranks.dispose();
 });

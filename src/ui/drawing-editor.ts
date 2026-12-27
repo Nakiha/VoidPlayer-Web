@@ -13,7 +13,7 @@ import { DEFAULT_ANNOTATION_COLOR, annotationAnchorsCurrent, drawingStrokeWidth 
 import { drawAnnotations } from './annotations/draw.ts';
 import type { Drawing, Point } from '../../shared/review/annotation.ts';
 import { drawingBounds, moveDrawing, resizeDrawing, eraseAt } from '../../shared/review/annotation-geometry.ts';
-import { renderAnnotations, svgElement, textElement, annotationFrameRect } from './annotation-svg.ts';
+import { extendPenStroke, renderAnnotations, svgElement, textElement, annotationFrameRect } from './annotation-svg.ts';
 import type { ReviewSession } from '../session.ts';
 
 
@@ -122,14 +122,35 @@ export function installDrawingEditor(session: ReviewSession, sources: Record<Slo
       svg.append(group);
     }
   }
-  function redraw() {
-    for (const slot of SLOTS) {
-      const svg = layer(slot); svg.toggleAttribute('hidden', !active || !drafts.has(slot));
-      if (text?.slot === slot) { showSelection(svg, slot, text.drawing); continue; } // Keep the live DOM and IME selection intact.
-      renderAnnotations(svg, all(slot), aspect(slot)); svg.dataset.tool = tool;
-      const d = selectedSlot === slot ? selected() : undefined;
-      if (d) showSelection(svg, slot, d);
+  let gestureFrame: number | null = null;
+  function renderDraft(slot: Slot, incremental = false) {
+    const svg = layer(slot);
+    svg.toggleAttribute('hidden', !active || !drafts.has(slot));
+    if (text?.slot === slot) { showSelection(svg, slot, text.drawing); return; } // Keep live DOM and IME selection.
+    const d = selectedSlot === slot ? selected() : undefined;
+    const ratio = aspect(slot);
+    if (!incremental || gesture?.mode !== 'draw' || d?.tool !== 'pen' || !extendPenStroke(svg, d, ratio)) {
+      renderAnnotations(svg, all(slot), ratio);
+      svg.dataset.tool = tool;
     }
+    if (d) showSelection(svg, slot, d);
+  }
+  function scheduleDraft() {
+    if (gestureFrame !== null) return;
+    gestureFrame = requestAnimationFrame(() => {
+      gestureFrame = null;
+      if (!gesture || !active) return;
+      renderDraft(gesture.slot, true);
+      controls();
+    });
+  }
+  function cancelDraftFrame() {
+    if (gestureFrame !== null) cancelAnimationFrame(gestureFrame);
+    gestureFrame = null;
+  }
+  function redraw() {
+    cancelDraftFrame();
+    for (const slot of SLOTS) renderDraft(slot);
     controls();
   }
   let encodingThumbnail = false;
@@ -424,7 +445,8 @@ export function installDrawingEditor(session: ReviewSession, sources: Record<Slo
           replace(slot, resizeDrawing(gesture.original, box, aspect(slot)));
         }
       } else if (d) { if (d.tool === 'pen') { if (d.points.length < 4000) d.points.push(p); } else d.points[1] = p; }
-      gesture.previous = p; redraw();
+      gesture.previous = p;
+      scheduleDraft();
     };
     svg.onpointerup = e => {
       if (!gesture || gesture.slot !== slot || gesture.pointer !== e.pointerId) return;
@@ -520,7 +542,7 @@ export function installDrawingEditor(session: ReviewSession, sources: Record<Slo
       positionBar();
     },
     render,
-    dispose() { close(); clearTimeout(thumbTimer); life.abort(); styleMenus.forEach(menu => menu.dispose()); },
+    dispose() { cancelDraftFrame(); close(); clearTimeout(thumbTimer); life.abort(); styleMenus.forEach(menu => menu.dispose()); },
     open(slot: Slot, markId?: string, drawingId?: string) {
       if (session.getViewState().busy) return;
       if (active) close(); session.pause();

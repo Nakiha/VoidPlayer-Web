@@ -124,12 +124,18 @@ export function createLibraryFileRow(item: SourceItem, state: LibraryFileView) {
   row.setAttribute('aria-disabled', String(!used && blocked));
   open.dataset.tooltip = row.dataset.tooltip;
   open.setAttribute('aria-label', row.getAttribute('aria-label')!); open.setAttribute('aria-disabled', String(used || blocked));
-  row.onclick = () => { if (row.getAttribute('aria-disabled') !== 'true') state.open(); };
+  if (!state.readOnly) row.onclick = () => {
+    if (open.getAttribute('aria-disabled') !== 'true') state.open();
+  };
   open.append(info); row.append(open);
   if (used) {
     const remove = createIconButton({glyph:'close', label:t(msg('sources.takeOffName', '下屏：{name}'), {name:item.name}), className:'source-remove remove-track'});
     remove.setAttribute('aria-disabled', String(!!state.removeDisabled));
-    remove.onclick = event => {event.stopPropagation(); state.remove?.();}; row.append(remove);
+    remove.onclick = event => {
+      event.stopPropagation();
+      if (remove.getAttribute('aria-disabled') !== 'true') state.remove?.();
+    };
+    row.append(remove);
   }
   row.dataset.sourceKey = item.key;
   if (item.library?.rootId) {
