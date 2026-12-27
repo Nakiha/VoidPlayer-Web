@@ -202,18 +202,21 @@ function unpackBlocks(value: AnalysisBlocks): AnalysisResult {
 const OWNED_VALIDATION=Symbol("private validated block ownership");
 export class OwnedBlocks {
   #value: AnalysisBlocks;
+  #view?: import('./contract.ts').ReadonlyAnalysisResult;
   constructor(value: AnalysisBlocks, proof?:typeof OWNED_VALIDATION) { if(proof!==OWNED_VALIDATION)validateProduct(value); this.#value = structuredClone(value); }
   static fromLegacy(value:AnalysisResult,indexIdentity:ProductIndexIdentity|null=null) {validateResult(value);return new OwnedBlocks(packValidatedLegacy(value,indexIdentity),OWNED_VALIDATION);}
   get byteLength() { return this.#value.payload.byteLength + JSON.stringify(metadata(this.#value)).length * 2; }
   copy() { return structuredClone(this.#value); }
   view(): import('./contract.ts').ReadonlyAnalysisResult {
+    if (this.#view) return this.#view;
     const view = new DataView(this.#value.payload), count = this.#value.validatedBlockCount, stride = blockStride(this.#value.encoding);
     const blocks = packedBlockView(view, count, stride);
     function freeze<T>(v: T): T {
       if (v && typeof v === 'object') { Object.values(v).forEach(freeze); Object.freeze(v); }
       return v;
     }
-    return Object.freeze({ ...freeze(structuredClone(metadata(this.#value))), blocks });
+    this.#view = Object.freeze({ ...freeze(structuredClone(metadata(this.#value))), blocks });
+    return this.#view;
   }
   legacy(): AnalysisResult { return unpackBlocks(this.#value); }
   *[Symbol.iterator]() {

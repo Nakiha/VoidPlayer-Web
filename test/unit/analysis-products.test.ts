@@ -256,7 +256,7 @@ test('summary pages enforce complete namespace and checksum; block magic is unam
   }finally{await rm(folder,{recursive:true,force:true});}
 });
 
-test('service warms explicit summaries without workers, preserves exact blocks, and invalidates old build overlays', async () => {
+test('service warms explicit summaries without workers, preserves exact blocks, and invalidates old build overlays', async t => {
  const {BitstreamAnalysisService}=await import('../../src/analysis/bitstream/service.ts');const {makeDemandPlan}=await import('../../shared/analysis/bitstream/demand.ts');
  const previous={Worker:Object.getOwnPropertyDescriptor(globalThis,'Worker'),location:Object.getOwnPropertyDescriptor(globalThis,'location'),fetch:globalThis.fetch};
  let build='test',created=0;
@@ -267,8 +267,18 @@ test('service warms explicit summaries without workers, preserves exact blocks, 
  Object.defineProperty(globalThis,'Worker',{configurable:true,value:WorkerMock});Object.defineProperty(globalThis,'location',{configurable:true,value:{href:'http://localhost/'}});globalThis.fetch=async()=>new Response(JSON.stringify({buildId:build}),{headers:{'content-type':'application/json'}});
  const service=new BitstreamAnalysisService(()=>{}),source={info:{},bitstreamFile:new Blob(['x'])} as any,token={picture:r.picture,sourcePtsUs:100,normalizedMediaUs:0,geometry:{codedWidth:16,codedHeight:16,visibleRect:{x:0,y:0,width:16,height:16}}} as any,target={mode:'stream' as const,product:'summary' as const,sourceVersion:r.picture.sourceVersion,firstPtsUs:100,durationUs:100,window:{startUs:0,endUs:100,axis:'pts' as const}};
  try{
-  const exact=await service.request(source,token);assert.deepEqual(exact.blocks,r.blocks);assert.ok(service.cached(token));const first=created;
-  await service.request(source,token);assert.equal(created,first,'same precise frame reuses private packed blocks');
+  const unpack = t.mock.method(OwnedBlocks.prototype, 'legacy');
+  const view = await service.request(source, token, undefined, 'block-view');
+  const first = created;
+  assert.equal(view, service.cached(token));
+  assert.deepEqual([...view.blocks], r.blocks);
+  assert.equal(await service.request(source, token, undefined, 'block-view'), view);
+  assert.equal(unpack.mock.callCount(), 0, 'cold and warm overlays read packed blocks directly');
+  const exact = await service.request(source, token);
+  assert.deepEqual(structuredClone(exact).blocks, r.blocks);
+  exact.blocks[0].x++;
+  assert.deepEqual(view.blocks[0], r.blocks[0], 'mutable Agent results cannot change the overlay');
+  assert.equal(created, first, 'same precise frame reuses private packed blocks');
   await service.requestStream(source,target,'A');const afterCold=created;assert.ok(service.cached(token));
   await service.requestStream(source,target,'A');assert.equal(created,afterCold);assert.equal(service.state.cacheHit,true);assert.ok(service.cached(token),'summary warm must retain same-identity blocks');
   build='replacement';await service.requestStream(source,target,'A');assert.equal(created,afterCold+1);assert.equal(service.cached(token),null,'new current build cannot read old exact blocks');

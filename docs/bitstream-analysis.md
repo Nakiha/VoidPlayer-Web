@@ -29,7 +29,7 @@ NALU 类型筛选由各轨道独立持有，大小与类型图共用同一选择
 图表最小高度按上面板的拖动下限减去实际工具栏、共用时间轴和边框计算；面板缩到最小时，概览刚好填满可用区域。多图保持这个最小高度并在图表区滚动；无论只选码率、帧大小、单个深度图或多个图表，都只使用面板底部固定的共用时间轴，图内不再绘制可被滚动挤出的时间标签；NALU 图扣除自身图例，参考图仍按节点大小和层数保留必要高度。工具栏换行、窗口尺寸和主题变化后重新计算。
 图示切换先统一准备各轨的图例、空态与最小高度，再根据最终布局绘制所有画布；不把默认画布尺寸或补齐图例的中间状态显示上屏。播放和流式分析的更新合并到同一动画帧处理。
 
-UI 和 Agent 使用 `ReviewSession` 的相同入口：`getPresentedFrame`、`requestBitstreamAnalysis`、`requestBitstreamRange`、`requestBitstreamStream`、状态、缓存查询及取消。Agent 工具对应 `get_presented_frame`、`request_bitstream_analysis`、`request_bitstream_range`、`request_bitstream_stream`、`get_bitstream_analysis_state`、`cancel_bitstream_analysis`，以及只读 `query_bitstream_diagrams`（最多 256 帧、2 MiB 图示元数据）。基础半开区间最长一秒、最多 32 个 picture，供 Agent 和统一会话入口使用；整片检查走独立的连续会话，不把短区间任务串起来。
+UI 和 Agent 使用 `ReviewSession` 的相同入口：`getPresentedFrame`、`requestBitstreamAnalysis`、`requestBitstreamRange`、`requestBitstreamStream`、状态、缓存查询及取消。单帧遮罩通过会话内的 `block-view` 选项读取私有紧凑数据的只读视图，首次请求与缓存命中复用同一视图。传输层仍请求 `blocks`，Agent 取得可序列化的独立记录。Agent 工具对应 `get_presented_frame`、`request_bitstream_analysis`、`request_bitstream_range`、`request_bitstream_stream`、`get_bitstream_analysis_state`、`cancel_bitstream_analysis`，以及只读 `query_bitstream_diagrams`（最多 256 帧、2 MiB 图示元数据）。基础半开区间最长一秒、最多 32 个 picture，供 Agent 和统一会话入口使用；整片检查走独立的连续会话，不把短区间任务串起来。
 
 ## 流式无参主观质量（bitstream-nr-v2）
 

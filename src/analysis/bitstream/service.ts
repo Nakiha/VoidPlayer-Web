@@ -11,7 +11,7 @@ import {emptyCounters} from '../../../shared/analysis/bitstream/counters.ts';
 import type {AnalysisCounters} from '../../../shared/analysis/bitstream/counters.ts';
 import { validateDemandPlan, demandStarts, demandGroupAt } from '../../../shared/analysis/bitstream/demand.ts';
 import type { DemandPlan } from '../../../shared/analysis/bitstream/demand.ts';
-import { isProduct, isSummary, legacyOf, summaryOf, validateOutput } from '../../../shared/analysis/bitstream/products.ts';
+import { isProduct, isSummary, legacyOf, OwnedBlocks, summaryOf, validateOutput } from '../../../shared/analysis/bitstream/products.ts';
 import type { AnalysisOutput } from '../../../shared/analysis/bitstream/products.ts';
 import { DiagramStore } from "../../../shared/analysis/bitstream/diagrams.ts";
 import { AnalysisCache } from "../../../shared/analysis/bitstream/cache.ts";
@@ -25,6 +25,7 @@ import {
 } from "../../../shared/analysis/bitstream/contract.ts";
 import type {
   AnalysisResult,
+  ReadonlyAnalysisResult,
   AnalysisTarget,
   AnalysisRangeTarget,
   AnalysisStreamTarget,
@@ -171,9 +172,14 @@ export class BitstreamAnalysisService {
     const context=token.picture?this.contexts.get(token.picture.sourceVersion):undefined;
     const hit=token.picture&&context?this.cache.peekProduct(token.picture,context.buildId,context.indexIdentity):null;return hit&&matchesAnalysisLayout(hit,token)?hit:null;
   }
-  request(source:MediaSource, token:PresentedFrameToken, signal?:AbortSignal):Promise<AnalysisResult>;
+  request(source: MediaSource, token: PresentedFrameToken, signal?: AbortSignal): Promise<AnalysisResult>;
+  request(source: MediaSource, token: PresentedFrameToken, signal: AbortSignal | undefined, mode: 'block-view'): Promise<ReadonlyAnalysisResult>;
   request(source:MediaSource, token:PresentedFrameToken, signal:AbortSignal | undefined, product:PredictionProduct):Promise<AnalysisPredictions>;
-  async request(source:MediaSource, token:PresentedFrameToken, signal?:AbortSignal, product:'blocks'|PredictionProduct='blocks') {
+  async request(source: MediaSource, token: PresentedFrameToken, signal?: AbortSignal, mode?: 'block-view' | PredictionProduct) {
+    // The wire product remains 'blocks'. Only the in-process consumer chooses
+    // between an immutable packed view and a detached, serializable result.
+    const view = mode === 'block-view';
+    const product = view || !mode ? 'blocks' : mode;
     if (!token.picture)
       throw new AnalysisFailure(
         "unsupported-picture-layout",
@@ -196,7 +202,10 @@ export class BitstreamAnalysisService {
     const expectedBuild=await this.currentBuild(source,preparationSequence,signal);
     if(preparationSequence!==this.sequence)throw new AnalysisFailure('cancelled','Analysis preparation superseded');if(signal?.aborted)this.fail(new AnalysisFailure('cancelled','Analysis cancelled'));
     try{this.context(target.sourceVersion,expectedBuild,target.indexIdentity ?? null,admissionTicket);}catch(error){return this.fail(restoreFailure(failureInfo(error)));}
-    const cached=product==='blocks' ? this.cache.getMatching(token.picture,expectedBuild,target.indexIdentity ?? null) : null;
+    const indexIdentity = target.indexIdentity ?? null;
+    const cached = product !== 'blocks' ? null : view
+      ? this.cache.peekProduct(token.picture, expectedBuild, indexIdentity)
+      : this.cache.getMatching(token.picture, expectedBuild, indexIdentity);
     if(preparationSequence!==this.sequence)throw new AnalysisFailure("cancelled","Analysis preparation superseded");
     signal?.throwIfAborted();
     if (cached && matchesAnalysisLayout(cached,token)) {
@@ -258,7 +267,9 @@ export class BitstreamAnalysisService {
         };
         this.changed();
       }
-      return result.product === 'blocks' ? owner?.legacy() ?? legacyOf(result) : result;
+      if (result.product !== 'blocks') return result;
+      if (view) return (owner ?? new OwnedBlocks(result)).view();
+      return owner?.legacy() ?? legacyOf(result);
     } catch (error) {
       if (seq === this.sequence) {
         const reason = controller.signal.aborted

@@ -710,7 +710,7 @@ export function installBitstreamControls(session: ReviewSession, canvases: Recor
       if (!requested || current?.commit !== requested.commit || current.generation !== requested.generation) {
         return;
       }
-      const result = await session.requestBitstreamAnalysis(slot, controller.signal);
+      const result = await session.requestBitstreamAnalysis(slot, controller.signal, 'block-view');
       controller.signal.throwIfAborted();
       entry.result = result; entry.resultKey = tokenKey(requested) ?? undefined;
       if (tokenKey(session.getPresentedFrame(slot)) === entry.resultKey) entry.overlay?.setResult(result);

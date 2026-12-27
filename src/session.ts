@@ -1,7 +1,9 @@
 import { copyPresentedToken, loadSnapshot, MediaSnapshots } from './session/snapshots.ts';
 import { sameData } from '../shared/utils/values.ts';
 import { captureConfiguration, SessionConfiguration } from './session/configuration.ts';
-import type { PresentedFrameToken } from '../shared/analysis/bitstream/contract.ts';
+import type { AnalysisResult as BlockAnalysis, PresentedFrameToken, ReadonlyAnalysisResult } from '../shared/analysis/bitstream/contract.ts';
+import type { PredictionProduct } from '../shared/analysis/bitstream/predictions.ts';
+import type { AnalysisPredictions } from '../shared/analysis/bitstream/products.ts';
 import type { BitstreamAnalysisService, DeepAnalysisState } from './analysis/bitstream/service.ts';
 import { AnalysisFailure } from '../shared/analysis/bitstream/failure.ts';
 import { BitstreamSessionCoordinator, trackSourceVersion } from './session/bitstream-analysis.ts';
@@ -356,17 +358,18 @@ export class ReviewSession {
     const key = picture ?? this.getPresentedFrame(slot)?.picture;
     return key ? this.bitstream.queries?.qualityTemporalAt(key.sourceVersion, key.au) ?? null : null;
   }
-  requestBitstreamAnalysis(slot: Slot, signal?: AbortSignal): Promise<import('../shared/analysis/bitstream/contract.ts').AnalysisResult>;
-  requestBitstreamAnalysis(slot: Slot, signal: AbortSignal | undefined, product: import('../shared/analysis/bitstream/predictions.ts').PredictionProduct):
-    Promise<import('../shared/analysis/bitstream/products.ts').AnalysisPredictions>;
-  async requestBitstreamAnalysis(slot: Slot, signal?: AbortSignal, product?: import('../shared/analysis/bitstream/predictions.ts').PredictionProduct) {
+  requestBitstreamAnalysis(slot: Slot, signal?: AbortSignal): Promise<BlockAnalysis>;
+  requestBitstreamAnalysis(slot: Slot, signal: AbortSignal | undefined, mode: 'block-view'): Promise<ReadonlyAnalysisResult>;
+  requestBitstreamAnalysis(slot: Slot, signal: AbortSignal | undefined, mode: PredictionProduct): Promise<AnalysisPredictions>;
+  async requestBitstreamAnalysis(slot: Slot, signal?: AbortSignal, mode?: 'block-view' | PredictionProduct) {
     const track = this.tracks.get(slot), token = this.getPresentedFrame(slot);
-    return this.runBitstreamTask<import('../shared/analysis/bitstream/products.ts').AnalysisPredictions | import('../shared/analysis/bitstream/contract.ts').AnalysisResult>(slot, signal, { state: 'pending' }, (service, taskSignal) => {
+    return this.runBitstreamTask<AnalysisPredictions | ReadonlyAnalysisResult>(slot, signal, { state: 'pending' }, (service, taskSignal) => {
       if (!token?.picture) return service.fail(new AnalysisFailure(!['isobmff', 'flv', 'annexb'].includes(track!.source.info.container ?? '') ? 'unsupported-container' : 'unsupported-picture-layout', 'This playback picture cannot be precisely identified'));
       if (this.playing) return service.fail(new AnalysisFailure('invalid-request', 'Pause playback before requesting deep analysis'));
       const current = this.getPresentedFrame(slot);
       if (!current || current.commit !== token.commit || current.generation !== token.generation) throw new DOMException('Presented frame changed', 'AbortError');
-      return product ? service.request(track!.source, token, taskSignal, product) : service.request(track!.source, token, taskSignal);
+      if (mode === 'block-view') return service.request(track!.source, token, taskSignal, mode);
+      return mode ? service.request(track!.source, token, taskSignal, mode) : service.request(track!.source, token, taskSignal);
     });
   }
   subscribe(listener: () => void) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
