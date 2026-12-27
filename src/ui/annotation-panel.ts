@@ -49,6 +49,7 @@ export function installAnnotationPanel(
   preview.role = 'dialog'; preview.setAttribute('aria-label', t(msg("marks.previewDialog", "标注"))); preview.hidden = true; document.body.append(preview);
   const lifecycle = new AbortController();
   const ranks = createAnnotationRanks(session);
+  const stopRanks = session.subscribe(ranks.refresh);
   const cards = new Map<string, { item: AnnotationEntry; row: HTMLElement }>();
   // Re-render rows on language change; the closure only runs after install.
   const stopLanguage = onLanguageChange(() => localize(), lifecycle.signal);
@@ -217,7 +218,7 @@ export function installAnnotationPanel(
   }
   return {
     expanded: () => expanded, setExpanded, hidePreview, render: renderEntries,
-    dispose() { stopLanguage(); hidePreview(); ranks.dispose(); cards.clear(); lifecycle.abort(); preview.remove(); toggle.onclick = null; },
+    dispose() { stopLanguage(); stopRanks(); hidePreview(); ranks.dispose(); cards.clear(); lifecycle.abort(); preview.remove(); toggle.onclick = null; },
   };
 
 }

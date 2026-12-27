@@ -77,7 +77,7 @@ test('frame labels query only visible frames, deduplicate preview and bound outs
     disconnect() {}
   } });
   const calls: number[] = [], gate = deferred<void>();
-  const ranks = createAnnotationRanks({ async rankAnalysisFrame(_slot, ptsUs) {
+  const ranks = createAnnotationRanks({ getAnalysisCapabilities: () => [], async rankAnalysisFrame(_slot, ptsUs) {
     calls.push(ptsUs);
     await gate.promise;
     return { rank: ptsUs, ordinal: ptsUs, total: 5, complete: true, sourceDtsUs: null };
@@ -95,4 +95,42 @@ test('frame labels query only visible frames, deduplicate preview and bound outs
   assert.deepEqual(calls, [1, 2, 4]);
   assert.deepEqual(labels.map(label => label.textContent), ['· #1', '· #1', '', '', '· #4', '']);
   ranks.dispose();
+
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let complete = false, attempts = 0;
+  const retry = createAnnotationRanks({
+    getAnalysisCapabilities: () => [{ slot: 'A', mediaId: 'a', capability: {
+      indexState: complete ? 'complete' : 'building', hasSize: true, hasDts: false, keySource: 'container',
+      pictureType: 'key-only', qp: 'unsupported',
+    } }],
+    async rankAnalysisFrame(_slot, ptsUs) {
+      attempts++;
+      if (ptsUs === 2 && attempts <= 2) return { reason: 'index worker unavailable' };
+      return { rank: complete ? 12 : 7, ordinal: 1, total: 15, complete, sourceDtsUs: null };
+    },
+  });
+  const [preview, strip, failed] = labels;
+  retry.attach(preview, 'A', 1, '2');
+  retry.attach(strip, 'A', 1, '2');
+  retry.attach(failed, 'A', 2, '2');
+  notify([preview, strip, failed].map(target => ({ target, isIntersecting: true })));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual([preview.textContent, strip.textContent, failed.textContent], ['· #7~', '· #7~', '· —']);
+  t.mock.timers.tick(1000);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(failed.textContent, '· #7~', 'transient failures recover while visible');
+  for (let i = 0; i < 10; i++) retry.refresh();
+  assert.equal(attempts, 3, 'ordinary renders never replay provisional queries');
+  notify([{ target: failed, isIntersecting: false }]);
+  complete = true;
+  retry.refresh();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(attempts, 4);
+  assert.deepEqual([preview.textContent, strip.textContent, failed.textContent], ['· #12', '· #12', '· #7~']);
+  notify([{ target: failed, isIntersecting: true }]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(failed.textContent, '· #12');
+  retry.dispose();
+  t.mock.timers.tick(60000);
+  assert.equal(attempts, 5);
 });
