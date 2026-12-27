@@ -361,7 +361,7 @@ npm run test:suite -- browser --case hevc-timeline-webkit-remote
 npm run test:suite -- ci-native-console --platform win32 --list
 ```
 
-`--case` 使用精确 ID，可逗号分隔；与套件、引擎、输入筛选取交集。带内部多引擎/输入循环的脚本作为一个 case 整体执行，筛选不会改写它的内部覆盖。`--platform` 仅用于枚举，不允许在另一平台伪执行。`--list` 输出适用 case、命令、引擎、输入、平台、夹具、外部工具、超时、产物目录、required 属性及不适用理由；空选择不算通过。参数拼写错误直接失败。缺少夹具、工具、浏览器或原生包是失败，不是自动跳过。
+`--case` 使用精确 ID，可逗号分隔；与套件、引擎、输入筛选取交集。`--engine` 会把选定的引擎传给同时覆盖 Chromium 和 WebKit 的启动、呈现、缩略图和 FATE 用例。省略该选项时仍执行双引擎。`--input` 只筛选用例，保留脚本内部的输入循环。`--platform` 仅用于枚举，不允许在另一平台伪执行。`--list` 输出适用 case、命令、引擎、输入、平台、夹具、外部工具、超时、产物目录、required 属性及不适用理由；空选择不算通过。参数拼写错误直接失败。缺少夹具、工具、浏览器或原生包是失败，不是自动跳过。
 
 清单中 `fixtures.*.prepare` 给出准备命令；suite 不隐式下载或更换参考结果，仅为明确标记 `prepareOnDemand` 的本地衍生 fixture 生成缺失输出。CI 每个 job 只准备一次可复用媒体/core，并继续负责下载、系统依赖、浏览器和平台矩阵。内部断言专用的可写夹具仍由各 case 自行生成。
 

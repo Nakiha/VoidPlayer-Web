@@ -2,10 +2,13 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'vite';
 import { chromium, webkit } from './testing/browser-engines.mjs';
+const targets = process.argv.slice(2);
+if (targets.some(name => !['chromium', 'webkit'].includes(name))) throw new Error('Usage: check-thumbnail-worker.mjs [chromium] [webkit]');
 const web = await createServer({ logLevel: 'error', server: { host: '127.0.0.1', port: 0 } });
 await web.listen();
 try {
   for (const [name, engine] of [['chromium', chromium], ['webkit', webkit]]) {
+    if (targets.length && !targets.includes(name)) continue;
     const browser = await engine.launch();
     try {
       const page = await browser.newPage();

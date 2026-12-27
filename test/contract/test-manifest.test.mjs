@@ -114,6 +114,16 @@ test('local and CI select the same applicable matrix; filters cannot fake engine
   for (const engine of ['webkit', 'chromium']) assert.ok(linux.some(row => row.id === `browser-contracts-${engine}`));
   assert.deepEqual(linux.map(row => row.id), selectCases({ suite: 'uncovered', platform: 'darwin' }).selected.map(row => row.id));
   assert.equal(selectCases({ suite: 'browser', engine: 'webkit', input: 'local' }).selected.filter(row => row.id.startsWith('hevc-timeline')).length, 1);
+  const multi = selectCases({ suite: 'browser' }).selected.filter(row => row.engines.length > 1);
+  assert.ok(multi.length);
+  for (const engine of ['chromium', 'webkit']) {
+    const focused = selectCases({ suite: 'browser', engine }).selected;
+    for (const row of multi) {
+      const run = focused.find(entry => entry.id === row.id);
+      assert.deepEqual(run?.engines, [engine], row.id);
+      assert.deepEqual(run.command, [...row.command, engine], row.id);
+    }
+  }
   const windows = selectCases({ suite: 'ci-native-console', platform: 'darwin' });
   assert.equal(windows.selected.length, 0); assert.match(windows.excluded[0].reason, /platform darwin/);
   for (const query of [{ suite: 'typo' }, { caseIds: ['missing'] }, { suite: 'browser', engine: 'safari' }, { suite: 'browser', platform: 'unknown' }]) assert.throws(() => selectCases(query));
