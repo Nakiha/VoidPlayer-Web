@@ -143,7 +143,7 @@ test('daily verification is bounded and full release verification is explicit', 
   assert.deepEqual(/part: \[([^\]]+)\]/.exec(jobs.browser.body)[1].split(',').map(s => s.trim()), manifest.ciPrBrowserShards);
   const profile = manifest.cases.filter(row => row.suites.includes('ci-pr-browser'));
   assert.deepEqual([...new Set(profile.flatMap(row=>row.engines))].sort(),['chromium','webkit']);
-  assert.ok(profile.every(row => row.required && row.fixtures.every(value => ['core', 'analysis-core', 'video'].includes(value))));
+  assert.ok(profile.every(row => row.required && row.fixtures.every(value => ['core', 'analysis-core', 'video', 'hlg'].includes(value))));
   assert.ok(profile.some(row => row.id === 'browser-playback-core-lifecycle-chromium'));
   for (const engine of ['chromium', 'webkit']) {
     const { selected } = selectCases({ suite: 'ci-pr-browser', engine, platform: 'darwin' }, manifest);
