@@ -45,6 +45,8 @@ export function validateManifest(manifest = testManifest, root = repositoryRoot)
     if (row.kind !== 'regression' && (!row.restrictions?.length || row.required)) fail(`${row.id}: tool exception needs a reason and required=false`);
     for (const suite of row.suites) if (!manifest.suites.includes(suite)) fail(`${row.id}: unknown suite ${suite}`);
     for (const engine of row.engines) if (!engines.has(engine)) fail(`${row.id}: unknown engine ${engine}`);
+    if (row.engineArgument !== undefined && (row.engineArgument !== true || row.engines.length < 2
+      || !row.engines.every(engine => ['chromium', 'webkit'].includes(engine)))) fail(`${row.id}: invalid engine argument`);
     if (row.npmAliases !== undefined) {
       if (!Array.isArray(row.npmAliases)) fail(`${row.id}: invalid npm aliases`);
       else for (const binding of row.npmAliases) {
@@ -189,7 +191,9 @@ export function selectCases({ suite, caseIds = [], alias, caseArguments = [], en
     const reason = !row.platforms.includes(platform) ? `platform ${platform} outside ${row.platforms.join('/')}`
       : engine && !row.engines.includes(engine) ? `engine ${engine} outside ${row.engines.join('/')}`
       : input && !row.inputs.includes(input) ? `input ${input} outside ${row.inputs.join('/')}` : null;
-    if (reason) excluded.push({ id: row.id, reason }); else selected.push(caseArguments.length ? { ...row, command: [...row.command, ...caseArguments], executionScope: 'filtered' } : row);
+    if (reason) excluded.push({ id: row.id, reason });
+    else if (engine && row.engineArgument) selected.push({ ...row, command: [...row.command, engine], engines: [engine] });
+    else selected.push(caseArguments.length ? { ...row, command: [...row.command, ...caseArguments], executionScope: 'filtered' } : row);
   }
   return { selected, excluded };
 }

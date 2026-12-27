@@ -217,7 +217,9 @@ IP 访问日志扩充既有 `admin` / `http2` 用例：真实 socket 与生产�
 | PR、main 推送 | `source` 与 `ci-node-media` 构成完整 Node 用例并集（当前数量由清单枚举）；`ci-pr-browser` 覆盖 Chromium/WebKit 核心流程 | 源码、共享样片准备、两个 core、三个隔离的媒体 Node 分片、两个浏览器、最终汇总；不打三平台包，不运行性能测试 |
 | 显式运行 Full verification、版本标签 | 全浏览器矩阵、完整缓存流程、HEVC 全帧验证、三平台 × Node/Bun、三平台原生包与发布集校验 | 全部成功才能产出 verified release set；只有版本标签生成未公开的 Release 草稿 |
 
-日常浏览器选择在统一 manifest 的 `ci-pr-browser` 声明，包含身份/Agent 标注、连接引导和分析 UI。完整播放、缓存和容器矩阵仍在显式全量验证中。
+日常浏览器选择在统一 manifest 的 `ci-pr-browser` 声明。两种引擎复用 Node 作业的 QA 样片，覆盖播放、视口与轨道、逐帧偏移、标注、媒体库、URI、身份、分析 UI 和 WebGPU 呈现。呈现脚本只接收本次矩阵的引擎参数。完整容器和长时间播放矩阵仍在显式全量验证中。
+
+日常检查也运行完整的 TypeScript 检查，在 Windows 复用 `ci-native-node` 和 `ci-native-bun` 的存储与服务用例。媒体用例在 CI 缺少必需的解码器、ABI 或样片时会失败。直接运行部分本地诊断时仍可看到跳过原因。
 
 需要完整兼容性结论或准备发版时，显式运行全量验证；变更核心 ABI、解码/呈现、时钟、持久化协议或发布流程时，至少运行受影响的专项验证，并明确尚未覆盖的平台。普通修改不再自动启动全量发布流水线。完整用例和原超时继续保留，不能靠删除失败、增加重试或扩大阈值使汇总变绿。`Required verification` 在任何前置失败、取消或跳过时失败；未完成状态不算通过。
 

@@ -95,11 +95,15 @@ test('daily verification is bounded and full release verification is explicit', 
   assert.match(fullTriggers, /tags: \['v\*'\]/);
   assert.match(fullTriggers, /workflow_dispatch:/);
   assert.doesNotMatch(fullTriggers, /pull_request|branches:|paths-ignore/);
-  assert.doesNotMatch(daily, /ci-perf|benchmark-only|package-release|ci-native-|continue-on-error:/);
+  assert.doesNotMatch(daily, /ci-perf|benchmark-only|package-release|run-tests\.mjs ci-native-(?!bun|node)|continue-on-error:/);
   assert.match(jobs.cores.body, /uses: \.\/\.github\/workflows\/prepare-cores\.yml/);
   assert.match(cores, /workflow_call:/);
   assert.match(coreJobs.decoder.body, /run-tests\.mjs --case release-core/);
   assert.match(jobs['source-logic'].body, /run-tests\.mjs source/);
+  assert.match(jobs['source-logic'].body, /tsc --noEmit/);
+  assert.match(jobs.windows.body, /runs-on: windows-/);
+  assert.match(jobs.windows.body, /bun-version-file: .bun-version/);
+  for (const runtime of ['node', 'bun']) assert.ok(jobs.windows.body.includes('run-tests.mjs ci-native-' + runtime));
   assert.match(jobs.unit.body, /run-tests\.mjs ci-node-media-\$\{\{ matrix.part \}\}\n/);
   assert.match(jobs.unit.body, /fail-fast: false/);
   assert.match(jobs.unit.body, /name: media-node-reports-\$\{\{ matrix.part \}\}/);
@@ -109,7 +113,9 @@ test('daily verification is bounded and full release verification is explicit', 
   assert.match(jobs.browser.body, /run-tests\.mjs ci-pr-browser --engine \$\{\{ matrix.engine \}\}/);
   assert.match(jobs.browser.body, /include-hidden-files: true/);
   assert.doesNotMatch(jobs.browser.body, /sync-samples|qa-samples|native-oracle/);
-  assert.deepEqual(jobs.required.needs, ['source-logic', 'cores', 'unit', 'browser']);
+  assert.ok(jobs.browser.needs.includes('qa-media'));
+  assert.match(jobs.browser.body, /uses: \.\/\.github\/actions\/qa-media/);
+  assert.deepEqual(jobs.required.needs, ['source-logic', 'windows', 'cores', 'unit', 'browser']);
   assert.match(jobs.required.body, /if: \$\{\{ always\(\) \}\}/);
   const guard = /^          node --input-type=module <<'JS'\n([\s\S]*?)^          JS$/m.exec(jobs.required.body)?.[1];
   assert.ok(guard);
@@ -130,10 +136,14 @@ test('daily verification is bounded and full release verification is explicit', 
   assert.deepEqual(partitioned.map(row=>row.id).sort(),media.map(row=>row.id).sort(),'complete media coverage, not a daily subset');
   const profile = manifest.cases.filter(row => row.suites.includes('ci-pr-browser'));
   assert.deepEqual([...new Set(profile.flatMap(row=>row.engines))].sort(),['chromium','webkit']);
-  assert.ok(profile.every(row => row.required && row.fixtures.every(value => ['core', 'analysis-core'].includes(value))));
+  assert.ok(profile.every(row => row.required && row.fixtures.every(value => ['core', 'analysis-core', 'video'].includes(value))));
   assert.ok(profile.some(row => row.id === 'browser-playback-core-lifecycle-chromium'));
-  for (const engine of ['chromium', 'webkit']) for (const family of ['contracts', 'identity'])
-    assert.ok(profile.some(row => row.id === `browser-${family}-${engine}`), `${family}/${engine}`);
+  for (const engine of ['chromium', 'webkit']) {
+    const { selected } = selectCases({ suite: 'ci-pr-browser', engine, platform: 'darwin' }, manifest);
+    assert.equal(selected.find(row => row.id === 'presentation-browser')?.command.at(-1), engine);
+    for (const family of ['contracts', 'identity', 'viewport-interactions', 'timeline', 'annotation-rendering', 'library', 'uri-state'])
+      assert.ok(selected.some(row => row.id === `browser-${family}-${engine}`), `${family}/${engine}`);
+  }
   for (const row of manifest.cases.filter(row => row.suites.includes('ci-analysis-ui') || row.suites.includes('ci-identity-browser') || row.suites.includes('ci-identity-http')))
     assert.ok(profile.includes(row), `${row.id}: daily UI/identity coverage`);
   const fullJobs = workflowJobs(release);
@@ -711,7 +721,7 @@ test('daily and release sample consumers share one verified QA media artifact', 
   assert.match(mediaFixtures, /uses: \.\/\.github\/actions\/qa-media/);
   assert.doesNotMatch(mediaFixtures, /lfs: true|sync-samples/);
   for (const [name, consumers] of [
-    ['checks', ['unit']],
+    ['checks', ['unit', 'browser']],
     ['release-preview', ['analysis-browser', 'analysis-matrix', 'unit', 'playback', 'cache-browser', 'uncovered-regressions', 'hevc-browser',
       'native-release']],
   ]) {

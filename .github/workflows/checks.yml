@@ -32,6 +32,7 @@ jobs:
           FORMAT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: npm run format:check -- --base "$FORMAT_BASE"
       - run: npm run check:environments
+      - run: npx --no-install tsc --noEmit
       - run: node scripts/run-tests.mjs source
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -39,6 +40,33 @@ jobs:
           name: source-logic-reports
           path: .run/test-suites/source/
           if-no-files-found: error
+
+  windows:
+    name: Verify Windows Node and Bun storage and services
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.15.0'
+          cache: npm
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - run: npm ci
+      - run: node scripts/run-tests.mjs ci-native-node
+      - run: node scripts/run-tests.mjs ci-native-bun
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: windows-runtime-reports
+          include-hidden-files: true
+          path: |
+            .run/test-suites/ci-native-node/
+            .run/test-suites/ci-native-bun/
+          if-no-files-found: error
+          retention-days: 14
 
   qa-media:
     needs: source-logic
@@ -95,7 +123,7 @@ jobs:
 
   browser:
     name: Verify core browser flows (${{ matrix.engine }})
-    needs: cores
+    needs: [cores, qa-media]
     runs-on: macos-26
     timeout-minutes: 35
     strategy:
@@ -119,6 +147,7 @@ jobs:
         with:
           name: release-analysis-core
           path: public/vendor/voidplayer-analysis
+      - uses: ./.github/actions/qa-media
       - name: Prepare generated-media browser tools
         run: |
           if [ "$RUNNER_OS" = "macOS" ]; then
@@ -131,6 +160,7 @@ jobs:
       - uses: ./.github/actions/browser-display
       - run: node scripts/run-tests.mjs ci-pr-browser --engine ${{ matrix.engine }}
         env:
+          VOIDPLAYER_FUNCTIONAL_ONLY: '1'
           DEBUG: pw:browser
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -151,7 +181,7 @@ jobs:
   required:
     name: Required verification
     if: ${{ always() }}
-    needs: [source-logic, cores, unit, browser]
+    needs: [source-logic, windows, cores, unit, browser]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -161,7 +191,7 @@ jobs:
         run: |
           node --input-type=module <<'JS'
           const results = Object.entries(JSON.parse(process.env.RESULTS));
-          if (results.length !== 4 || results.some(([, job]) => job.result !== 'success')) {
+          if (results.length !== 5 || results.some(([, job]) => job.result !== 'success')) {
             console.error('Required verification incomplete:', results);
             process.exit(1);
           }
