@@ -2,13 +2,12 @@ import { requestError, cacheName, cacheDetail } from './diagnostics.ts';
 import { apiError } from '../services/api-error.ts';
 import { localizedText, localizedAttribute, type LocalizedValue } from '../ui/live-localization.ts';
 import { formatDate, t, th, msg } from '../i18n.ts';
-import type {CacheEntry,CacheKind} from '../../shared/service/caches.ts';
+import type { CacheEntry, CacheKind, CachePage } from '../../shared/service/caches.ts';
 import type {CacheOverview as Overview} from '../../shared/service/admin.ts';
 import { icon } from '../ui/icons.ts';
 import { frameIndexTools } from '../services/frame-index.ts';
 import { emptyState, storageBytes as bytes } from './presentation.ts';
 
-type Page = { entries: CacheEntry[]; nextOffset: number | null; count: number };
 const cacheKinds: CacheKind[] = ['frame-indexes', 'annotation-previews', 'media-thumbnails'];
 function kindLabel(kind: CacheKind) {
   if (kind === 'frame-indexes') return t(msg('admin.kindFrameIndexes', '帧索引'));
@@ -115,9 +114,9 @@ export function installCaches(signal: AbortSignal, notice: (text: LocalizedValue
     row.append(content, size, date, clear); return row;
   }
   function readEntries(type: CacheKind, query: string, offset = 0) {
-    return api<Page>(`/api/admin/caches/${type}?offset=${offset}&search=${encodeURIComponent(query)}`);
+    return api<CachePage>(`/api/admin/caches/${type}?offset=${offset}&search=${encodeURIComponent(query)}`);
   }
-  function renderEntries(page: Page, more = false) {
+  function renderEntries(page: CachePage, more = false) {
     next = page.nextOffset;
     const snapshot = JSON.stringify([kind, search, page]);
     if (!more && renderedList === snapshot) return;

@@ -1,5 +1,5 @@
 import type {CacheOverview} from '../shared/service/admin.ts';
-import type {CacheEntry} from '../shared/service/caches.ts';
+import type { CacheEntry, CachePage } from '../shared/service/caches.ts';
 export type {CacheKind,CacheEntry} from '../shared/service/caches.ts';
 import { stat, statfs } from 'node:fs/promises';
 import path from 'node:path';
@@ -34,7 +34,7 @@ export class CacheManager {
     } catch { /* Network and virtual filesystems may not expose disk capacity. */ }
     return { directory: this.directory, volume, types, bytes: types.reduce((sum, type) => sum + type.bytes, 0), count: types.reduce((sum, type) => sum + type.count, 0) };
   }
-  list(kind: string, offset = 0, search = '') {
+  list(kind: string, offset = 0, search = ''): CachePage {
     if (kind === 'frame-indexes') {
       const page = this.frames.list(offset, search);
       return { ...page, entries: page.entries.map(row => ({ id: String(row.id), version: String(row.version), name: String(row.name), detail: `${row.root} · ${row.kind} · ${row.frames} 帧`, detailData: {kind:'frames',root:String(row.root),format:String(row.kind),frames:Number(row.frames)}, bytes: Number(row.bytes), updatedAt: Number(row.createdAt) } satisfies CacheEntry)) };
@@ -43,14 +43,13 @@ export class CacheManager {
     if (kind === 'media-thumbnails') {
       if (!this.thumbnails) throw new AdminError(400, '媒体缩略图缓存不可用。');
       const page = this.thumbnails.list(offset, search);
-      type ThumbRow = { id: string; version: string; recipe: string; width: number; height: number; name: string; root: string; bytes: number; createdAt: number };
       return {
         ...page,
-        entries: (page.entries as unknown as ThumbRow[]).map(row => ({
+        entries: page.entries.map(row => ({
           id: String(row.id), version: String(row.version), scope: String(row.recipe),
-          name: String(row.name), detail: `${row.root} · ${row.width}×${row.height}`, detailData: {kind:'thumbnail',root:String(row.root),width:row.width,height:row.height},
+          name: String(row.name), detail: `${row.root} · ${row.width}×${row.height}`, detailData: {kind:'thumbnail',root:String(row.root),width:Number(row.width),height:Number(row.height)},
           bytes: Number(row.bytes), updatedAt: Number(row.createdAt),
-          previewUrl: `/api/media/${row.id}/thumbnail?v=${encodeURIComponent(row.version)}&recipe=${encodeURIComponent(row.recipe)}`,
+          previewUrl: `/api/media/${row.id}/thumbnail?v=${encodeURIComponent(String(row.version))}&recipe=${encodeURIComponent(String(row.recipe))}`,
         } satisfies CacheEntry)),
       };
     }

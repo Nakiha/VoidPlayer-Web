@@ -1,6 +1,4 @@
-import type {CacheEntry} from '../../shared/service/caches.ts';
-export type FrameIndexEntry = CacheEntry;
-export interface FrameIndexPage { entries: FrameIndexEntry[]; nextOffset: number | null; count: number; bytes: number; limitBytes: number; epoch: number; }
+import type { CachePage } from '../../shared/service/caches.ts';
 async function request<T>(path: string, method = 'GET', signal?: AbortSignal, body?: unknown): Promise<T> {
   const response = await fetch(path, { method, headers: method === 'GET' ? {} : { 'x-voidplayer-action': 'admin','content-type':'application/json' },
     body:body === undefined?undefined:JSON.stringify(body),
@@ -9,7 +7,7 @@ async function request<T>(path: string, method = 'GET', signal?: AbortSignal, bo
 }
 export function listFrameIndexes(offset = 0, search = '', signal?: AbortSignal) {
   if (!Number.isSafeInteger(offset) || offset < 0 || typeof search !== 'string' || search.length > 200) throw new Error('索引分页或搜索参数无效。');
-  return request<FrameIndexPage>(`/api/admin/caches/frame-indexes?offset=${offset}&search=${encodeURIComponent(search)}`, 'GET', signal);
+  return request<CachePage>(`/api/admin/caches/frame-indexes?offset=${offset}&search=${encodeURIComponent(search)}`, 'GET', signal);
 }
 export function clearFrameIndexes(scope: unknown, id?: unknown, version?: unknown, signal?: AbortSignal) {
   if (scope === 'all' && id === undefined && version === undefined) return request<{ removed: number }>('/api/admin/caches/frame-indexes', 'DELETE', signal,{all:true});
