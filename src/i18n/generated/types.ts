@@ -1188,6 +1188,7 @@ export interface Sources {
   "sources.accessExpired": "本地文件访问已过期，请重新选择 {name}";
   "sources.addToViewName": "添加到视图：{name}";
   "sources.alreadyInViewName": "已在视图中：{name}";
+  "sources.annotationCount": "{count, plural, other {# 条标注}}";
   "sources.currentIdentityPrefix": "当前身份 · ";
   "sources.emptyDirectory": "当前目录没有片源";
   "sources.guest": "访客";
@@ -2549,6 +2550,7 @@ export interface MessageParameters {
   "sources.accessExpired": { "name": string | number };
   "sources.addToViewName": { "name": string | number };
   "sources.alreadyInViewName": { "name": string | number };
+  "sources.annotationCount": { "count": number };
   "sources.currentIdentityPrefix": {  };
   "sources.emptyDirectory": {  };
   "sources.guest": {  };

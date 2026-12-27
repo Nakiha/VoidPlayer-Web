@@ -78,6 +78,14 @@ test('ordinary HTTP discovers, attributes and commits annotations without fronte
     const entry = (await (await fetch(base + '/api/library/browse?recursive=1')).json()).entries[0];
     const target = await annotationTarget({source:{id:entry.id,url:`${base}/api/media/${entry.id}/content?v=${entry.version}`}} as never,base);
     const endpoint = base + '/api/annotations/media/' + target;
+    const source = entry.id + '.' + entry.version, other = entry.id + '.' + '0'.repeat(24);
+    const counts = base + '/api/annotations/counts?source=' + source + '&source=' + other;
+    const empty = await fetch(counts);
+    assert.equal(empty.status, 200);
+    assert.deepEqual(await empty.json(), { counts: { [source]: 0, [other]: 0 } });
+    for (const suffix of ['', '?source=bad', '?source=' + source + '&extra=y', '?' + ('source=' + source + '&').repeat(101)]) {
+      assert.equal((await fetch(base + '/api/annotations/counts' + suffix)).status, 400);
+    }
     const noIdentity = await fetch(endpoint, { method: 'POST', headers: writeHeaders, body: '{}' });
     assert.equal(noIdentity.status, 409); assert.equal((await noIdentity.json()).code, 'identity-required');
     const identity = await fetch(base + '/api/identity', { method: 'POST', headers: { ...writeHeaders, 'x-voidplayer-action': 'identity' }, body: JSON.stringify({ name: 'HTTP reviewer' }) });
@@ -106,7 +114,7 @@ test('ordinary HTTP discovers, attributes and commits annotations without fronte
     const entries = Array.from(table.matchAll(/^\| ([A-Z/]+) \| `([^`]+)`/gm), row => [row[1], row[2]]);
     assert.deepEqual(Object.fromEntries(entries.map(([methods, route]) => [route, methods])), {
       '/api/users': 'GET', '/api/identity': 'POST', '/api/uri/encode': 'POST', '/api/uri/decode': 'GET',
-      '/api/annotations/media': 'GET', '/api/annotations/media/TARGET': 'GET/POST', '/api/annotations/media/TARGET/ANNOTATION': 'GET',
+      '/api/annotations/counts': 'GET', '/api/annotations/media': 'GET', '/api/annotations/media/TARGET': 'GET/POST', '/api/annotations/media/TARGET/ANNOTATION': 'GET',
       '/api/annotations/media/TARGET/ANNOTATION/preview': 'GET/PUT', '/api/annotations/media/TARGET/previews': 'DELETE',
       '/api/annotations/events/TARGET': 'GET',
     });
@@ -118,6 +126,10 @@ test('ordinary HTTP discovers, attributes and commits annotations without fronte
     assert.equal(record.revision, 1); assert.equal(record.document.mark.author.id, actor.id);
     assert.deepEqual(await (await submit(operation)).json(), record, 'lost acknowledgement retry is idempotent');
     assert.equal((await fetch(endpoint + '/events')).status, 200, 'existing annotation IDs are not shadowed by the event route');
+    const active = await fetch(counts, { headers: { 'if-none-match': empty.headers.get('etag')! } });
+    assert.equal(active.status, 200);
+    assert.deepEqual(await active.json(), { counts: { [source]: 1, [other]: 0 } });
+    assert.equal((await fetch(counts, { headers: { 'if-none-match': active.headers.get('etag')! } })).status, 304);
     const changed = { ...operation, document: { ...operation.document!, mark: { ...operation.document!.mark, text: 'other content' } } };
     assert.equal((await (await submit(changed)).json()).code, 'operation-id-reused');
     assert.equal((await (await submit({ ...changed, operationId: 'stale' })).json()).code, 'annotation-revision-conflict');
@@ -136,6 +148,10 @@ test('ordinary HTTP discovers, attributes and commits annotations without fronte
     assert.deepEqual((await (await fetch(base + '/api/uri/decode?s=' + shared.token)).json()).state, uriState);
     assert.deepEqual(await (await submit(operation)).json(), record);
     assert.equal((await (await fetch(base + '/api/annotations/events/' + target + '?after=0')).json()).events.length, 1);
+    for (const [action, revision, count] of [['delete', 1, 0], ['restore', 2, 1]] as const) {
+      assert.equal((await submit({ operationId: 'http-' + action, id: 'events', revision, action })).status, 200);
+      assert.deepEqual(await (await fetch(counts)).json(), { counts: { [source]: count, [other]: 0 } });
+    }
   } finally { await service.close(); await rm(dir, { recursive: true, force: true }); }
 });
 

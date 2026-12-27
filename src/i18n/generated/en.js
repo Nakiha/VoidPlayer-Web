@@ -1190,6 +1190,7 @@ export default {
   "sources.accessExpired": (d) => "Local file access expired. Pick " + d.name + " again",
   "sources.addToViewName": (d) => "Add to view: " + d.name,
   "sources.alreadyInViewName": (d) => "Already in view: " + d.name,
+  "sources.annotationCount": (d) => plural(d.count, 0, en, { one: number("en", d.count, 0) + " annotation", other: number("en", d.count, 0) + " annotations" }),
   "sources.currentIdentityPrefix": () => "Current identity · ",
   "sources.emptyDirectory": () => "No sources in this folder",
   "sources.guest": () => "Guest",

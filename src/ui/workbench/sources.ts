@@ -2,6 +2,7 @@ import { selectVideoInputs } from '../video-input.ts';
 import { localOnly } from '../../services/build-profile.ts';
 import { installLocalSourceBrowser } from '../local-source-browser.ts';
 import { createLibraryFileRow, installLibraryListing, installLibraryViews, storageText, patchLibraryRow, preserveLibraryThumbnail } from '../library-view.ts';
+import { installLibraryAnnotationCounts } from '../library-annotation-counts.ts';
 import { installLibraryThumbnails } from '../library-thumbnails.ts';
 import { loadStageLabel } from '../media-progress.ts';
 import type { MediaLoadStage } from '../media-progress.ts';
@@ -107,6 +108,7 @@ export function createSourcesPane(shared: WorkbenchShared) {
   const thumbnails = installLibraryThumbnails(['source-list','local-list','start-library-list'].map(id => $(id)), lifecyle.signal);
   const attachThumb = thumbnails.attach;
   if (!localOnly && views) {
+    installLibraryAnnotationCounts([$('source-list'), $('start-library-list')], lifecyle.signal);
     columns = installLibraryColumns($('source-list'),views.columnsHost,lifecyle.signal,{
       fileRow:(item,home) => sourceRow(item,false,home),navigate:libraryBrowser.navigate,registerMount:fileMenu.registerMount,more:remoteBrowser!.more,
       manageLink:remoteBrowser!.manageLink,fingerprint:sourceFingerprint,localizeRow:(row,item,home) => patchLibraryRow(row,sourceRow(item,true,home)),

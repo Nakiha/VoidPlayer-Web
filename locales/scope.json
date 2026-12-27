@@ -95,6 +95,7 @@
     "src/ui/identity-settings.ts",
     "src/ui/index-progress.ts",
     "src/ui/language.ts",
+    "src/ui/library-annotation-counts.ts",
     "src/ui/library-browser.ts",
     "src/ui/library-column-layout.ts",
     "src/ui/library-columns.ts",

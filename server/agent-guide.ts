@@ -162,6 +162,8 @@ states are rejected.
 
 const annotations = `# Headless annotations and operation events
 
+GET /api/annotations/counts?source=ID.VERSION returns active counts keyed by
+same-service ID.VERSION. Repeat source for up to 100 entries per request.
 GET /api/annotations/media lists media-version targets, never workspaces.
 TARGET = "media-" + hex(SHA-256(UTF8(JSON.stringify([namespace, assetId, version])))).
 namespace is empty for this service's sources, or the external library's Origin.

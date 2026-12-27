@@ -1190,6 +1190,7 @@ export default {
   "sources.accessExpired": (d) => "本地文件访问已过期，请重新选择 " + d.name,
   "sources.addToViewName": (d) => "添加到视图：" + d.name,
   "sources.alreadyInViewName": (d) => "已在视图中：" + d.name,
+  "sources.annotationCount": (d) => plural(d.count, 0, zh, { other: number("zh", d.count, 0) + " 条标注" }),
   "sources.currentIdentityPrefix": () => "当前身份 · ",
   "sources.emptyDirectory": () => "当前目录没有片源",
   "sources.guest": () => "访客",

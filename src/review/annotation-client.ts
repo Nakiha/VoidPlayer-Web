@@ -12,7 +12,11 @@ export class AnnotationClient {
   }
   spaces(){return this.request<{id:string;name:string;source?:{id:string;version:string;url:string}}[]>('/api/annotations/media');}
   changes(space:string,after=0){return this.request<AnnotationPage>(`/api/annotations/media/${space}?after=${after}`);}
-  mutate(space:string,operation:AnnotationOperation,actor?:string){return this.request<AnnotationRecord>(`/api/annotations/media/${space}`,'POST',parseAnnotationOperation(operation),actor);}
+  async mutate(space: string, operation: AnnotationOperation, actor?: string) {
+    const record = await this.request<AnnotationRecord>(`/api/annotations/media/${space}`, 'POST', parseAnnotationOperation(operation), actor);
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('voidplayer:annotation-committed'));
+    return record;
+  }
   events(space:string,after?:number){return this.request<AnnotationEventPage>(`/api/annotations/events/${space}${after===undefined?'':`?after=${after}`}`);}
   read(space:string,id:string){return this.request<AnnotationRecord>(`/api/annotations/media/${space}/${id}`);}
 }

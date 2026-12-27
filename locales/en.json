@@ -4829,6 +4829,10 @@
     "source": "已在视图中：{name}",
     "translation": "Already in view: {name}"
   },
+  "sources.annotationCount": {
+    "source": "{count, plural, other {# 条标注}}",
+    "translation": "{count, plural, one {# annotation} other {# annotations}}"
+  },
   "sources.currentIdentityPrefix": {
     "source": "当前身份 · ",
     "translation": "Current identity · "

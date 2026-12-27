@@ -73,6 +73,7 @@ Content-Type: application/json
 | POST | `/api/identity` | 显式创建、选择、改名用户或选择访客；Action 为 `identity` |
 | POST | `/api/uri/encode` | 接收 `{state}`，生成自包含分享链接；Action 为 `uri` |
 | GET | `/api/uri/decode` | 用 `s=TOKEN` 还原观看状态 |
+| GET | `/api/annotations/counts` | 批量统计本服务指定片源版本的有效标注。重复参数 `source=ID.VERSION`，每次 1–100 项，返回 `{counts:{"ID.VERSION":数量}}`，未标注返回 0，支持私有 ETag |
 | GET | `/api/annotations/media` | 列出标注目标 |
 | GET/POST | `/api/annotations/media/TARGET` | GET 查询最新状态、增量或列表；POST 提交持久标注操作 |
 | GET | `/api/annotations/media/TARGET/ANNOTATION` | 读取单条标注 |

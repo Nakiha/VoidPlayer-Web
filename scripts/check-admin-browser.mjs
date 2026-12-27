@@ -133,6 +133,14 @@ try {
   await goLibrary('library:local/z-branch/leaf');
   await active.locator('.library-column[data-directory="z-branch/leaf"] .source-file').waitFor();
   await active.locator('.library-column[data-root=local][data-directory=""] .library-column-path').waitFor();
+  const count = active.locator('.library-column[data-directory="z-branch/leaf"] .source-annotation-count');
+  await count.scrollIntoViewIfNeeded();
+  await count.waitFor({ state: 'visible' });
+  assert.equal(await count.textContent(), '0');
+  assert.ok(await count.evaluate(node => {
+    const box = node.getBoundingClientRect(), size = node.previousElementSibling.getBoundingClientRect();
+    return box.left >= size.right && box.right <= node.closest('.source-info').getBoundingClientRect().right + 1;
+  }), 'annotation total fits next to the file size in a detailed column');
   assert.ok(offsets.includes(60),'a direct deep link loads the selected ancestor beyond its first directory page');
   assert.equal(await active.locator('.library-column').count(),4,'root and each directory remain visible as separate columns');
   assert.equal(await active.locator('.library-column-path').count(),3);
@@ -314,6 +322,12 @@ try {
   await managed.setViewportSize({width:390,height:820});
   await active.locator('.library-column').last().scrollIntoViewIfNeeded();
   assert.equal(await managed.evaluate(() => document.documentElement.scrollWidth<=innerWidth),true,'columns scroll within the card at narrow widths');
+  const narrowCount = active.locator('.library-column').last().locator('.source-annotation-count[data-count="0"]');
+  await narrowCount.waitFor({ state: 'visible' });
+  assert.ok(await narrowCount.evaluate(node => {
+    const box = node.getBoundingClientRect();
+    return box.width > 12 && box.right <= innerWidth && box.left > node.previousElementSibling.getBoundingClientRect().right;
+  }), 'the zero count stays readable at mobile width');
   await managed.locator('.admin-library-card').screenshot({path:browserArtifact(`voidplayer-admin-columns-narrow-${browserName}.png`)});
   await managed.setViewportSize({width:1200,height:820});
   await goLibrary('library:local');

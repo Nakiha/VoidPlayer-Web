@@ -1,3 +1,4 @@
+import { annotationTargetInput } from '../shared/review/annotation-target.ts';
 import { referenceVersion } from '../shared/media/io/media-reference.ts';
 import { mkdirSync } from 'node:fs';
 import { deflateSync, inflateSync } from 'node:zlib';
@@ -71,6 +72,20 @@ export class AnnotationStore {
       CREATE TABLE IF NOT EXISTS annotation_event_floor(id INTEGER PRIMARY KEY,sequence INTEGER NOT NULL);
       INSERT OR IGNORE INTO annotation_event_floor SELECT 1,sequence FROM annotation_clock WHERE id=1;
       PRAGMA user_version=6;`);
+  }
+  /** One covering-index query for the visible, same-service source versions.
+   * Neither tombstones nor a comparison reference to another primary count. */
+  activeCounts(sources: string[]) {
+    const targets = [...new Set(sources)].map(source => {
+      const [id, version] = source.split('.');
+      const space = 'media-' + createHash('sha256').update(annotationTargetInput(id, version)).digest('hex');
+      return { source, space };
+    });
+    if (!targets.length) return {};
+    const rows = this.db.prepare('SELECT space,count(*) AS total FROM annotations WHERE deleted=0 AND space IN ('
+      + targets.map(() => '?').join(',') + ') GROUP BY space').all(...targets.map(entry => entry.space));
+    const counts = new Map(rows.map(row => [String(row.space), Number(row.total)]));
+    return Object.fromEntries(targets.map(({ source, space }) => [source, counts.get(space) ?? 0]));
   }
   spaces() {
     const rows = this.db.prepare("SELECT id,name,(SELECT document FROM annotations WHERE space=spaces.id ORDER BY sequence DESC LIMIT 1) AS document FROM spaces WHERE id GLOB 'media-*' ORDER BY created_at,id").all();

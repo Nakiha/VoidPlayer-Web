@@ -42,7 +42,7 @@ export function agentManifest(input: { capabilities: ServiceCapabilities; librar
     capabilities,
     writes: { identity: '/api/identity', identityIsAuthentication: false, originRequired: true,
       actionHeader: 'X-VoidPlayer-Action', cookieRequired: true, completion: 'server-commit', guiAcknowledgementRequired: false },
-    annotations: { version: 1, targets: '/api/annotations/media',
+    annotations: { version: 1, targets: '/api/annotations/media', counts: '/api/annotations/counts',
       events: '/api/annotations/events/{space}?after={cursor}',
       identity: ['media-version-target', 'id'], concurrency: 'expected-revision', idempotency: 'operationId',
       frameTimeUnit: 'integer-microseconds', target: 'document.media + mark.mediaId + mark.frame',

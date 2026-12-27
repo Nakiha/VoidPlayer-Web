@@ -153,8 +153,27 @@ await withBrowserFixture({ caseName: 'uri-state', engine, pageOptions: { viewpor
   await localRow.evaluate(row => { window.localRow = row; });
   if (await density.getAttribute('data-compact') === 'true') await density.click();
   assert.ok(await localRow.evaluate(row => row.getBoundingClientRect().height >= 48));
+  const countRow = entry => page.locator(`#source-list [data-annotation-source="${entry.id}.${entry.version}"]`).first();
+  const expectCount = async (entry, count) => {
+    const row = countRow(entry);
+    await row.scrollIntoViewIfNeeded();
+    await page.waitForFunction(({ key, count }) => {
+      const item = document.querySelector(`#source-list [data-annotation-source="${key}"]`);
+      return item?.dataset.count === String(count) && item.textContent.trim() === String(count);
+    }, { key: entry.id + '.' + entry.version, count });
+    assert.ok(await row.isVisible());
+    assert.equal(await row.getAttribute('data-tooltip'), count + ' 条标注');
+  };
+  assert.equal(await localRow.locator('.source-annotation-count').count(), 0);
+  await expectCount(a, 1);
+  await expectCount(b, 0);
+  assert.ok(requests.some(url => new URL(url).pathname === '/api/annotations/counts'
+    && new URL(url).searchParams.getAll('source').length > 1), 'visible source versions share one request');
+  await call(page, 'add_review_mark', { slot: 'B', text: '详细列表数量刷新' });
+  await expectCount(b, 1);
   await density.click();
   assert.equal(await localRow.evaluate(row => row.getBoundingClientRect().height), 28);
+  assert.ok(await countRow(b).isHidden(), 'compact rows hide counts even while the video is loaded');
   assert.equal(await localRow.evaluate(row => row === window.localRow), true, 'density retains local rows and thumbnails');
   const splitter = page.locator('#local-sources-resize'), beforeHeight = (await page.locator('#local-sources').boundingBox()).height;
   const box = await splitter.boundingBox();

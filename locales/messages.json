@@ -5103,6 +5103,12 @@
       "name": "string | number"
     }
   },
+  "sources.annotationCount": {
+    "source": "{count, plural, other {# 条标注}}",
+    "params": {
+      "count": "number"
+    }
+  },
   "sources.currentIdentityPrefix": {
     "source": "当前身份 · ",
     "params": {}

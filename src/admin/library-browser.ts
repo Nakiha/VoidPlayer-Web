@@ -2,6 +2,7 @@ import { onLanguageChange, t, msg } from '../i18n.ts';
 import { installLibraryColumns } from '../ui/library-columns.ts';
 import { installLibraryBrowser } from '../ui/library-browser.ts';
 import { createLibraryFileRow, installLibraryListing, installLibraryViews, librarySurfaceShell, patchLibraryRow } from '../ui/library-view.ts';
+import { installLibraryAnnotationCounts } from '../ui/library-annotation-counts.ts';
 import { installLibraryThumbnails } from '../ui/library-thumbnails.ts';
 import { installLibraryFileMenu } from '../ui/library-file-menu.ts';
 import { libraryFileLink } from '../ui/library-link.ts';
@@ -29,6 +30,7 @@ export function installAdminLibraryBrowser(signal: AbortSignal, notify: (message
   };
   const menu = installLibraryFileMenu(list, act, notify, signal);
   const thumbnails = installLibraryThumbnails([list], signal);
+  installLibraryAnnotationCounts([list], signal);
   const browser = installLibraryBrowser({list,tools:find('source-tools'),foot,visible:() => active,view:views.button,
     nearEnd:() => views.mode()==='columns' ? !!columns?.nearEnd() : list.scrollHeight-list.scrollTop-list.clientHeight<180}, page => {
     render();

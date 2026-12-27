@@ -46,6 +46,10 @@
 .source-meta-columns > * { height: 18px; line-height: 18px; }
 .source-meta-size { flex: 0 0 7em; display: flex; align-items: center; justify-content: space-between; gap: 4px; }
 .source-size-value { flex: none; }
+.source-annotation-count { display: inline-flex; align-items: center; flex: none; gap: 3px; }
+.source-annotation-count .icon { width: 13px; height: 13px; }
+.source-annotation-count:not([data-count]) { visibility: hidden; }
+[data-library-density=compact] .source-annotation-count { display: none; }
 .source-meta-origin { flex: 1 0 3em; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .source-meta-time { flex: none; margin-left: auto; text-align: right; }
 /* Recent rows keep size and time on one line. The source uses the space between them. */

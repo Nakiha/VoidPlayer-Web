@@ -8,7 +8,7 @@ import { readRequestBody } from '../request-body.ts';
 import { requestAuthority } from '../http.ts';
 import { encodeUriState, decodeUriState } from '../uri-state.ts';
 import { parseAnnotationDocument } from '../../shared/review/annotation-record.ts';
-import { annotationDocumentTarget } from '../../shared/review/annotation-target.ts';
+import { ANNOTATION_COUNT_LIMIT, annotationDocumentTarget } from '../../shared/review/annotation-target.ts';
 import { AdminError, adminWriteAllowed, readAdminJson } from '../admin.ts';
 import type { AdminController } from '../admin.ts';
 import { ANNOTATION_BYTES } from '../annotations.ts';
@@ -71,13 +71,27 @@ export async function handleStateRoutes(ctx: RouteContext, req: IncomingMessage,
     } catch (error) { logStateFailure(ctx, req, url, error); if (!res.headersSent && !res.destroyed) sendJson(res, error instanceof AdminError ? error.status : 500, agentErrorBody(error, ctx.requestId)); }
     return true;
   }
-  if (url.pathname === '/api/annotations/media' || url.pathname.startsWith('/api/annotations/media/') || url.pathname.startsWith('/api/annotations/events/')) {
+  if (url.pathname === '/api/annotations/counts' || url.pathname === '/api/annotations/media' || url.pathname.startsWith('/api/annotations/media/') || url.pathname.startsWith('/api/annotations/events/')) {
+    if (url.pathname === '/api/annotations/counts' && req.method !== 'GET') {
+      res.setHeader('allow', 'GET');
+      agentFailure(405, 'method-not-allowed', '仅支持查询标注数量。');
+      return true;
+    }
     if (!options.admin) { agentFailure(503, 'storage-unavailable', '当前服务未提供标注存储。'); return true; }
     if (req.method !== 'GET' && !adminWriteAllowed(req, 'annotation')) { agentFailure(403, 'origin-required', '保存标注需要匹配的 Origin 与 X-VoidPlayer-Action: annotation。'); return true; }
     if (!ctx.actor && req.method !== 'GET') { agentFailure(409, 'identity-required', '请先选择用户或以访客继续。'); return true; }
     if (req.headers['x-voidplayer-actor'] && req.headers['x-voidplayer-actor'] !== ctx.actor?.id) { agentFailure(409, 'actor-changed', '用户已切换，草稿未提交。'); return true; }
     const store = options.admin.annotations;
     try {
+      if (url.pathname === '/api/annotations/counts') {
+        const sources = url.searchParams.getAll('source');
+        if (!sources.length || sources.length > ANNOTATION_COUNT_LIMIT || [...url.searchParams.keys()].some(key => key !== 'source')
+          || sources.some(key => !/^[0-9a-f]{24}\.[0-9a-f]{24}$/.test(key))) {
+          throw new AdminError(400, '请提供有效的片源编号和版本。', 'invalid-annotation-sources');
+        }
+        sendSnapshot(req, res, { counts: store.activeCounts(sources) }, ctx.actor?.id);
+        return true;
+      }
       const events = /^\/api\/annotations\/events\/([a-zA-Z0-9_-]{1,200})$/.exec(url.pathname);
       if (events && req.method === 'GET') {
         if (!/^media-[0-9a-f]{64}$/.test(events[1])) throw new AdminError(400, '标注目标必须是片源版本。');

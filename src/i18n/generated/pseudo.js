@@ -1190,6 +1190,7 @@ export default {
   "sources.accessExpired": (d) => "［L~o~c~a~l~ f~i~l~e~ a~c~c~e~s~s~ e~x~p~i~r~e~d~. P~i~c~k~ " + d.name + " a~g~a~i~n~ ········］",
   "sources.addToViewName": (d) => "［A~d~d~ t~o~ v~i~e~w~: " + d.name + " ········］",
   "sources.alreadyInViewName": (d) => "［A~l~r~e~a~d~y~ i~n~ v~i~e~w~: " + d.name + " ········］",
+  "sources.annotationCount": (d) => "［" + plural(d.count, 0, en, { one: number("en", d.count, 0) + " a~n~n~o~t~a~t~i~o~n~", other: number("en", d.count, 0) + " a~n~n~o~t~a~t~i~o~n~s~" }) + " ········］",
   "sources.currentIdentityPrefix": () => "［C~u~r~r~e~n~t~ i~d~e~n~t~i~t~y~ ·  ········］",
   "sources.emptyDirectory": () => "［N~o~ s~o~u~r~c~e~s~ i~n~ t~h~i~s~ f~o~l~d~e~r~ ········］",
   "sources.guest": () => "［G~u~e~s~t~ ········］",

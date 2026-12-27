@@ -109,6 +109,13 @@ export function createLibraryFileRow(item: SourceItem, state: LibraryFileView) {
     if (state.home) status.append(badges); else size.append(badges);
   }
   size.prepend(text('span', sizeText(item.size), 'source-size-value'));
+  if (!localOnly && item.library?.version && item.library.state !== 'pending') {
+    const count = text('span', '', 'source-annotation-count');
+    count.dataset.annotationSource = item.library.id + '.' + item.library.version;
+    count.innerHTML = icon('note');
+    count.append(text('span', ''));
+    size.querySelector('.source-size-value')!.after(count);
+  }
   status.prepend(size);
   if (originText.textContent) size.after(originText);
   const time = openedTime(item.openedAt, state.home);

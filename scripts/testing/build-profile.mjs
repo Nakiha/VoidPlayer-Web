@@ -8,7 +8,7 @@ const fullOnly = new Set([
   'media/indexing/mp4-playback-client', 'media/indexing/js-packet-index-client', 'media/indexing/flv-index-client',
   'services/identity', 'services/library', 'services/library-files', 'services/connection', 'services/frame-index',
   'analysis/bitstream/remote-client', 'review/annotation-client', 'agent/page-bridge', 'ui/identity-settings', 'ui/identity-onboarding', 'ui/connection-guide',
-  'ui/library-file-menu', 'ui/source-actions', 'ui/library-browser', 'ui/library-columns', 'ui/enhancement',
+  'ui/library-file-menu', 'ui/source-actions', 'ui/library-browser', 'ui/library-annotation-counts', 'ui/library-columns', 'ui/enhancement',
 ].map(name => 'src/' + name + '.ts'));
 
 // Inline the profile binding before the bundler discovers dynamic imports.
