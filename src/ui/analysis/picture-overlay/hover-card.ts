@@ -169,9 +169,10 @@ export function installBlockHoverCard(viewport: HTMLElement, signal: AbortSignal
   signal.addEventListener('abort', () => { observer.disconnect(); card.remove(); }, { once: true });
 
   const details = new Map<Slot, ReturnType<typeof createTrackDetails>>();
+  function hide() { if (!card.hidden) card.hidden = true; }
   function show(tracks: readonly BlockHoverTrack[], clientX: number, clientY: number, bounds: DOMRect) {
-    card.hidden = tracks.length === 0;
-    if (card.hidden) return;
+    if (!tracks.length) return hide();
+    if (card.hidden) card.hidden = false;
     const children = tracks.map(track => {
       let row = details.get(track.slot);
       if (!row) {
@@ -189,5 +190,5 @@ export function installBlockHoverCard(viewport: HTMLElement, signal: AbortSignal
     position();
   }
 
-  return { show, localize() { for (const row of details.values()) row.localize(); }, hide() { card.hidden = true; } };
+  return { show, localize() { for (const row of details.values()) row.localize(); }, hide };
 }

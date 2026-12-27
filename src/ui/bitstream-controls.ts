@@ -736,14 +736,20 @@ export function installBitstreamControls(session: ReviewSession, canvases: Recor
     if (!hoverPointer || life.signal.aborted) return;
     const {slot, x: clientX, y: clientY} = hoverPointer;
     const entry = entries.get(slot);
+    const hoveredFrame = entry?.enabled && entry.overlay && drawingLayers.get(slot)!.hasAttribute('hidden') ? cached(slot) : null;
+    if (!hoveredFrame) {
+      for (const target of entries.values()) target.overlay?.setHoveredBlock(null);
+      hoverCard.hide();
+      return;
+    }
     const stage = stages.get(slot)!.getBoundingClientRect(), bounds = viewport.getBoundingClientRect();
-    const hit = entry?.enabled && stage.width > 0 && stage.height > 0 && drawingLayers.get(slot)!.hasAttribute('hidden') ?
-      entry.overlay?.hitWithDisplacement(clientX - stage.left, clientY - stage.top) : null;
+    const hit = stage.width > 0 && stage.height > 0 ?
+      entry?.overlay?.hitWithDisplacement(clientX - stage.left, clientY - stage.top) : null;
     const tracks: BlockHoverTrack[] = [];
     for (const track of lastState.tracks) {
       const target = entries.get(track.slot);
       const point = hit && target?.enabled && track.visible ? track.slot === slot ? hit : target.overlay?.hitDisplacement(hit.displacement) : null;
-      const frame = point ? cached(track.slot) : null;
+      const frame = point ? track.slot === slot ? hoveredFrame : cached(track.slot) : null;
       const predOpts = point && target ? predictionOptionsFor(target, frame) : null;
       const highlightRect = point ? (activePredictionRect(point.coded, predOpts) ?? point.block) : null;
       target?.overlay?.setHoveredBlock(boundaries ? highlightRect : null);
@@ -791,12 +797,14 @@ export function installBitstreamControls(session: ReviewSession, canvases: Recor
     const entry = entries.get(slot);
     if (!entry) return;
     entry.message = undefined;
-    // Invalidate the multi-track card at commit. Keep the pointer for the
-    // next animation frame, after the overlays have adopted the new picture.
+    // During playback every slot may commit before the next paint. Keep a
+    // measured card mounted and refresh all its rows once for that paint.
+    if (lastState.playing) {
+      if (entry.enabled) scheduleHover();
+      return;
+    }
+    // A paused step must invalidate the previous picture synchronously.
     if (entry.enabled && hoverPointer) hoverCard.hide();
-    // The overlay renderer observes each presentation itself. The toolbar
-    // follows ordinary state updates while playing; hovering still tracks AUs.
-    if (lastState.playing) { scheduleHover(); return; }
     render();
   });
   function inspectQuality(slot: Slot, options?: { filterDegraded?: boolean }) {

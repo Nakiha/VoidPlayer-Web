@@ -39,9 +39,12 @@ export function chartAnchor(host: HTMLElement) {
     overlay.setAttribute('viewBox', [left, 0, right - left, bottom + 5].join(' '));
     for (const p of points) if (p.picture) positions.set(p.picture.picture.au, p);
     if (!reference) {
+      node.removeAttribute('r');
+      for (const path of lines) path.removeAttribute('d');
       line.setAttribute('stroke', options.text);
       return;
     }
+    line.removeAttribute('d');
     for (const [au, from] of positions) {
       for (const { au: target, list } of from.picture!.references?.edges ?? []) {
         const edge = { from, to: positions.get(target), list };

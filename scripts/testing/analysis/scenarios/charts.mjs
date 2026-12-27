@@ -173,6 +173,13 @@ const { page, artifact, phase, checkpoint, limitsDir, requests, rows, call, stab
         assert.deepEqual(await viewport(), shared, 'NALU size, types and references share the zoomed and panned viewport');
         assert.equal(await page.locator('.bitstream-diagram-navigation output').innerText(), rangeLabel);
         assert.equal(await chart.getAttribute('data-aggregated'), 'false');
+        const staleGeometry = await chart.evaluate((canvas, mode) => {
+          const marker = canvas.parentElement.querySelector('.analysis-chart-anchor');
+          const [cursor, ...arrows] = marker.querySelectorAll('path');
+          if (mode === 'references') return !!cursor.getAttribute('d');
+          return arrows.some(path => !!path.getAttribute('d')) || +marker.querySelector('circle').getAttribute('r') > 0;
+        }, diagram);
+        assert.equal(staleGeometry, false, 'changing chart mode removes inactive cursor or arrow geometry');
         if (diagram === 'references') {
           assert.equal(await page.locator('.bitstream-layer-badge:visible').innerText(), '推断层级');
           assert.equal(await chart.getAttribute('data-layer-source'), 'inferred');

@@ -269,7 +269,10 @@ export function createAnalysisOverlay(
     return geometry ? { x: geometry.width / 2 + geometry.offsetX, y: geometry.height / 2 + geometry.offsetY } : null;
   }
   function setHoveredBlock(block: Pick<AnalysisBlock, 'x' | 'y' | 'width' | 'height'> | null) {
-    if (!block || !boundaries || canvas.hidden || !token || !geometry) { hover.hidden = true; return; }
+    if (!block || !boundaries || canvas.hidden || !token || !geometry) {
+      if (!hover.hidden) hover.hidden = true;
+      return;
+    }
     const rect = presentationRect(geometry);
     const a = codedToViewport(block.x, block.y, token, geometry);
     const b = codedToViewport(block.x + block.width, block.y + block.height, token, geometry);

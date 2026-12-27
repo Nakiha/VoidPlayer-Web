@@ -327,6 +327,22 @@ const { page, artifact, phase, engine, matrixRows, checkpointOnly, playbackProfi
             await analyze();
             await overlay.waitFor({ state: "visible" });
             await setMode("qp");
+            const hoverWatch = await tooltip.evaluateHandle(card => {
+              const stage = document.getElementById('stage-A'), rect = stage.getBoundingClientRect();
+              const overlay = document.getElementById('bitstream-overlay-A');
+              stage.dispatchEvent(new PointerEvent('pointermove', {
+                clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2, bubbles: true,
+              }));
+              const stats = { hides: 0, updates: 0 };
+              const observer = new MutationObserver(records => {
+                if (overlay.hidden || !window.voidPlayer.getState().playing) return;
+                if (card.hidden) stats.hides++;
+                if (records.some(record => record.type === 'childList')) stats.updates++;
+              });
+              observer.observe(card, { attributes: true, attributeFilter: ['hidden'], childList: true, subtree: true });
+              return () => { observer.disconnect(); return stats; };
+            });
+            await tooltip.waitFor({ state: 'visible' });
             const beforeSustained = await page.evaluate(() => ({...document.getElementById('bitstream-overlay-A').analysisMetrics}));
             let playingWallMs = 0;
             for (let i = 0; i < 20; i++) {
@@ -334,6 +350,10 @@ const { page, artifact, phase, engine, matrixRows, checkpointOnly, playbackProfi
               const proof = await verifyPlaybackPresentation(page, { minPlayingMs:60 }, {engine,caseName:'sustained-cache',targetPtsUs:0});
               playingWallMs += proof.playingMs;
             }
+            const hoverStats = await hoverWatch.evaluate(stop => stop());
+            await hoverWatch.dispose();
+            assert.ok(hoverStats.updates > 0, 'a stationary pointer follows cached playing pictures');
+            assert.equal(hoverStats.hides, 0, 'committing a cached playing picture never hides the card before the next animation frame');
             const afterSustained = await page.evaluate(() => ({...document.getElementById('bitstream-overlay-A').analysisMetrics}));
             const sustained = { playingWallMs,
               presentations:afterSustained.presentations-beforeSustained.presentations,

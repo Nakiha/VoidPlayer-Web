@@ -1,3 +1,4 @@
+import { chartAnchor } from '../../src/ui/analysis/chart-anchor.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { computeLayout, desiredHeight, drawAnalysis, drawTimeAxis, xOf } from '../../src/ui/analysis/canvas.ts';
@@ -158,4 +159,42 @@ test('纵轴上限在上、零在下，大小单位为 KiB', () => {
   assert.ok(zeroLabel, '零刻度缺失');
   assert.ok(maxLabel!.y < zeroLabel!.y, `上限 y=${maxLabel!.y} 应在零 y=${zeroLabel!.y} 之上`);
   assert.ok(maxLabel!.y < 30, `上限应靠近顶部，y=${maxLabel!.y}`);
+});
+
+test('reusing one chart marker across plot types clears geometry from the previous mode', t => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'document', previous);
+    else Reflect.deleteProperty(globalThis, 'document');
+  });
+  class Node {
+    style = {};
+    classList = { add() {} };
+    children: Node[] = [];
+    attributes = new Map<string, string>();
+    append(...nodes: Node[]) { this.children.push(...nodes); }
+    setAttribute(key: string, value: string) { this.attributes.set(key, value); }
+    removeAttribute(key: string) { this.attributes.delete(key); }
+  }
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { createElementNS: () => new Node() } });
+  const host = new Node();
+  const marker = chartAnchor(host as unknown as HTMLElement);
+  const [cursor, arrow, , , , dot] = host.children[0].children;
+  const plot = { left: 1, right: 50, top: 2, bottom: 20, text: 'red' };
+  const points = [1, 2].map(au => ({
+    x: au * 10, y: 10, picture: { picture: { au }, references: { frameType: 'P', edges: au === 2 ? [{ au: 1, list: 0 }] : [] } },
+  })) as Parameters<typeof marker.reset>[1];
+  marker.reset(plot, points);
+  marker.show(2);
+  assert.ok(cursor.attributes.get('d'));
+  marker.reset({ ...plot, reference: { radius: 3, colors: ['red', 'blue'], outline: 'gray' } }, points);
+  marker.show(2);
+  assert.ok(arrow.attributes.get('d'));
+  assert.equal(dot.attributes.get('r'), '3');
+  assert.ok(!cursor.attributes.get('d'));
+  marker.reset(plot, points);
+  marker.show(2);
+  assert.ok(cursor.attributes.get('d'));
+  assert.ok(!arrow.attributes.get('d'));
+  assert.ok(!dot.attributes.get('r'));
 });
