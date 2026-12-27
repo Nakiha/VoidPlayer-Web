@@ -135,7 +135,9 @@ try {
     const displayed=await page.locator('[data-metadata-group=container] dd').allTextContents();
     assert.deepEqual(displayed,[f.format,...f.clocks],'time bases match independent ffprobe stream clocks');
     assert.equal(await page.locator('[data-file-properties] dt').textContent(),'大小');
-    assert.equal(await page.locator('[data-file-properties] dd').textContent(),`${(f.bytes / 2 ** 20).toFixed(1)} MB`);
+    assert.ok(f.bytes >= 1024 && f.bytes < 2 ** 20, 'the two-second fixtures are sized in KiB');
+    const kib = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 }).format(f.bytes / 1024);
+    assert.equal(await page.locator('[data-file-properties] dd').textContent(), kib + ' KiB');
     assert.equal(metadata.container,f.format);if(f.rate)assert.equal(metadata.audio.tracks[0].sampleRate,f.rate);
     assert.deepEqual(await page.locator('[data-metadata-group] h3').allTextContents(),['封装','视频','音频']);
     assert.equal(await page.locator('[data-frame-timing] dt').count(),7);
