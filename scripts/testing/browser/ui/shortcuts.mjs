@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { withBrowserFixture } from '../../browser-fixture.mjs';
-import { waitForDialogClosed } from '../../browser-contracts.mjs';
+import { settleAppearance, waitForDialogClosed } from '../../browser-contracts.mjs';
 const name=process.argv[2]??'webkit';
 await withBrowserFixture({ caseName: 'shortcuts', engine: name, pageOptions: {viewport:{width:1280,height:800}} }, async ({ page, ready, artifact }) => {
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.clock.install();
   await page.addInitScript(() => {
     // Headless pages cannot toggle the desktop app's native title bar.
     const matchMedia = window.matchMedia.bind(window);
@@ -50,8 +51,9 @@ await withBrowserFixture({ caseName: 'shortcuts', engine: name, pageOptions: {vi
   await assertFocusMaterial();
   assert.ok(await focusButton.evaluate(button => getComputedStyle(button).transitionProperty.split(',').some(value => value.trim() === 'opacity')),
     'focus exit animates opacity when motion is allowed');
-  await page.waitForTimeout(1800);
+  await page.clock.fastForward(1800);
   assert.equal(await opacity(), '1', 'focus exit stays visible during the two-second grace period');
+  await page.clock.fastForward(250);
   await page.waitForFunction(() => getComputedStyle(document.getElementById('toggle-chrome')).opacity === '0', null, { timeout: 5000 });
   assert.equal(await focused(), 'true', 'idle fade preserves focus mode');
   await assertFocusMaterial();
@@ -59,9 +61,9 @@ await withBrowserFixture({ caseName: 'shortcuts', engine: name, pageOptions: {vi
   const centerX = beforeFocus.x + beforeFocus.width / 2, centerY = beforeFocus.y + beforeFocus.height / 2;
   await page.mouse.move(centerX, centerY);
   await page.waitForFunction(() => getComputedStyle(document.getElementById('toggle-chrome')).opacity === '1');
-  await page.waitForTimeout(1100);
+  await page.clock.fastForward(1100);
   await page.mouse.move(centerX + 1, centerY);
-  await page.waitForTimeout(1100);
+  await page.clock.fastForward(1100);
   assert.equal(await opacity(), '1', 'movement elsewhere in the viewport restarts the focus button timer');
   await waitForTopbar(true);
   assert.ok(await topbar.evaluate(bar => parseFloat(getComputedStyle(bar).transitionDuration) > 0), 'the toolbar slides when motion is allowed');
@@ -89,7 +91,10 @@ await withBrowserFixture({ caseName: 'shortcuts', engine: name, pageOptions: {vi
   await page.keyboard.press(name === 'webkit' ? 'Alt+Tab' : 'Tab');
   await focusButton.focus();
   assert.equal(await focusButton.evaluate(button => document.activeElement === button), true, 'keyboard focus can recover the faded button');
-  await page.waitForTimeout(2300);
+  // CSS still uses the compositor's timeline when the JS clock advances.
+  await page.waitForFunction(() => getComputedStyle(document.getElementById('toggle-chrome')).opacity === '1');
+  await page.clock.fastForward(2300);
+  assert.equal(await focusButton.getAttribute('data-tooltip-suppressed'), null);
   assert.equal(await opacity(), '1', 'keyboard-focused exit remains visible');
   await page.keyboard.press('f');
   assert.equal(await focused(), 'false', 'keyboard shortcut exits after fading');
@@ -177,12 +182,12 @@ await withBrowserFixture({ caseName: 'shortcuts', engine: name, pageOptions: {vi
     // the retained pointer-origin focus explicitly on that platform as well.
     await page.locator(`#${id}`).focus();
     await page.mouse.move(0,0);
-    await page.waitForTimeout(300);
+    await settleAppearance(page);
     const resting = await fill(id);
     await page.keyboard.press('Space');await page.waitForFunction(()=>window.voidPlayer.getState().playing);
     await page.keyboard.press('Space');await page.waitForFunction(()=>!window.voidPlayer.getState().playing);
     assert.equal(await page.locator(`#${id}`).evaluate(e=>document.activeElement===e),true,'shortcut retains pointer-focused control');
-    await page.waitForTimeout(300);
+    await settleAppearance(page);
     assert.deepEqual(await fill(id),resting,`${id}: shortcut does not tint the previously clicked control`);
     assert.equal(await page.locator('html').getAttribute('data-keyboard-navigation'),null);
   }

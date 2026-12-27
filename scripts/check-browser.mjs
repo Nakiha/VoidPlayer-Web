@@ -1,6 +1,7 @@
 // UI regressions against a fresh build, with an isolated local server and browser.
 // Usage: npm run test:browser -- [webkit|chromium]
 import assert from 'node:assert/strict';
+import { settleAppearance } from './testing/browser-contracts.mjs';
 import { mkdtemp, mkdir, copyFile, utimes, rm, access, realpath, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -348,7 +349,7 @@ try {
     await page.locator('#settings-close').click();
     await page.waitForFunction(() => !document.querySelector('#settings').open);
     await page.locator('#toggle-sources').click();
-    await page.waitForTimeout(300);
+    await settleAppearance(page);
     for (const theme of ['dark', 'light']) {
       await page.emulateMedia({colorScheme:theme});
       await page.waitForFunction(theme => document.documentElement.dataset.theme === theme, theme);
@@ -2240,7 +2241,8 @@ try {
     const navigating = page.waitForRequest(request => new URL(request.url()).pathname === '/api/library/browse');
     await page.locator('#library-location').fill(`library:${entry.rootId}/review/shots`);
     await page.locator('#library-location').press('Enter');
-    await navigating; await page.waitForTimeout(150);
+    await navigating;
+    await page.waitForFunction(() => document.querySelector('#source-list')?.getAttribute('aria-busy') === 'true');
     assert.equal(await page.evaluate(() => window.previousSourceNodes.every((node,index) => document.querySelector('#source-list').children[index] === node)), true, 'navigation retains the old DOM until the new page publishes');
     assert.equal(await page.locator('#source-list').getAttribute('aria-busy'), 'true');
     releaseNavigation();
@@ -2320,7 +2322,7 @@ try {
     const bounds = await row.boundingBox();
     const contact = {pointerId:41,pointerType:'touch',isPrimary:true,button:0,clientX:bounds.x+12,clientY:bounds.y+12};
     await row.dispatchEvent('pointerdown', contact);
-    await page.waitForTimeout(550);
+    await page.waitForFunction(() => document.querySelector('#library-file-menu').matches(':popover-open'));
     assert.equal(await menu.evaluate(el => el.matches(':popover-open')), true, 'long press opens the file menu');
     await row.dispatchEvent('pointerup', contact);
     assert.equal(await row.evaluate(el => el.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,detail:1}))), false, 'release click is consumed');
@@ -2333,7 +2335,7 @@ try {
     await row.dispatchEvent('pointerup', contact);
     const pathPart = page.locator('#library-pathbar [aria-current]');
     await pathPart.dispatchEvent('pointerdown', {...contact,pointerId:42});
-    await page.waitForTimeout(550);
+    await page.waitForFunction(() => document.querySelector('#library-path-menu').matches(':popover-open'));
     assert.equal(await page.locator('#library-path-menu').evaluate(el => el.matches(':popover-open')), true, 'path buttons support long press too');
     await pathPart.dispatchEvent('pointerup', {...contact,pointerId:42});
     await pathPart.evaluate(el => el.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,detail:1})));

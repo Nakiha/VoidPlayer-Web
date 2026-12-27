@@ -77,7 +77,7 @@ await withBrowserFixture({caseName:'i18n-admin',engine,pageOptions:{viewport:{wi
  await page.unroute('**/api/admin/measurements/*/transfer');
  await locale('zh-CN');await page.screenshot({path:artifact('admin-measurement-zh.png')});await locale('en');
  // All panels are included in the scoped source audit and English smoke pass.
- const checks=[];for(const pane of ['overview','library','caches','annotations','logs','measurements']){await page.locator(`[data-pane=${pane}]`).click();await page.waitForTimeout(100);checks.push({pane,title:await page.locator(`#pane-${pane} h1`).innerText(),lang:await page.locator('html').getAttribute('lang')});}
+ const checks=[];for(const pane of ['overview','library','caches','annotations','logs','measurements']){await page.locator(`[data-pane=${pane}]`).click();await page.locator('#pane-'+pane+' h1').waitFor();checks.push({pane,title:await page.locator(`#pane-${pane} h1`).innerText(),lang:await page.locator('html').getAttribute('lang')});}
  assert.deepEqual(errors,[]);await writeFile(artifact('report.json'),JSON.stringify({engine,checks,copyCases,rawDiagnostic:'preserved',state:['root draft','search','cache pagination/confirmation','selected annotation/preview','raw log/confirmation','radio menu','running measurement']},null,2));
  console.log(`PASS ${engine}: English initialization, live seven-panel copy, drafts/focus/selection, confirmation/search, open radio menu, raw conflict and running measurement preserved`);
 });

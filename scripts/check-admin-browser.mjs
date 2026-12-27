@@ -1,3 +1,6 @@
+import { installAdminObservationLifecycle, drainAdminObservations } from './testing/admin-observation-lifecycle.mjs';
+import { settleAppearance } from './testing/browser-contracts.mjs';
+import { withinBrowserPhase } from './browser-failure-evidence.mjs';
 import { browserArtifact } from './testing/browser-fixture.mjs';
 import { chooseTestGuest } from './test-identity.mjs';
 import assert from 'node:assert/strict';
@@ -352,7 +355,7 @@ try {
       };
       sample();
     });
-    await action(); await managed.waitForTimeout(320);
+    await action();
     await pressedFile.evaluate(async el=>{
       await Promise.all(el.getAnimations().map(animation=>animation.finished.catch(()=>{})));
       await new Promise(requestAnimationFrame);
@@ -362,7 +365,8 @@ try {
   for (const theme of ['dark','light']) {
     await player.evaluate(theme => localStorage.setItem('voidplayer.theme',theme),theme);
     await managed.waitForFunction(theme => document.documentElement.dataset.theme===theme,theme);
-    await pressedFile.locator('.filename').hover(); await managed.waitForTimeout(320);
+    await pressedFile.locator('.filename').hover();
+    await settleAppearance(managed);
     const hoverFill=await pressedFile.evaluate(el => getComputedStyle(el).backgroundColor);
     const press=await sampleFileFill(() => managed.mouse.down());
     const heldFill=press.at(-1).fill;
@@ -397,7 +401,7 @@ try {
   for (const theme of ['dark','light']) {
     await player.evaluate(theme => localStorage.setItem('voidplayer.theme',theme),theme);
     await managed.waitForFunction(theme => document.documentElement.dataset.theme===theme,theme);
-    await managed.waitForTimeout(320);
+    await settleAppearance(managed);
     const select=await sampleSelection(true);
     const deselect=await sampleSelection(false);
     for (const [phase,samples] of [['select',select],['deselect',deselect]]) {
@@ -983,13 +987,19 @@ try {
   await player.close();
   await page.bringToFront();
   await page.clock.resume();
+  await page.evaluate(installAdminObservationLifecycle);
   const requestReads = [], overviewReads = [];
+  const revalidated = Promise.withResolvers();
   // WebKit can expose a revalidated response as 200 in its browser protocol.
   // Observe the actual server response and the client's conditional header.
   const recordResponses = (request, response) => {
     const pathname = new URL(request.url, base).pathname;
     response.once('finish', () => {
-      if (pathname === '/api/admin/requests') requestReads.push({ status: response.statusCode, conditional: !!request.headers['if-none-match'] });
+      if (pathname === '/api/admin/requests') {
+        const read = { status: response.statusCode, conditional: !!request.headers['if-none-match'] };
+        requestReads.push(read);
+        if (read.status === 304 && read.conditional) revalidated.resolve();
+      }
       if (pathname === '/api/admin/status') overviewReads.push(request.url);
     });
   };
@@ -1007,14 +1017,18 @@ try {
   assert.ok(await page.locator('#uploads-view').isVisible(), 'a late response cannot switch away from reports');
   await page.unroute('**/api/admin/requests?*', delayFirstHistory);
   await page.locator('[data-log-mode=requests]').click();
-  await page.waitForLoadState('networkidle'); await page.waitForTimeout(6500);
+  await withinBrowserPhase(() => revalidated.promise, 10000, {
+    engine: browserName, caseName: 'admin', phase: 'request history validator',
+  });
   assert.ok(requestReads.some(read => read.status === 304 && read.conditional), 'unchanged request history sends a validator and reuses the current actor snapshot');
   assert.ok(await page.locator('#request-list .admin-request-row').count() > 0, 'the revalidated snapshot stays rendered');
   await page.locator('#request-list .admin-request-row > span:first-child').filter({ hasText: '127.0.0.1' }).first().waitFor();
   assert.equal(overviewReads.length, 0, 'request history does not poll the hidden overview');
   await page.locator('[data-pane=annotations]').click(); await page.waitForLoadState('networkidle');
   const readsAfterHide = requestReads.length;
-  await page.waitForTimeout(4000);
+  // Advance past a full hidden polling interval and drain real HTTP readers.
+  await page.clock.fastForward(4000);
+  await drainAdminObservations(page);
   assert.equal(requestReads.length, readsAfterHide, 'hidden request history stops observing');
   assert.equal(overviewReads.length, 0, 'other management panes do not fetch overview snapshots');
   service.server.off('request', recordResponses);

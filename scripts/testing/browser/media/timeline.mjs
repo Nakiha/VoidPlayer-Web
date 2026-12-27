@@ -1,3 +1,4 @@
+import { settleAppearance } from '../../browser-contracts.mjs';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { observeTimelineProgress } from '../../../timeline-progress.mjs';
@@ -179,7 +180,7 @@ const errors=[];page.on('pageerror',e=>errors.push(e.message));
  assert.equal(await page.locator('.marks-empty').isVisible(),false,'collapsed empty annotations have no placeholder');
  await page.locator('#toggle-marks').click();assert.equal(await page.locator('.marks-empty').isVisible(),true);
  assert.equal(await page.locator('.marks-empty .icon').count(),0);
- await page.waitForTimeout(250);
+ await settleAppearance(page);
  // a9ea458 用整行的 .annotation-strip 取代了可调宽的 .subtrack-tools rail，后者已按现行
  // 契约删除（check-mark-cards-browser 断言该选择器必须不存在）。展开后标注条应与轨道列
  // 同左边界同宽、位于轨道列下方，而不是缩回 rail 宽度。

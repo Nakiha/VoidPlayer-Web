@@ -1,3 +1,4 @@
+import { settleAppearance } from './testing/browser-contracts.mjs';
 import { browserArtifact } from './testing/browser-fixture.mjs';
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
@@ -244,7 +245,8 @@ try {
   await page.waitForFunction(() => window.copiedMountPaths.length === 2);
   assert.equal(await page.evaluate(() => window.copiedMountPaths[1]), 'library:archive');
   const contact={pointerId:53,pointerType:'touch',isPrimary:true,button:0,clientX:1100,clientY:110};
-  await mountRow.dispatchEvent('pointerdown',contact); await page.waitForTimeout(550);
+  await mountRow.dispatchEvent('pointerdown',contact);
+  await page.waitForFunction(() => document.querySelector('#library-file-menu').matches(':popover-open'));
   assert.equal(await page.locator('#library-file-menu').evaluate(el => el.matches(':popover-open')),true,'mount rows support long press');
   await mountRow.dispatchEvent('pointerup',contact);
   await mountRow.evaluate(el => el.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,detail:1})));
@@ -273,7 +275,8 @@ try {
   await page.waitForFunction(() => window.copiedMountPaths.length === 4);
   assert.equal(await page.evaluate(() => window.copiedMountPaths[3]), path.resolve(clips));
   assert.equal(await page.locator('#library-location').inputValue(), '项目归档', 'copying a folder path does not open it');
-  await folderRow.dispatchEvent('pointerdown',contact); await page.waitForTimeout(550);
+  await folderRow.dispatchEvent('pointerdown',contact);
+  await page.waitForFunction(() => document.querySelector('#library-file-menu').matches(':popover-open'));
   assert.equal(await page.locator('#library-file-menu').evaluate(el => el.matches(':popover-open')),true,'folders support long press');
   await folderRow.dispatchEvent('pointerup',contact);
   await folderRow.evaluate(el => el.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,detail:1})));
@@ -285,7 +288,7 @@ try {
   for (const theme of ['light','dark']) {
     await page.emulateMedia({colorScheme:theme});
     await page.evaluate(theme => {document.documentElement.dataset.theme=theme;}, theme);
-    await page.waitForTimeout(300);
+    await settleAppearance(page);
     await page.screenshot({path:browserArtifact(`voidplayer-library-directory-${engine}-${theme}.png`)});
   }
   await page.emulateMedia({colorScheme:'light'});

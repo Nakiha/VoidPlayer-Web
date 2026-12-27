@@ -1,3 +1,4 @@
+import { settleAppearance } from '../../browser-contracts.mjs';
 import assert from 'node:assert/strict';
 import { withBrowserFixture } from '../../browser-fixture.mjs';
 const name=process.argv[2]??'webkit';
@@ -10,7 +11,7 @@ await withBrowserFixture({ caseName: 'mark-cards', engine: name, pageOptions: {v
  for (const ptsUs of [0,1083000,3000000]) {
   await call('seek_review',{ptsUs});await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });await page.keyboard.press('n');await page.locator('[data-drawing-tool=rect]').click();
   const r=await page.locator('#drawing-A').boundingBox();await page.mouse.move(r.x+r.width*.2,r.y+r.height*.2);await page.mouse.down();await page.mouse.move(r.x+r.width*.4,r.y+r.height*.5,{steps:6});await page.mouse.up();
-  await page.waitForTimeout(220);await page.locator('#mark-close').click();
+  await settleAppearance(page);await page.locator('#mark-close').click();
  }
  await page.locator('#toggle-subtracks').click();
  const identities=()=>page.locator('.track-marker').evaluateAll(nodes=>nodes.map(e=>({id:e.dataset.markId,color:e.style.getPropertyValue('--mark-color'),shape:e.querySelector('.mark-symbol').dataset.markShape})));
@@ -39,7 +40,7 @@ await withBrowserFixture({ caseName: 'mark-cards', engine: name, pageOptions: {v
   assert.ok(imageRect.width>0 && imageRect.y+imageRect.height<=timeRect.y);
   if(process.env.MARK_CARDS_SCREENSHOT)await page.locator('#subtrack-preview').screenshot({path:artifact(`voidplayer-mark-preview-${name}.png`)});
  }
- await page.locator('#toggle-marks').click();await page.waitForTimeout(300);
+ await page.locator('#toggle-marks').click();await settleAppearance(page);
  if(process.env.MARK_CARDS_SCREENSHOT)await page.screenshot({path:artifact(`voidplayer-mark-cards-${name}.png`)});
  assert.equal(await page.locator('.annotation-edit').count(),0);
  assert.equal(await page.locator('#marks-resize,.subtrack-tools').count(),0);

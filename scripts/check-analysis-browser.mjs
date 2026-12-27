@@ -21,6 +21,16 @@ async function fullRange(page) {
   await page.locator('[data-seg="full"]').click();
 }
 
+// Read the view and its rendered query result together. A slow query must
+// not cause a gesture to sample bars left over from the preceding scale.
+async function waitForChart(page, previous) {
+  await page.waitForFunction(before => {
+    const result = window.__vpAnalysis;
+    return result?.glyphs.length && !result.queryPending.length
+      && (!before || result.view.start !== before.start || result.view.end !== before.end);
+  }, previous, { timeout: 15000 });
+}
+
 const engineName = process.argv[2] ?? 'webkit';
 assert.ok(['webkit', 'chromium'].includes(engineName), 'Expected webkit or chromium');
 const root = path.resolve(import.meta.dirname, '..');
@@ -213,18 +223,21 @@ try {
     throw new Error('mixed-format indexes did not complete');
   });
   await fullRange(page);
+  await waitForChart(page);
   const smoothWidths = [];
   // Use small deltas throughout so this checks the bucket/raw seam during
   // continuous zoom. A first -400 jump changes scale fourfold; a slow query
   // could leave its first snapshot at the previous scale and falsely compare
   // that deliberate jump with the subsequent small gestures.
   for (let step = 0; step < 80; step++) {
-    await page.evaluate(delta => {
+    const previous = await page.evaluate(delta => {
+      const view = { ...window.__vpAnalysis.view };
       const canvas = document.getElementById('analysis-canvas'), rect = canvas.getBoundingClientRect();
       canvas.dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, deltaY: delta,
         clientX: rect.x + rect.width * 0.3, clientY: rect.y + rect.height * 0.7, bubbles: true, cancelable: true }));
+      return view;
     }, -8);
-    await page.waitForTimeout(80);
+    await waitForChart(page, previous);
     const snapshot = await page.evaluate(() => {
       const glyphs = window.__vpAnalysis?.glyphs ?? [];
       const widths = glyphs.filter(g => !g.stacked && g.width > 0).map(g => g.width).sort((a,b) => a-b);
@@ -285,7 +298,7 @@ try {
   assert.equal(await page.locator('.analysis-empty').isVisible(), true, 'query failure must be visible, not only announced to screen readers');
   assert.match(await page.locator('.analysis-empty').textContent(), /轨道 A 查询失败/);
   assert.doesNotMatch(await page.locator('.analysis-empty').textContent(), /正在查询统计/);
-  await page.waitForTimeout(350); // Capture the settled panel, not its opening animation.
+  await settleAppearance(page);
   await saveDiagnostics(page, 'query-failure');
   await page.evaluate(() => { Worker.prototype.postMessage = window.analysisOriginalPost; delete window.analysisOriginalPost; });
   await page.locator('#toggle-analysis').click();
@@ -299,7 +312,6 @@ try {
     const r1 = document.getElementById('analysis-canvas').getBoundingClientRect();
     return r1.y > 0 && r1.height > 0;
   }, undefined, { timeout: 15000 });
-  await page.waitForTimeout(500);
   // 等两轨分析就绪（原生路径懒枚举 + 会话投影 + 双方结果落定）。
   await page.waitForFunction(async () => {
     const q = window.voidPlayer.tools.find(t => t.name === 'query_analysis');
@@ -450,7 +462,8 @@ try {
   // 横轴下方卡片：竖排三行带单位，X 以鼠标为中心（限位），不盖数据区与轴数字。
   const mx = box.x + box.width * 0.45, my = box.y + box.height * 0.5;
   await page.mouse.move(mx, my);
-  await page.waitForTimeout(400);
+  await page.waitForFunction(() => window.__vpAnalysis?.float?.width > 0);
+  await settleAppearance(page);
   const fl = await page.evaluate(() => window.__vpAnalysis.float);
   assert.ok(fl, '悬停时卡片应可见');
   assert.match(await page.locator('.analysis-linked-card .analysis-card-track-time:not([data-hit-time=""])').first().textContent(), /\d\d:\d\d\.\d\d\d/);
@@ -500,17 +513,20 @@ try {
   if (sizePressed === 'true') await toggleSize(page);
   // 取两轨重叠区（A 约 4s、B 约 10s，选 25% 宽度 ≈2.5s，两轨都在覆盖内）。
   await page.mouse.move(box.x + box.width * 0.25, box.y + box.height * 0.25);
-  await page.waitForTimeout(400);
+  await page.waitForFunction(() => {
+    const tracks = window.__vpAnalysis?.inspection?.tracks;
+    return tracks?.length === 2 && tracks.every(track => track.bitrate != null);
+  });
   const bitrateOnly = await page.evaluate(() => window.__vpAnalysis.inspection);
   assert.ok(bitrateOnly && bitrateOnly.tracks.length === 2, '两轨检查状态');
   assert.ok(bitrateOnly.tracks.every(t => t.bitrate != null), `只开码率图两轨码率可用：${JSON.stringify(bitrateOnly.tracks)}`);
   if (sizePressed === 'true') await toggleSize(page);
   // 同一 x 在码率行内上下移动（均不命中单样本柱）：公共时间与各轨码率不变。
   await page.mouse.move(box.x + box.width * 0.25, box.y + box.height * 0.15);
-  await page.waitForTimeout(400);
+  await settleAppearance(page);
   const top = await page.evaluate(() => window.__vpAnalysis.inspection);
   await page.mouse.move(box.x + box.width * 0.25, box.y + box.height * 0.3);
-  await page.waitForTimeout(400);
+  await settleAppearance(page);
   const bottom = await page.evaluate(() => window.__vpAnalysis.inspection);
   assert.ok(top && bottom, '上下均有检查状态');
   assert.equal(bottom.t, top.t);
@@ -558,7 +574,8 @@ try {
   assert.deepEqual(viewB1, viewB0, '桶点击只定位，不缩放视图');
   posBefore = await page.locator('#position').inputValue();
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.waitForTimeout(300);
+  await settleAppearance(page);
+  await waitForChart(page);
 
   // 框选放大后跟随关闭（区间桶按峰值样本定位，放大只走框选/滚轮）。
   await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.5);
@@ -569,17 +586,17 @@ try {
 
   // 放大到逐样本后，单击指定 B 柱：必须命中 B 的 sampleId 与可信展示 PTS。
   // 固定夹具、固定目标、固定操作；失败保留现场并直接断言，不换目标重试。
-  let hasSample = false;
-  for (let attempt = 0; attempt < 6 && !hasSample; attempt++) {
-    hasSample = await page.evaluate(() => window.__vpAnalysis?.glyphs?.some(g => g.kind === 'sample') ?? false);
-    if (hasSample) break;
+  await waitForChart(page);
+  const hasSample = () => page.evaluate(() => window.__vpAnalysis.glyphs.some(g => g.kind === 'sample'));
+  for (let attempt = 0; attempt < 6 && !await hasSample(); attempt++) {
+    const previous = await page.evaluate(() => window.__vpAnalysis.view);
     await page.mouse.move(box.x + box.width * 0.4, box.y + box.height * 0.7);
     await page.mouse.down();
     await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.7, { steps: 8 });
     await page.mouse.up();
-    await page.waitForTimeout(1500);
+    await waitForChart(page, previous);
   }
-  assert.ok(hasSample, '连续放大后应出现逐样本 glyph');
+  assert.ok(await hasSample(), '连续放大后应出现逐样本 glyph');
   const clicked = await page.evaluate(() => window.__vpAnalysis.glyphs.find(g => g.kind === 'sample' && g.slot === 'B' && !g.stacked));
   assert.ok(clicked, '应有 B 逐样本 glyph');
   const viewBefore = await page.evaluate(() => window.__vpAnalysis.view);
@@ -620,16 +637,18 @@ try {
   const t0 = await page.locator('.analysis-linked-card .analysis-card-track-time:not([data-hit-time=""])').first().textContent();
   // Horizontal wheel pans time even when the chart stack can scroll vertically.
   await page.mouse.wheel(400, 0);
-  await page.waitForFunction(prev => document.querySelector('.analysis-linked-card .analysis-card-track-time:not([data-hit-time=""])')?.textContent !== prev, t0, undefined, { timeout: 10000 });
+  await page.waitForFunction(prev => document.querySelector('.analysis-linked-card .analysis-card-track-time:not([data-hit-time=""])')?.textContent !== prev, t0, { timeout: 10000 });
   assert.equal(await page.locator('[data-seg="follow"]').count(), 0, 'removed follow control stays absent');
   // Ctrl+滚轮（触摸板捏合）：以 hover 为中心缩放，不报错且悬停可用。
+  const beforeWheel = await page.evaluate(() => window.__vpAnalysis.view);
   await page.keyboard.down('Control');
   await page.mouse.wheel(0, -400);
   await page.keyboard.up('Control');
-  await page.waitForTimeout(1000);
+  await waitForChart(page, beforeWheel);
   assert.match(await page.locator('.analysis-linked-card .analysis-card-track-time:not([data-hit-time=""])').first().textContent(), /\d\d:\d\d\.\d\d\d/);
   await page.locator('#analysis-canvas').dblclick();
-  await page.waitForTimeout(500);
+  await page.waitForFunction(async () => (await window.voidPlayer.tools.find(t => t.name === 'get_uri_state')
+    .execute({})).layout.analysisView.view === null, undefined, { timeout: 15000 });
 
   // 帧号查询的占位与结果不得在临界宽度下反复触发表头换行。
   await page.evaluate(() => window.voidPlayer.tools.find(t => t.name === 'seek_review').execute({ptsUs:800000}));
@@ -720,7 +739,7 @@ try {
   for (const id of ['toggle-inspector', 'toggle-sources', 'toggle-subtracks']) {
     if (await page.locator(`#${id}`).getAttribute('aria-expanded') !== 'true') await page.locator(`#${id}`).click();
   }
-  await page.waitForTimeout(800);
+  await settleAppearance(page);
   const narrow = await page.evaluate(() => ({
     overflow: document.documentElement.scrollWidth > innerWidth,
     headH: document.querySelector('.analysis-head').getBoundingClientRect().height,
@@ -756,7 +775,6 @@ try {
     const r1 = document.getElementById('analysis-canvas').getBoundingClientRect();
     return r1.y > 0 && r1.height > 0;
   }, undefined, { timeout: 15000 });
-  await page.waitForTimeout(500);
   // 先悬停一次让检查快照（含 glyph）发布，再框选。
   const box2 = await page.locator('#analysis-canvas').boundingBox();
   await page.mouse.move(box2.x + box2.width * 0.4, box2.y + box2.height * 0.5);

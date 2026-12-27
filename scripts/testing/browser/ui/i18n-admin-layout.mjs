@@ -1,3 +1,4 @@
+import { settleAppearance } from '../../browser-contracts.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {writeFile,mkdir} from 'node:fs/promises';
@@ -24,7 +25,7 @@ await withBrowserFixture({caseName:'i18n-admin-layout',engine,pageOptions:{viewp
    const measurement = pane === 'measurements' ? page.waitForResponse(response => new URL(response.url()).pathname === '/api/admin/measurements') : null;
    await page.locator(`[data-pane=${pane}]`).click();
    if(measurement){const response=await measurement;assert.equal(response.status(),200);assert.equal(await response.finished(),null);}
-   await page.waitForTimeout(80);
+   await settleAppearance(page);
    const result=await page.locator(`#pane-${pane}`).evaluate(el=>{
     const errors=[],bounds=el.getBoundingClientRect();
     for(const node of el.querySelectorAll('button,input,textarea,h1,h2,dt')){

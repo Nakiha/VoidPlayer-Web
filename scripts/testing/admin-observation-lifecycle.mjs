@@ -12,7 +12,12 @@ export function installAdminObservationLifecycle(host=window){
   const id=++sequence;pending.set(id,{path:url.pathname});const done=()=>pending.delete(id);
   try{
    const response=await fetch(input,options);pending.get(id).status=response.status;
-   if(!response.body){done();return response;}
+   // A browser can expose an empty ReadableStream for a conditional GET.
+   // A successful validator has no body, so the client has nothing to drain.
+   if (!response.body || response.status === 304 || response.status === 204 || response.status === 205) {
+     done();
+     return response;
+   }
    const getReader=response.body.getReader.bind(response.body);
    response.body.getReader=(...args)=>{const reader=getReader(...args),read=reader.read.bind(reader),cancel=reader.cancel.bind(reader);
     reader.read=async(...args)=>{try{const value=await read(...args);if(value.done)done();return value;}catch(error){done();throw error;}};

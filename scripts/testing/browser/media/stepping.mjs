@@ -1,3 +1,4 @@
+import { settleAppearance } from '../../browser-contracts.mjs';
 import assert from 'node:assert/strict';
 import { withBrowserFixture } from '../../browser-fixture.mjs';
 const name = process.argv[2] ?? 'webkit';
@@ -27,7 +28,7 @@ await withBrowserFixture({ caseName: 'stepping', engine: name, pageOptions: {"vi
  await call('seek_review',{ptsUs:1483000});
  await page.locator('#toggle-annotations').hover();
  await page.locator('#play').focus();
- await page.waitForTimeout(300);
+ await settleAppearance(page);
  await page.evaluate(() => {
    const button = document.getElementById('toggle-annotations'), samples = [];
    const sample = () => {
