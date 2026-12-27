@@ -1,3 +1,4 @@
+import { browserArtifact } from './testing/browser-fixture.mjs';
 import { chooseTestGuest } from './test-identity.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
@@ -38,7 +39,7 @@ try {
  assert.equal(bars.length,2);
  assert.ok(Math.abs(bars[0].top-bars[1].top)<1 && Math.abs(bars[0].width-bars[1].width)<1 && bars[0].height===bars[1].height,
   'cache distribution and disk usage bars share a baseline and dimensions');
- for(const scheme of ['dark','light']){await page.emulateMedia({colorScheme:scheme});await page.waitForFunction(s=>document.documentElement.dataset.theme===s,scheme);await page.screenshot({path:`/tmp/voidplayer-caches-frames-${scheme}-${name}.png`});}
+ for(const scheme of ['dark','light']){await page.emulateMedia({colorScheme:scheme});await page.waitForFunction(s=>document.documentElement.dataset.theme===s,scheme);await page.screenshot({path:browserArtifact(`voidplayer-caches-frames-${scheme}-${name}.png`)});}
  let releaseTab;
  const tabGate=new Promise(resolve=>{releaseTab=resolve;});
  const holdTab=async route=>{await tabGate;await route.continue();};
@@ -51,7 +52,7 @@ try {
  assert.deepEqual(tabOpacity,['1','1','1'],'loading must not dim the whole cache tab strip');
  await page.waitForFunction(()=>document.querySelectorAll('.cache-row').length===50);await page.locator('#cache-more').click();await page.waitForFunction(()=>document.querySelectorAll('.cache-row').length===53);
  await page.locator('#cache-search').fill('光影');await page.locator('#cache-search-form button').click();await page.waitForFunction(()=>document.querySelectorAll('.cache-row').length===1);
- await page.screenshot({path:`/tmp/voidplayer-caches-previews-light-${name}.png`});
+ await page.screenshot({path:browserArtifact(`voidplayer-caches-previews-light-${name}.png`)});
  await page.locator('.cache-row img').first().evaluate(node=>{window.retainedCacheImage=node;});
  const refreshed=page.waitForResponse('**/api/admin/caches/annotation-previews?*');
  await page.locator('#cache-refresh').click();await refreshed;
@@ -61,7 +62,7 @@ try {
  assert.match(await page.locator('#cache-annotation-previews-count').textContent(),/53/);
  await page.locator('#cache-search').fill('没有的关键词');await page.locator('#cache-search-form button').click();await page.getByText('没有匹配的缓存',{exact:true}).waitFor();
  await page.locator('#cache-search').fill('');await page.locator('#cache-search-form button').click();await page.waitForFunction(()=>document.querySelectorAll('.cache-row').length===50);
- await page.setViewportSize({width:390,height:844});await page.emulateMedia({colorScheme:'dark'});await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');await page.screenshot({path:`/tmp/voidplayer-caches-narrow-${name}.png`});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'no horizontal overflow');
+ await page.setViewportSize({width:390,height:844});await page.emulateMedia({colorScheme:'dark'});await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');await page.screenshot({path:browserArtifact(`voidplayer-caches-narrow-${name}.png`)});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'no horizontal overflow');
  await page.setViewportSize({width:1512,height:850});
  // A stale single-entry deletion must not remove a newly generated preview.
  await page.locator('.cache-row button').first().click();const target=await page.locator('.cache-row').first().getAttribute('data-cache-id');const current=annotations.read(space,target);

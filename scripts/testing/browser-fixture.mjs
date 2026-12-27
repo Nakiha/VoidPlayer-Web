@@ -5,6 +5,11 @@ import { recordBrowserEvidence, saveBrowserFailure, withinBrowserPhase } from '.
 import { cleanupResources } from './lifecycle.mjs';
 import { repositoryRoot } from './manifest.mjs';
 
+/** Standalone entry points and fixtures keep screenshots with the case that produced them. */
+export function browserArtifact(name, directory = process.env.VOIDPLAYER_TEST_ARTIFACTS ?? path.join(repositoryRoot, '.run/browser-fixtures/standalone')) {
+  return path.join(directory, path.basename(name));
+}
+
 // Acquisition is registered as soon as it succeeds, including late completion
 // after timeout/abort. Every fixture owns its data, port, browser and contexts.
 export async function withBrowserFixture({ caseName, engine = 'webkit', pageOptions = {}, launchOptions = {}, timeoutMs = 300000,
@@ -64,7 +69,7 @@ export async function withBrowserFixture({ caseName, engine = 'webkit', pageOpti
     if (closing) throw new Error('Cannot register resources on a closing fixture');
     steps.unshift([name, () => cleanup(name, close)]);
   };
-  const artifact = name => path.join(directory, path.basename(name));
+  const artifact = name => browserArtifact(name, directory);
   const operation = async (name, run, details, budget = phaseTimeoutMs) => {
     if (closing || controller.signal.aborted) throw controller.signal.reason ?? new Error('Fixture already closing');
     const previousPhase = phase;

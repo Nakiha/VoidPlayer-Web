@@ -1,3 +1,4 @@
+import { browserArtifact } from './testing/browser-fixture.mjs';
 import { verifyOfflinePlayer } from './testing/browser/ui/offline-player.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';
@@ -86,7 +87,7 @@ try {
       assert.equal(parserRequests.length, 0, `media parsing is loaded only when a media source is opened: ${parserRequests.join(', ')}`);
       assert.equal(healthRequests, 1, 'welcome reuses the initial identity confirmation');
       await page.locator('#identity-welcome').evaluate(async el => { await Promise.all(el.getAnimations({ subtree: true }).map(a => a.finished)); });
-      await page.screenshot({ path: `/tmp/voidplayer-startup-${name}-${theme}.png` });
+      await page.screenshot({ path: browserArtifact(`voidplayer-startup-${name}-${theme}.png`) });
       if (theme === 'dark') {
         await page.locator('#identity-welcome [data-guest]').click();
         await page.locator('#identity-welcome').waitFor({state:'detached'});
@@ -147,7 +148,7 @@ try {
         assert.equal(await built.locator('#startup-title').textContent(), '启动未完成');
         assert.equal(await built.locator('#startup-description').textContent(), '页面未能加载');
         assert.equal(await built.locator('#startup-reload').count(), 0, 'the failure card offers no retry button');
-        await built.screenshot({path:`/tmp/voidplayer-startup-failure-${name}-${theme}-${width}.png`});
+        await built.screenshot({path:browserArtifact(`voidplayer-startup-failure-${name}-${theme}-${width}.png`)});
       }
     }
     await built.unroute('**/assets/player-*.js');

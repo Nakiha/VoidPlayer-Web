@@ -1,5 +1,7 @@
 # 验证说明
 
+浏览器截图随用例写入 `VOIDPLAYER_TEST_ARTIFACTS` 指定的目录。直接运行独立脚本时默认写入 `.run/browser-fixtures/standalone/`，由统一入口执行时按套件和用例分隔。
+
 `browser-playback-core-lifecycle-chromium` 在独立 Worker 中同时创建两组播放 pthread，交错关闭后重新打开，另注入无效编码和初始化内存上限失败。以实际子 Worker 构造与 terminate 调用计算存活数，独立统计 WASM fetch、compile。修复前四次打开（含一次坏配置）分别下载、编译四次并留下九个子 Worker。现在每个资源只获取和编译一次，预建失败也不留线程。只用已锁定多线程 core 与少量 AVC 配置字节，未引入新片源。
 
 `browser-viewport-interactions-{webkit,chromium}` 使用现有 H.264 样片和 776×778 视口，验证单指平移、双指移动中心缩放、第二指加入时撤销临时笔画、抬指后无误画，以及分析定位/跟随、时间跨度保持和列表/布局切换。Chromium 使用真实多点触摸输入；WebKit 使用 PointerEvent 序列，原生捕获行为由 Chromium 覆盖。每引擎只打开一个媒体，不新增素材或编解码矩阵。纯几何及接触切换扩充既有 viewport-gestures、analysis-projection、analysis-selection Node 用例；旧行为会单指误画、双指不缩放、定位按钮缺失并丢失 follow 状态。

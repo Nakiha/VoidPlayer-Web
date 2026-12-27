@@ -268,7 +268,7 @@ test('cache suite runs once in its own required job with the same pinned prepara
   assert.ok(fixtures(cache.body));
   assert.match(jobs['https-playback'].body,/name: Generate approximately 100 MB 1080p playback inputs\n        run: node scripts\/make-playback-fixtures\.mjs/,'HTTPS retains its two large synthetic inputs on the certificate-capable host');
   assert.match(cache.body, /if: always\(\)[\s\S]*name: annotation-cache-screenshots\n          include-hidden-files: true/);
-  for (const artifact of ['/tmp/voidplayer-annotation-*.png', '/tmp/voidplayer-caches-*.png', '.run/workspace-sharing-browser-*/', '.run/test-suites/ci-cache/', '.run/test-suites/preparation/', '.run/test-suites/build-receipt.json', '.run/playback-reports/']) {
+  for (const artifact of ['.run/workspace-sharing-browser-*/', '.run/test-suites/ci-cache/', '.run/test-suites/preparation/', '.run/test-suites/build-receipt.json', '.run/playback-reports/']) {
     assert.ok(cache.body.includes(`            ${artifact}\n`), `cache evidence retained: ${artifact}`);
   }
   assert.equal((workflow.match(/name: annotation-cache-screenshots\n/g) ?? []).length, 1);

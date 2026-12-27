@@ -401,8 +401,6 @@ jobs:
           name: annotation-cache-screenshots
           include-hidden-files: true
           path: |
-            /tmp/voidplayer-annotation-*.png
-            /tmp/voidplayer-caches-*.png
             .run/workspace-sharing-browser-*/
             .run/test-suites/ci-cache/
             .run/test-suites/preparation/

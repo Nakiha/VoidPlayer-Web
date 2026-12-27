@@ -1,3 +1,4 @@
+import { browserArtifact } from './testing/browser-fixture.mjs';
 import assert from 'node:assert/strict';
 import {mkdtemp,readFile,readdir,rm} from 'node:fs/promises';
 import os from 'node:os';
@@ -108,7 +109,7 @@ try{
   await page.waitForFunction(()=>document.querySelector('.log-panel').getAttribute('aria-busy')==='false');
   assert.ok(await page.locator('#settings-pane-logs').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'no horizontal overflow with expanded logs');
   assert.equal(await page.locator('.log-feedback').isVisible(),false);
-  await page.locator('#settings').screenshot({path:`/tmp/voidplayer-log-report-${theme}-${name}.png`});
+  await page.locator('#settings').screenshot({path:browserArtifact(`voidplayer-log-report-${theme}-${name}.png`)});
  }
  const help=page.getByRole('img',{name:'日志说明',exact:true});
  await page.keyboard.press('Tab');await help.focus();
@@ -141,7 +142,7 @@ await page.waitForFunction(() => document.querySelector('#control-tooltip').hidd
  await page.locator('#log-description').fill('');assert.equal(await page.locator('#log-description').evaluate(el => el.getBoundingClientRect().height), singleLineHeight, 'description shrinks after clearing');assert.ok(!('report' in await read()));
  await page.setViewportSize({width:390,height:700});
  assert.ok(await page.locator('#settings-pane-logs').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
- await page.locator('#settings').screenshot({path:`/tmp/voidplayer-log-report-mobile-${name}.png`});
+ await page.locator('#settings').screenshot({path:browserArtifact(`voidplayer-log-report-mobile-${name}.png`)});
  await page.reload();await open();assert.equal(await page.locator('#log-description').inputValue(),'');
  const current=(await read()).sessionId;assert.notEqual(current,session);
  await page.locator('#log-description').fill('新会话描述');

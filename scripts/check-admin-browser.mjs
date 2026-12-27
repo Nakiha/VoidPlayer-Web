@@ -1,3 +1,4 @@
+import { browserArtifact } from './testing/browser-fixture.mjs';
 import { chooseTestGuest } from './test-identity.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, copyFile, rm, utimes } from 'node:fs/promises';
@@ -114,7 +115,7 @@ try {
   const choiceBox=await viewChoice.boundingBox(), addressBox=await addressSurface.boundingBox(), densityBox=await embedded.locator('#library-compact').boundingBox();
   assert.equal(Math.round(densityBox.x-addressBox.x-addressBox.width),4,'compact density follows the address with a four-pixel gap');
   assert.equal(Math.round(choiceBox.x-densityBox.x-densityBox.width),4,'the view chooser follows compact density with a four-pixel gap');
-  await embedded.locator('#source-tools').screenshot({path:`/tmp/voidplayer-admin-view-control-${browserName}.png`});
+  await embedded.locator('#source-tools').screenshot({path:browserArtifact(`voidplayer-admin-view-control-${browserName}.png`)});
   const chooseView = async value => {
     await managed.locator('#admin-library-view').click();
     await managed.locator(`#admin-library-view-menu [data-value=${value}]`).click();
@@ -173,7 +174,7 @@ try {
     assert.notDeepEqual(zebra[0].row,zebra[1].row,`${theme}: adjacent rows retain distinct fills`);
     assert.deepEqual(zebra[0].row,zebra[1].icon,`${theme}: the first row is exactly the second icon background`);
     assert.deepEqual(zebra[1].row,zebra[0].icon,`${theme}: the second row is exactly the first icon background`);
-    await managed.locator('.admin-library-card').screenshot({path:`/tmp/voidplayer-library-selected-icons-${theme}-${browserName}.png`});
+    await managed.locator('.admin-library-card').screenshot({path:browserArtifact(`voidplayer-library-selected-icons-${theme}-${browserName}.png`)});
   }
   const widths = () => active.locator('.library-column').evaluateAll(columns => columns.map(column => Math.round(column.getBoundingClientRect().width)));
   const scrollColumns = async x => {
@@ -200,7 +201,7 @@ try {
   const hoverSplitter=await splitterSurface(panelSplitter);
   assert.notEqual(hoverSplitter.fill,idleSplitter.fill,'the shared line fades from transparent to the theme accent');
   assert.deepEqual(await splitterSurface(columnSplitter),hoverSplitter,'hover uses the same accent line thickness and animation as the viewport edge');
-  await managed.locator('.admin-library-card').screenshot({path:`/tmp/voidplayer-shared-splitter-${browserName}.png`});
+  await managed.locator('.admin-library-card').screenshot({path:browserArtifact(`voidplayer-shared-splitter-${browserName}.png`)});
   await player.mouse.move(0,0); await managed.mouse.move(0,0);
   const resizeColumn = async (index,delta,cancel=false) => {
     const handle=active.locator('.library-column-splitter').nth(index), box=await handle.boundingBox();
@@ -219,7 +220,7 @@ try {
     return {box:box.toJSON(),available:available.toJSON(),total:total.toJSON(),text:meta.textContent};
   });
   assert.ok(capacityGeometry.available.right<=capacityGeometry.box.right+1&&capacityGeometry.available.bottom<=capacityGeometry.box.bottom+1&&capacityGeometry.total.top>=capacityGeometry.box.bottom,JSON.stringify(capacityGeometry));
-  await managed.locator('.admin-library-card').screenshot({path:`/tmp/voidplayer-library-storage-narrow-${browserName}.png`});
+  await managed.locator('.admin-library-card').screenshot({path:browserArtifact(`voidplayer-library-storage-narrow-${browserName}.png`)});
   await resizeColumn(0,200);
   assert.ok(await capacity.evaluate(meta => meta.querySelector('.source-storage-total').getBoundingClientRect().bottom<=meta.getBoundingClientRect().bottom+1),'widening a column restores the complete capacity');
   await resizeColumn(0,-60);
@@ -273,7 +274,7 @@ try {
   await managed.setViewportSize({width:1200,height:820});
   await managed.waitForFunction(() => Math.round(document.querySelector('.library-column').getBoundingClientRect().width)===320);
   assert.deepEqual(await widths(),[320,280,296,280],'responsive clamping never overwrites the desired width');
-  await managed.locator('.admin-library-card').screenshot({path:`/tmp/voidplayer-admin-columns-deep-${browserName}.png`});
+  await managed.locator('.admin-library-card').screenshot({path:browserArtifact(`voidplayer-admin-columns-deep-${browserName}.png`)});
   await active.locator('.library-column[data-root=local][data-directory=""] .library-column-path').click();
   await active.locator('.library-column[data-directory="z-branch"] .library-folder').click();
   await active.locator('.library-column[data-directory="z-branch/leaf"] .source-file').waitFor();
@@ -297,7 +298,7 @@ try {
   await chooseView('columns');
   await active.locator('.library-column').last().locator('.source-file').waitFor();
   assert.equal(await compactButton.getAttribute('data-compact'),'true','compact density is independent of list/column mode');
-  await managed.locator('.admin-library-card').screenshot({path:`/tmp/voidplayer-admin-compact-${browserName}.png`});
+  await managed.locator('.admin-library-card').screenshot({path:browserArtifact(`voidplayer-admin-compact-${browserName}.png`)});
   await compactButton.click();
   assert.equal(await embedded.locator('#library-location').inputValue(),'nested','view changes retain the directory search');
   await player.waitForFunction(() => document.querySelector('#library-compact')?.getAttribute('data-compact')==='false');
@@ -313,7 +314,7 @@ try {
   await managed.setViewportSize({width:390,height:820});
   await active.locator('.library-column').last().scrollIntoViewIfNeeded();
   assert.equal(await managed.evaluate(() => document.documentElement.scrollWidth<=innerWidth),true,'columns scroll within the card at narrow widths');
-  await managed.locator('.admin-library-card').screenshot({path:`/tmp/voidplayer-admin-columns-narrow-${browserName}.png`});
+  await managed.locator('.admin-library-card').screenshot({path:browserArtifact(`voidplayer-admin-columns-narrow-${browserName}.png`)});
   await managed.setViewportSize({width:1200,height:820});
   await goLibrary('library:local');
 
@@ -414,7 +415,7 @@ try {
   assert.equal(await active.locator('.library-item-selected').count(),1);
   assert.equal(await active.locator('.library-item-selected .filename').innerText(),'nested.mp4');
   assert.equal(await active.locator('.library-column-path.library-item-selected').count(),0,'ancestor path markers remain neutral');
-  await managed.locator('.admin-library-card').screenshot({path:`/tmp/voidplayer-library-selection-${browserName}.png`});
+  await managed.locator('.admin-library-card').screenshot({path:browserArtifact(`voidplayer-library-selection-${browserName}.png`)});
   await goLibrary('library:local');
   await active.locator('.source-file').click();
   for (const name of ['folder-000','folder-002','folder-004','folder-006']) await folderRow(name).click({modifiers:['Meta']});
@@ -449,7 +450,7 @@ try {
   await folderRow('folder-010').scrollIntoViewIfNeeded();
   const dragTarget=await folderRow('folder-010').boundingBox();
   await managed.mouse.move(dragTarget.x+dragTarget.width*.5,dragTarget.y+dragTarget.height*.5,{steps:5});
-  await managed.locator('.library-drag-preview').screenshot({path:`/tmp/voidplayer-library-move-preview-${browserName}.png`});
+  await managed.locator('.library-drag-preview').screenshot({path:browserArtifact(`voidplayer-library-move-preview-${browserName}.png`)});
   await dropOn(folderRow('folder-010'));
   assert.equal(moveRequests,1);
   await assert.rejects(readFile(path.join(media,'sample.mp4')),{code:'ENOENT'});
@@ -595,7 +596,7 @@ try {
   for (const theme of ['dark','light']) {
     await player.evaluate(theme => localStorage.setItem('voidplayer.theme',theme),theme);
     await managed.waitForFunction(theme => document.documentElement.dataset.theme===theme,theme);
-    await managed.locator('.admin-library-card').screenshot({path:`/tmp/voidplayer-admin-shared-library-${theme}-${browserName}.png`});
+    await managed.locator('.admin-library-card').screenshot({path:browserArtifact(`voidplayer-admin-shared-library-${theme}-${browserName}.png`)});
   }
   await managed.close(); await player.locator('#toggle-sources').click();
   const direct = await context.newPage();
@@ -695,7 +696,7 @@ try {
 
   await page.locator('[data-pane=overview]').click();
   assert.equal(await page.evaluate(() => { const rows = [...document.querySelectorAll('#pane-overview .admin-properties > div')]; return rows.every((r, i) => !i || r.getBoundingClientRect().top > rows[i-1].getBoundingClientRect().top); }), true, 'properties must remain a single ordered list');
-  await page.screenshot({ path: `/tmp/voidplayer-admin-overview-light-${browserName}.png` });
+  await page.screenshot({ path: browserArtifact(`voidplayer-admin-overview-light-${browserName}.png`) });
   const headingBeforeToast=await page.locator('#pane-overview .admin-heading').evaluate(el => el.offsetTop);
   await page.route('**/api/admin/status?view=overview', route => route.fulfill({ status: 503, json: { error: '服务暂不可用，请重试' } }));
   await page.waitForResponse('**/api/admin/status?view=overview');
@@ -705,7 +706,7 @@ try {
   assert.equal(await page.locator('#pane-overview .admin-heading').evaluate(el => el.offsetTop),headingBeforeToast,'errors do not shift page content');
   await page.waitForResponse('**/api/admin/status?view=overview');
   assert.equal(await page.locator('.admin-toast-stack .toast-error').count(),1,'repeated polling errors do not accumulate identical toasts');
-  await page.screenshot({ path: `/tmp/voidplayer-admin-status-error-${browserName}.png` });
+  await page.screenshot({ path: browserArtifact(`voidplayer-admin-status-error-${browserName}.png`) });
   await page.locator('.admin-toast-stack .toast-close').click();
   await page.locator('.admin-toast-stack .toast').waitFor({state:'hidden'});
   await page.waitForResponse('**/api/admin/status?view=overview');
@@ -827,18 +828,18 @@ try {
   await page.locator('#add-root').click();
   assert.equal(await page.locator('.admin-root-row').last().locator('.admin-root-scan').getAttribute('aria-disabled'),'true');
   assert.match(await page.locator('.admin-root-row').last().locator('.admin-root-scan').getAttribute('data-tooltip'),/待保存/);
-  await page.screenshot({ path: `/tmp/voidplayer-admin-library-editing-${browserName}.png` });
+  await page.screenshot({ path: browserArtifact(`voidplayer-admin-library-editing-${browserName}.png`) });
   await page.getByLabel('目录名称').last().fill('制作素材'); await page.getByLabel('服务器上的目录路径').last().fill(extra);
   await page.getByRole('button', { name: '保存目录', exact: true }).click();
   await page.waitForFunction(() => document.getElementById('save-roots').disabled && document.getElementById('roots-form').getAttribute('aria-busy')==='false');
   assert.equal(await page.locator('#add-root').isEnabled(),true,'saving the draft permits another library');
   const stored = JSON.parse(await readFile(file, 'utf8')); assert.equal(stored.mediaRoots.length, 3); assert.equal(stored.mediaRoots[0].id, 'local'); assert.equal(stored.mediaRoots[0].name, '本机拍摄素材');
-  await page.screenshot({ path: `/tmp/voidplayer-admin-library-light-${browserName}.png` });
+  await page.screenshot({ path: browserArtifact(`voidplayer-admin-library-light-${browserName}.png`) });
   // Cross-tab theme synchronization uses the existing shared browser preference.
   await player.evaluate(() => localStorage.setItem('voidplayer.theme', 'dark'));
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
-  await page.screenshot({ path: `/tmp/voidplayer-admin-library-dark-${browserName}.png` });
-  await page.locator('#roots-form').screenshot({path:`/tmp/voidplayer-admin-roots-card-${browserName}.png`});
+  await page.screenshot({ path: browserArtifact(`voidplayer-admin-library-dark-${browserName}.png`) });
+  await page.locator('#roots-form').screenshot({path:browserArtifact(`voidplayer-admin-roots-card-${browserName}.png`)});
   await page.getByRole('button', { name: '日志', exact: true }).click();
   assert.ok(await page.locator('.admin-log-retention').evaluate(el => el.getBoundingClientRect().bottom <= document.querySelector('.admin-log-tabs').getBoundingClientRect().top));
   await page.locator('#log-storage h3').filter({ hasText: '上传报告' }).waitFor();
@@ -855,7 +856,7 @@ try {
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: '下载', exact: true }).click()]);
   assert.equal(download.suggestedFilename(), log.name);
   assert.equal(await page.locator('#log-json').evaluate(e => e.clientHeight > 350 && e.clientWidth > 500), true, 'log JSON must use the available content area');
-  await page.screenshot({ path: `/tmp/voidplayer-admin-logs-dark-${browserName}.png` });
+  await page.screenshot({ path: browserArtifact(`voidplayer-admin-logs-dark-${browserName}.png`) });
   await page.getByRole('button', { name: '删除选中日志', exact: true }).click(); await page.getByRole('button', { name: '取消', exact: true }).click();
   assert.equal((await (await fetch(base + '/api/admin/logs')).json()).entries.length, 1);
   await page.getByRole('button', { name: '删除选中日志', exact: true }).click(); await page.getByRole('button', { name: '删除日志', exact: true }).click();
@@ -887,13 +888,13 @@ try {
     if (kind !== 'storage') { assert.ok(result.client.bytes > 0); assert.ok(result.client.elapsedMs > 0); }
     assert.ok(!(await page.locator('#measure-rate').textContent()).includes('NaN'));
   }
-  await page.screenshot({ path: `/tmp/voidplayer-admin-measure-dark-${browserName}.png` });
+  await page.screenshot({ path: browserArtifact(`voidplayer-admin-measure-dark-${browserName}.png`) });
   assert.equal(await page.locator('.admin-measure-metrics > div').first().evaluate(tile => getComputedStyle(tile).background),
     await page.locator('#pane-overview .admin-metrics > div').first().evaluate(tile => getComputedStyle(tile).background),
     'overview and measurements share the same neutral metric surface');
   await player.evaluate(() => localStorage.setItem('voidplayer.theme', 'light'));
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
-  await page.screenshot({ path: `/tmp/voidplayer-admin-measure-light-${browserName}.png` });
+  await page.screenshot({ path: browserArtifact(`voidplayer-admin-measure-light-${browserName}.png`) });
   // Hold the first browser transfer so cancellation is exercised mid-task,
   // independent of how quickly localhost can exhaust the byte budget.
   await page.route('**/api/admin/measurements/*/transfer', async route => { await new Promise(r => setTimeout(r, 400)); await route.continue().catch(() => {}); });
@@ -918,7 +919,7 @@ try {
         });
         assert.ok(visible, `${name} stays visible in a single row of categories`);
       }
-      await page.screenshot({ path: `/tmp/voidplayer-admin-${name}-${width}-${browserName}.png` });
+      await page.screenshot({ path: browserArtifact(`voidplayer-admin-${name}-${width}-${browserName}.png`) });
     }
   }
   assert.equal(await page.locator('[data-pane=quality], [data-pane=tasks], [data-pane=discovery]').count(), 0);
@@ -929,7 +930,7 @@ try {
   }
   await page.setViewportSize({ width: 390, height: 820 });
   await page.getByRole('button', { name: '媒体库', exact: true }).click();
-  await page.screenshot({ path: `/tmp/voidplayer-admin-library-narrow-${browserName}.png` });
+  await page.screenshot({ path: browserArtifact(`voidplayer-admin-library-narrow-${browserName}.png`) });
   assert.equal(await page.getByRole('link', { name: '返回播放器', exact: true }).isVisible(), true, 'mobile keeps a return link');
   const backBox = await page.getByRole('link', { name: '返回播放器', exact: true }).boundingBox();
   assert.ok(backBox.x >= 0 && backBox.x + backBox.width <= 390, 'mobile return link stays inside the viewport');

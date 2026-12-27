@@ -6,8 +6,13 @@ import path from 'node:path';
 import os from 'node:os';
 import {preparationReceiptObserver} from '../../scripts/testing/preparation-receipt.mjs';
 import {installAdminObservationLifecycle} from '../../scripts/testing/admin-observation-lifecycle.mjs';
-import { withBrowserFixture } from '../../scripts/testing/browser-fixture.mjs';
+import { browserArtifact, withBrowserFixture } from '../../scripts/testing/browser-fixture.mjs';
 import { chromiumLaunchOptions } from '../../scripts/testing/browser-engines.mjs';
+
+test('browser screenshots stay in the runner artifact directory on each host', () => {
+  const root = path.join(os.tmpdir(), 'test folder', '浏览器');
+  assert.equal(browserArtifact(path.join('..', 'frame.png'), root), path.join(root, 'frame.png'));
+});
 
 test('hosted graphics flags select a presenting browser and preserve caller launch options', () => {
   const options = { headless: true, timeout: 1234, args: ['--no-sandbox', '--enable-unsafe-webgpu'] };

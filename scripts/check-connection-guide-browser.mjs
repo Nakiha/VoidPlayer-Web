@@ -1,3 +1,4 @@
+import { browserArtifact } from './testing/browser-fixture.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -86,18 +87,18 @@ try {
   assert.equal(download.suggestedFilename(), 'voidplayer-ca.crt');
   assert.equal(await readFile(await download.path(), 'utf8'), service.tls.ca);
   await page.locator('[data-os="windows"]').click();
-  await page.screenshot({ path: '/tmp/voidplayer-connection-windows.png', fullPage: true });
+  await page.screenshot({ path: browserArtifact('voidplayer-connection-windows.png'), fullPage: true });
   await page.locator('[data-os="macos"]').click(); await page.emulateMedia({ colorScheme: 'dark' });
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
   await page.waitForFunction(() => !document.getAnimations().some(animation => animation.playState === 'running'));
-  await page.screenshot({ path: '/tmp/voidplayer-connection-macos.png', fullPage: true });
+  await page.screenshot({ path: browserArtifact('voidplayer-connection-macos.png'), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await checkExplanation();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.locator('.connection-fingerprint summary').click();
   assert.equal(await page.locator('#connection-fingerprint').innerText(), service.tls.fingerprint);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'expanded fingerprint fits mobile');
-  await page.screenshot({ path: '/tmp/voidplayer-connection-mobile.png', fullPage: true });
+  await page.screenshot({ path: browserArtifact('voidplayer-connection-mobile.png'), fullPage: true });
   await page.setViewportSize({ width: 320, height: 740 });
   await page.locator("#connection-title").scrollIntoViewIfNeeded();
   await checkExplanation();

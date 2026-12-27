@@ -145,7 +145,6 @@ jobs:
             .run/browser-fixtures/bitstream-*-${{ matrix.engine }}/
             .run/browser-fixtures/browser-contracts-${{ matrix.engine }}/
             .run/playback-reports/
-            /tmp/voidplayer-*.png
           if-no-files-found: error
           retention-days: 14
 
