@@ -11,6 +11,9 @@ import { selectAnalysisMatrixRows } from '../../scripts/testing/analysis-matrix.
 import { testManifest, validateManifest, selectCases, validateCiBrowserCoverage } from '../../scripts/testing/manifest.mjs';
 
 const clone = () => structuredClone(testManifest);
+const retired = JSON.parse(readFileSync(new URL('../../docs/evidence/retired-test-entrypoints.json', import.meta.url), 'utf8')).aliases;
+const migrated = JSON.parse(readFileSync(new URL('../uri-state-migration.json', import.meta.url), 'utf8')).replacements;
+const priorScript = row => retired.find(old => old.caseIds.includes(row.id))?.script ?? row.script;
 test('direct media diagnostics may skip missing tools locally but fail in CI', async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'vp-no-core-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -33,14 +36,12 @@ test('npm test enumerates the complete unit catalog with no lost or repeated com
   assert.equal(result.status, 0, result.stderr);
   const selection = JSON.parse(result.stdout);
   assert.deepEqual(selection, selectCases({ suite: 'unit' }));
-  const legacy = readdirSync(path.join(root, 'test')).filter(file => /\.test\.(ts|mjs)$/.test(file)).map(file => `test/${file}`).concat(testManifest.cases.filter(row=>row.suites.includes('unit')&&!row.implementation&&/^test\/(?:unit|contract|media)\//.test(row.script)).map(row=>row.script)).sort();
+  const files = readdirSync(path.join(root, 'test'), { recursive: true })
+    .filter(file => /\.test\.(ts|mjs)$/.test(file)).map(file => 'test/' + file.split(path.sep).join('/')).sort();
   for (const platform of ['linux', 'darwin', 'win32']) {
     const selected = selectCases({ suite: 'unit', platform });
     assert.deepEqual(selected.excluded, []);
-    const retired=selected.selected.filter(row=>row.retiredAlias).map(row=>row.script);
-    assert.deepEqual(selected.selected.map(row => row.script).sort(), [...legacy,...retired].sort());
-    const implementations = selected.selected.map(row => row.implementation ?? row.script);
-    assert.equal(new Set(implementations).size, legacy.length+retired.length);
+    assert.deepEqual(selected.selected.map(row => row.script).sort(), files);
   }
 });
 test('every existing test and check has an explicit registration or explained tool classification', () => assert.equal(validateManifest(), true));
@@ -100,7 +101,8 @@ test('coverage floor retains original commands, required cells and CI membership
       for (const suite of cell.ci) assert.ok(replacements.some(row => row.suites.includes(suite)), `${cell.id}: replacement CI ${suite}`);
       continue;
     }
-    for (const key of ['script', 'engines', 'platforms', 'inputs', 'required', 'env']) assert.deepEqual(row[key], cell[key], `${cell.id}: changed ${key}`);
+    assert.equal(priorScript(row), cell.script, cell.id + ': lost original script mapping');
+    for (const key of ['engines', 'platforms', 'inputs', 'required', 'env']) assert.deepEqual(row[key], cell[key], `${cell.id}: changed ${key}`);
     const canonical = row.implementation ?? row.script;
     const expectedCommand = cell.command.map(arg => arg === cell.script ? canonical : arg === './' + cell.script ? './' + canonical : arg);
     assert.deepEqual(row.command, expectedCommand, `${cell.id}: changed command arguments beyond the entry migration`);
@@ -144,13 +146,22 @@ test('single-engine scripts cannot be advertised as a different browser matrix',
   }
 });
 
+test('retired paths map once to a live owner or the recorded URI replacements', () => {
+  const seen = new Set();
+  for (const { script, implementation, caseIds } of retired) {
+    assert.throws(() => readFileSync(new URL('../../' + script, import.meta.url)), { code: 'ENOENT' });
+    for (const id of caseIds) {
+      assert.ok(!seen.has(id), id);
+      seen.add(id);
+      const row = testManifest.cases.find(candidate => candidate.id === id);
+      if (row) assert.equal(row.script, implementation, id);
+      else assert.ok(migrated[id]?.length && migrated[id].every(name => testManifest.cases.some(c => c.id === name)), id);
+    }
+  }
+});
+
 test('compatibility entries point to registered domain implementations without changing CLI behavior', () => {
   for (const row of testManifest.cases.filter(row => row.implementation)) {
-    if(row.retiredAlias){
-      const retired=JSON.parse(readFileSync(new URL('../../docs/evidence/retired-test-entrypoints.json',import.meta.url),'utf8')).aliases;
-      assert.ok(retired.some(entry=>entry.script===row.script&&entry.implementation===row.implementation&&entry.caseIds.includes(row.id)));
-      assert.throws(()=>readFileSync(new URL('../../'+row.script,import.meta.url)),{code:'ENOENT'});continue;
-    }
     const entry = readFileSync(new URL('../../' + row.script, import.meta.url), 'utf8').replace(/^\/\/.*$/gm, '').trim();
     const match = /^(?:import|export \* from) ['"]([^'"]+)['"];?$/.exec(entry);
     assert.ok(match, `${row.id}: entry must only load its implementation`);
@@ -367,7 +378,7 @@ test('all remaining npm commands retain their literal legacy stages and defaults
    const row=selection.selected[i],entry=row.implementation??row.script;
    const at=command.findIndex(arg=>arg.startsWith('scripts/')||arg.startsWith('test/'));
    if (row.script === 'scripts/testing/browser/workspace/uri-state.mjs') { assert.equal(row.required, true); return; }
-   assert.equal(command[at],row.script,`${alias}: same legacy owner`);command[at]=entry;
+   assert.equal(command[at],priorScript(row),`${alias}: same legacy owner`);command[at]=entry;
    assert.deepEqual(row.command,command,alias);assert.equal(row.required,true,'legacy npm failure remains blocking even for a manual stage');
    const canonical=testManifest.cases.find(candidate=>candidate.id===row.id);
    for(const field of ['timeoutMs','fixtures','tools','build','platforms','artifacts','restrictions','kind'])assert.deepEqual(row[field],canonical[field],`${alias} ${field}`);

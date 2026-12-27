@@ -1,6 +1,6 @@
 # 脚本职责索引
 
-自动回归的选择以 [测试清单](testing/manifest.json) 为准；本地与 CI 共用 [执行入口](run-tests.mjs)。使用说明见 [验证文档](../docs/testing.md)。原有顶层命令保留兼容，实际实现通过清单的 `implementation` 关联；不要同时执行兼容入口与实现文件。
+自动回归的选择以 [测试清单](testing/manifest.json) 为准；本地与 CI 共用 [执行入口](run-tests.mjs)。使用说明见 [验证文档](../docs/testing.md)。Node 测试直接执行所属目录下的文件。仍有顶层兼容脚本时，清单的 `implementation` 指向实际文件。每项只执行一次。
 
 | 职责 | 目录或保留的专用入口 | 使用方式 |
 | --- | --- | --- |

@@ -21,7 +21,7 @@ WebCodecs 请求硬件优先。此偏好表示浏览器接受了配置，不是�
 复现：
 
 ```sh
-node --test test/hevc-timeline.test.ts
+node --test test/media/hevc-timeline.test.ts
 npm run test:hevc-timeline:browser
 ```
 

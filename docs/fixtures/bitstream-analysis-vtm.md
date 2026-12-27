@@ -28,7 +28,7 @@ ffmpeg -y -hide_banner -loglevel error -i fixtures/video/h266_10s_1920x1080.mp4 
 .run/issue56-vtm/source/bin/umake/clang-21.0/arm64/release/DecoderApp -b .run/issue56-vtm/first17.vvc --TraceFile=.run/issue56-vtm/all-blocks.vtmbmsstats '--TraceRule=D_BLOCK_STATISTICS_ALL:poc>=0' > .run/issue56-vtm/decode-all.log 2>&1
 python3 scripts/tools/fixtures/read-vtm-analysis.py .run/issue56-vtm/source .run/issue56-vtm/all-blocks.vtmbmsstats .run/issue56-vtm/decode-all.log fixtures/video/h266_10s_1920x1080.mp4 .run/issue56-vtm/first17.vvc .run/issue56-vtm/regenerated.json
 diff -u docs/fixtures/bitstream-analysis-vtm.json .run/issue56-vtm/regenerated.json
-node --test --test-name-pattern='independent VTM' test/bitstream-analysis-core.test.ts
+node --test --test-name-pattern='independent VTM' test/media/bitstream-analysis-core.test.ts
 ```
 
 本次 VTM 全 17 帧成功退出，原始 trace 约 288 MiB，约 9 秒解码。必须对所有 POC 开启 tracing：仅筛部分 POC 会在此 VTM 修订遗留 geo context，触发内置统计断言，不能用异常退出的片段生成答案。生成器拒绝含 ERROR 或缺少正常结束标记的日志。日常 CI 只读已冻结答案运行真实 WASM，不在每次测试下载或编译 VTM。

@@ -48,7 +48,7 @@ DASH 常用分片 MP4，但「moov 放在前面」本身不能判断文件是否
 ```sh
 npm run build
 npm run test:fast
-node --test test/session.test.ts test/worker-rpc.test.ts test/opportunistic-audio.test.ts
+node --test test/unit/session.test.ts test/contract/worker-rpc.test.ts test/unit/opportunistic-audio.test.ts
 node scripts/check-opportunistic-audio-browser.mjs chromium
 AUDIO_CONTAINER=fragmented node scripts/check-opportunistic-audio-browser.mjs chromium
 AUDIO_CONTAINER=mkv AUDIO_INPUT=local node scripts/check-opportunistic-audio-browser.mjs chromium

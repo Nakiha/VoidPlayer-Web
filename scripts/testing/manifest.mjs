@@ -25,11 +25,8 @@ export function validateManifest(manifest = testManifest, root = repositoryRoot)
     if (!/^(scripts|test)\//.test(row.script) || row.script.split('/').includes('..')) fail(`${row.id}: unsafe script path`);
     if (!/^[a-z0-9][a-z0-9-]*$/.test(row.id) || ids.has(row.id)) fail(`Invalid or duplicate ID: ${row.id}`);
     ids.add(row.id); registered.add(row.script);
-    if(row.retiredAlias!==undefined){
-      const file=path.join(root,'docs/evidence/retired-test-entrypoints.json');
-      const retired=existsSync(file)?JSON.parse(readFileSync(file,'utf8')).aliases:[];
-      if(row.retiredAlias!==true||!row.implementation||existsSync(path.join(root,row.script))||!retired.some(entry=>entry.script===row.script&&entry.implementation===row.implementation&&entry.caseIds.includes(row.id)))fail(`${row.id}: invalid retired alias record`);
-    }else if (!existsSync(path.join(root, row.script))) fail(`Dangling script: ${row.script}`);
+    if ('retiredAlias' in row) fail(row.id + ': use the canonical script path');
+    if (!existsSync(path.join(root, row.script))) fail(`Dangling script: ${row.script}`);
     if (row.implementation !== undefined) {
       if (typeof row.implementation !== 'string' || !/^(scripts\/testing\/browser|scripts\/tools\/(development|fixtures|diagnostics|perf|release)|test\/(unit|contract|media))\//.test(row.implementation) || row.implementation.split('/').includes('..')) {
         fail(`${row.id}: unsafe implementation path`);

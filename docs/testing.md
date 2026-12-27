@@ -432,13 +432,13 @@ await phase('scroll-charts', () => page.waitForFunction(
 
 ### 覆盖下限与兼容入口
 
-`test/testing-coverage-baseline.json` 保存迁移时已有 case × engine × platform × input、执行命令、required 属性与 CI 归属下限；`test/test-manifest.test.mjs` 检查每格仍存在。`uncovered` 保留原有 20 格，并补齐此前遗漏的 16 格；CI 按 Chromium/WebKit 拆分执行。FLV startup 两引擎、HEVC 的两引擎 × 本地/远程（各两次重开）、FATE 内部矩阵和原生 Node/Bun 三平台验证都保留。本地 `unit` 仍运行完整 Node 验证；CI 由 `source` 提前验证无需媒体的逻辑，`ci-node-media` 只运行剩余 Node 用例；断言、媒体和参考结果不变。新增 case 必须显式登记，删除矩阵项或 required 属性会使契约失败。不得改写覆盖下限文件来掩盖覆盖减少；新增基础设施用例和工具可追加登记。
+`test/testing-coverage-baseline.json` 保存迁移时已有 case × engine × platform × input、执行命令、required 属性与 CI 归属下限；`test/contract/test-manifest.test.mjs` 检查每格仍存在。`uncovered` 保留原有 20 格，并补齐此前遗漏的 16 格；CI 按 Chromium/WebKit 拆分执行。FLV startup 两引擎、HEVC 的两引擎 × 本地/远程（各两次重开）、FATE 内部矩阵和原生 Node/Bun 三平台验证都保留。本地 `unit` 仍运行完整 Node 验证；CI 由 `source` 提前验证无需媒体的逻辑，`ci-node-media` 只运行剩余 Node 用例；断言、媒体和参考结果不变。新增 case 必须显式登记，删除矩阵项或 required 属性会使契约失败。不得改写覆盖下限文件来掩盖覆盖减少；新增基础设施用例和工具可追加登记。
 
 契约测试解析发布与身份工作流中的 suite/case 选择和引擎/输入矩阵，要求每个 required 浏览器组合都被实际选择；移除 job、漏掉矩阵引擎或新用例未接入 CI 会失败。
 
 CI 细分套件是统一清单的标签，本地执行相同标签会枚举相同的平台适用 case；不是第二份脚本列表。发布依赖测试继续确保所有 required job 成功才能汇总和创建草稿。`ci-native-http` / `ci-identity-http` 使用隔离数据模拟远程 HTTP 入口；`ci-native-https` 与 `ci-https` 涉及临时证书信任，入口要求 `CI=true` 的一次性主机，普通本地运行会明确失败而不会修改信任。
 
-旧 npm 命令和脚本路径保持兼容，包括它们的既有默认引擎、参数和构建行为。例如 `npm run test:browser` 委托 runner 的 `--alias test:browser`，由现有清单 case 的 `npmAliases` 绑定选择默认 WebKit，传入 `chromium` 只选择原来的 Chromium 基础 UI case；准备步骤、默认参数和执行命令来自唯一 case 定义，别名不再独立编排 build。`npm run test:browser -- chromium --filter=子用例名` 保留原筛选参数，并在选择记录标记部分执行；未匹配任何检查必须失败，CI 覆盖枚举不能把筛选后的 case 算成完整覆盖。它仍不是完整浏览器套件；连续执行旧带 build 的命令仍会重复构建，需要完整或组合检查时使用新套件入口。浏览器领域实现归入 `scripts/testing/browser/{ui,annotations,media,workspace}/`；Node 实现按职责归入 `test/{unit,contract,media}/`，可复用模块归入 `test/helpers/`。顶层旧脚本和 Node 文件保留薄入口，清单的 `implementation` 记录实际文件。只选择旧入口或实际文件中的一处执行，不能同时枚举两处导致重复用例；`npm test` 委托 `node scripts/run-tests.mjs unit`，与 CI 使用相同的 case ID、准备步骤、超时及逐项结果；不再依赖顶层 glob。`npm test -- --list` 枚举适用用例，`npm test -- --case node-test-manifest` 可缩小选择。runner 逐项运行，原来的 Node `--test-concurrency=4` 不再维护另一份调度；参数使用 runner 的选择选项，单文件 Node/Bun 命令和旧脚本路径保持兼容。契约检查旧入口指向、唯一实现归属，以及漏登记或悬空实现。开发、夹具、诊断、性能和发布工具分列于 `scripts/tools/`，入口与保留专用工具见 [脚本职责索引](../scripts/README.md)。逐项覆盖下限见 `test/testing-coverage-baseline.json`，当前选择以统一清单为准。
+npm 命令保留原有默认引擎、参数和构建行为。例如 `npm run test:browser` 委托 runner 的 `--alias test:browser`，由现有清单 case 的 `npmAliases` 绑定选择默认 WebKit，传入 `chromium` 只选择原来的 Chromium 基础 UI case；准备步骤、默认参数和执行命令来自唯一 case 定义，别名不再独立编排 build。`npm run test:browser -- chromium --filter=子用例名` 保留原筛选参数，并在选择记录标记部分执行；未匹配任何检查必须失败，CI 覆盖枚举不能把筛选后的 case 算成完整覆盖。它仍不是完整浏览器套件；连续执行旧带 build 的命令仍会重复构建，需要完整或组合检查时使用新套件入口。浏览器领域实现归入 `scripts/testing/browser/{ui,annotations,media,workspace}/`；Node 实现按职责归入 `test/{unit,contract,media}/`，可复用模块归入 `test/helpers/`。Node 测试直接登记实际文件。仍有脚本兼容入口时，清单用 `implementation` 记录实际文件。只选择旧入口或实际文件中的一处执行，不能同时枚举两处导致重复用例；`npm test` 委托 `node scripts/run-tests.mjs unit`，与 CI 使用相同的 case ID、准备步骤、超时及逐项结果；不再依赖顶层 glob。`npm test -- --list` 枚举适用用例，`npm test -- --case node-test-manifest` 可缩小选择。runner 逐项运行，原来的 Node `--test-concurrency=4` 不再维护另一份调度；参数使用 runner 的选择选项，单文件 Node/Bun 命令使用所属目录中的实现文件。契约检查旧入口指向、唯一实现归属，以及漏登记或悬空实现。开发、夹具、诊断、性能和发布工具分列于 `scripts/tools/`，入口与保留专用工具见 [脚本职责索引](../scripts/README.md)。逐项覆盖下限见 `test/testing-coverage-baseline.json`，当前选择以统一清单为准。
 
 ## 准备
 
@@ -464,7 +464,7 @@ FLV 样片生成需要 Python 3、ffmpeg 和 ffprobe。`fixtures/`、`dist/` 和
 npm test
 npm run build
 npm run test:browser
-node --test test/range-reader.test.ts test/mp4-packets.test.ts test/range-media.test.ts
+node --test test/media/range-reader.test.ts test/media/mp4-packets.test.ts test/media/range-media.test.ts
 npm run test:range:browser
 ```
 
@@ -472,7 +472,7 @@ npm run test:range:browser
 
 | 改动 | 补充验证 |
 | --- | --- |
-| 页面启动、模块载入与失败提示 | `npm run test:startup:browser`、`node --test test/startup.test.ts` |
+| 页面启动、模块载入与失败提示 | `npm run test:startup:browser`、`node --test test/unit/startup.test.ts` |
 | 标注交互、采样与图层 | `npm run test:annotations:browser`、`npm run test:annotations:rendering` |
 | 设置窗口、分类导航、焦点、日志及窄屏布局 | `npm run test:settings:browser` |
 | 工作区导入导出、失败回滚、外观设置及进度回跳 | `npm run test:workspace:browser` |
@@ -531,7 +531,7 @@ GitHub CI 只运行 `--functional-only`，检查载入、真实呈现、解码�
 
 POSIX 发布权限由打包阶段统一固定：主程序/目录 `0755`、普通资源 `0644`，归档后再次检查包内主程序权限；原生发布回归解压后直接执行，禁止在测试中补 chmod。已有 `node-release-pipeline` 用例增加 `0644` 无执行位与 `0700` 仅构建用户可执行的故障注入，独立核对 tar 内权限、解压权限与真实启动输出；复用原清单，无新增矩阵，使用小型临时脚本与归档，成本约数百毫秒，不依赖媒体/core。
 
-远程 WASM 专项验证包含 MP4/VVC 索引不遍历 mdat、与原 FFmpeg 路径逐像素对比、B 帧/GOP 随机跳转和尾帧、5 GiB 稀疏来源、Range 响应校验与取消。`range-media.test.ts` 使用真实本地 HTTP 服务；`range-reader.test.ts` 使用可控响应检查缓存与 AVIO 桥接，不替代浏览器网络验证。私有 FLV 继续由 `test/flv.test.ts` 和 `test:flv:browser` 覆盖。
+远程 WASM 专项验证包含 MP4/VVC 索引不遍历 mdat、与原 FFmpeg 路径逐像素对比、B 帧/GOP 随机跳转和尾帧、5 GiB 稀疏来源、Range 响应校验与取消。`range-media.test.ts` 使用真实本地 HTTP 服务；`range-reader.test.ts` 使用可控响应检查缓存与 AVIO 桥接，不替代浏览器网络验证。私有 FLV 继续由 `test/media/flv.test.ts` 和 `test:flv:browser` 覆盖。
 
 ## 专项回归与行为边界
 
@@ -539,9 +539,9 @@ POSIX 发布权限由打包阶段统一固定：主程序/目录 `0755`、普通
 
 ### FLV first-frame and shared index cache
 
-`node --test test/flv-startup.test.ts test/frame-index-cache.test.ts` checks checkpoint resume, bounded reads, index deadlines, decoder retry, cache schema/version validation, persistence, deletion and offline storage.
+`node --test test/unit/flv-startup.test.ts test/unit/frame-index-cache.test.ts` checks checkpoint resume, bounded reads, index deadlines, decoder retry, cache schema/version validation, persistence, deletion and offline storage.
 
-After syncing the pinned core and generating `standard-h264.flv`, run `node --test test/flv-background.test.ts` and `npm run test:flv:startup`. The fixture appends a sparse 256 MiB audio tail and blocks reads beyond the initial 64 KiB. The first decoded/drawn frame must arrive while the tail remains blocked. After release, the completed index becomes available, a second opening reuses the cache without rebuilding, and playback plus administrator UI/WebMCP clearing are checked. Run `node scripts/check-flv-startup-browser.mjs webkit` for WebKit.
+After syncing the pinned core and generating `standard-h264.flv`, run `node --test test/media/flv-background.test.ts` and `npm run test:flv:startup`. The fixture appends a sparse 256 MiB audio tail and blocks reads beyond the initial 64 KiB. The first decoded/drawn frame must arrive while the tail remains blocked. After release, the completed index becomes available, a second opening reuses the cache without rebuilding, and playback plus administrator UI/WebMCP clearing are checked. Run `node scripts/check-flv-startup-browser.mjs webkit` for WebKit.
 
 FLV startup reads the configuration and first video packet, then flushes the decoder to display that frame. Local files and arbitrary URLs resume the client scanner from the saved tag offset; seeks wait only for the required published prefix. Version-pinned library URLs instead start or join the server shared-parser disk scan, receive progress, and import resumable chunks of the completed document. That server path does not publish playable prefixes during scanning, so seeks beyond startup coverage wait for completion. Index work does not block the first presentation. Duration is provisional until finality, exposed as `indexState` in session metadata and the inspector; a failed library build is not silently replaced with a browser full-file scan.
 
@@ -549,23 +549,23 @@ Media indexes are stored in `library.sqlite` schema 7, keyed by media ID/version
 
 Administrators can list/search and clear individual versions or all caches under **帧索引缓存**. `list_frame_indexes` and `clear_frame_indexes` are registered through WebMCP in both the player and administration page and share the same client functions and server authorization.
 
-暂停续播回归：`test/session.test.ts` 验证双轨连续暂停/恢复不重新 seek 或创建迭代器；定位、替换及释放会销毁原队列。`test/playback.test.ts` 验证暂停期间未完成解码最多归还当前一帧、不继续拉取，且未显示的帧不会被丢弃。播放队列仍按 4 帧 / 64 MiB 双重背压限制，允许单帧超预算以保证进展；原生帧按 allocationSize 估算像素存储，格式不可见时才按 RGBA 估算。该值不包含解码器内部参考帧、Mediabunny 预解码队列或 GPU 的全部开销。暂停保留这些有界解码资源以便快速续播，移除轨道才完全释放。
+暂停续播回归：`test/unit/session.test.ts` 验证双轨连续暂停/恢复不重新 seek 或创建迭代器；定位、替换及释放会销毁原队列。`test/unit/playback.test.ts` 验证暂停期间未完成解码最多归还当前一帧、不继续拉取，且未显示的帧不会被丢弃。播放队列仍按 4 帧 / 64 MiB 双重背压限制，允许单帧超预算以保证进展；原生帧按 allocationSize 估算像素存储，格式不可见时才按 RGBA 估算。该值不包含解码器内部参考帧、Mediabunny 预解码队列或 GPU 的全部开销。暂停保留这些有界解码资源以便快速续播，移除轨道才完全释放。
 
 `check-http-playback.mjs --functional-only` 在真实 MP4/WebCodecs 上验证暂停无时间推进、快速反复续播不重新 configure 解码器，并继续执行原有双轨内存与资源释放检查。性能基准仍独立记录，避免把续播改善等同于持续解码达到实时。
 
-失败诊断：`test/media-diagnostics.test.ts` 覆盖带 CRC 的 PAT/PMT、跨包 PSI、连续计数缺口、188/192/204 字节 TS 包，以及 AVS3 (0xD4)、HEVC (0x24)、私有 PES (0x06) 不误识别。只有所有打开路径都失败且不是网络/资源错误时，才额外探测至多 64 KiB、远程读取至多等待 1.5 秒。诊断报告 PMT 声明的编码，不把声明当作码流有效性证明；探测失败保留原错误，不扩大下载范围。
+失败诊断：`test/unit/media-diagnostics.test.ts` 覆盖带 CRC 的 PAT/PMT、跨包 PSI、连续计数缺口、188/192/204 字节 TS 包，以及 AVS3 (0xD4)、HEVC (0x24)、私有 PES (0x06) 不误识别。只有所有打开路径都失败且不是网络/资源错误时，才额外探测至多 64 KiB、远程读取至多等待 1.5 秒。诊断报告 PMT 声明的编码，不把声明当作码流有效性证明；探测失败保留原错误，不扩大下载范围。
 
-FLV 损坏恢复：`test/flv-recovery.test.ts` 和 `test/flv.test.ts` 验证首帧优先、尾部截断与有界内部重同步。已有有效配置和起始关键包后，标签类型/flags、stream ID、PreviousTagSize 或不完整标签等结构损坏会尝试有预算的重新定位；后续必须同时证明标签结构和独立解码锚点，不能仅凭容器 key 标志恢复。找不到安全锚点或耗尽预算时保留已验证前缀，配置头或起始关键帧缺失仍失败。IO/版本变化、取消、不支持的编码/配置和资源限制不转成可缓存的损坏文件。时长来自保留包的真实时间戳；`indexIntegrity` 区分 complete / recovered / prefix，警告及 `indexTruncatedAt` 保留损坏边界，索引 complete 仅表示终态。共享 FLV 帧索引为 schema 3 / `flv-demux-v3`，保存恢复间隙、损坏原因与解码边界；旧格式按新身份重建，客户端和服务器需一起升级。详细恢复预算与准入见 [FLV 时间线](flv-timeline.md#damaged-tails)和 [容器恢复](container-recovery.md)。
+FLV 损坏恢复：`test/unit/flv-recovery.test.ts` 和 `test/media/flv.test.ts` 验证首帧优先、尾部截断与有界内部重同步。已有有效配置和起始关键包后，标签类型/flags、stream ID、PreviousTagSize 或不完整标签等结构损坏会尝试有预算的重新定位；后续必须同时证明标签结构和独立解码锚点，不能仅凭容器 key 标志恢复。找不到安全锚点或耗尽预算时保留已验证前缀，配置头或起始关键帧缺失仍失败。IO/版本变化、取消、不支持的编码/配置和资源限制不转成可缓存的损坏文件。时长来自保留包的真实时间戳；`indexIntegrity` 区分 complete / recovered / prefix，警告及 `indexTruncatedAt` 保留损坏边界，索引 complete 仅表示终态。共享 FLV 帧索引为 schema 3 / `flv-demux-v3`，保存恢复间隙、损坏原因与解码边界；旧格式按新身份重建，客户端和服务器需一起升级。详细恢复预算与准入见 [FLV 时间线](flv-timeline.md#damaged-tails)和 [容器恢复](container-recovery.md)。
 
 真实 HEVC/私有 VVC/AVC 回归在完整码流后追加残缺视频标签，验证连续取帧、前后定位、尾帧及警告。首帧浏览器夹具包含被阻塞的大尾部和最终残缺标签，验证后台恢复、播放基准、警告显示与服务器缓存复用。缺失包可能是其他完整包的参考帧，因此恢复不保证任意损坏流都能输出每一帧；解码失败保留上下文并停止重复调用失败的解码器。worker 原始异常堆栈进入现有本地诊断日志，不额外上传。
 
-FLV 同编码配置/分辨率切换：索引记录每段配置和所属视频包，新配置从关键帧开始；解码或跨段定位时切换对应配置并在段末 drain，避免丢失旧段 B 帧。WASM 复用模块，通过既有 vp_packet_open 重建上下文；WebCodecs 重新 configure。`test/flv-resolution.test.ts` 生成真实 H.264/HEVC 双分辨率文件，验证顺序帧、来回定位和缓存序列化；浏览器夹具验证实际播放跨过切换点及 UI 尺寸。尺寸由 session 在显示帧时更新，不由后台预读提前改变。不支持中途更换视频编码种类；配置切换缺少关键帧仍明确报错。
+FLV 同编码配置/分辨率切换：索引记录每段配置和所属视频包，新配置从关键帧开始；解码或跨段定位时切换对应配置并在段末 drain，避免丢失旧段 B 帧。WASM 复用模块，通过既有 vp_packet_open 重建上下文；WebCodecs 重新 configure。`test/media/flv-resolution.test.ts` 生成真实 H.264/HEVC 双分辨率文件，验证顺序帧、来回定位和缓存序列化；浏览器夹具验证实际播放跨过切换点及 UI 尺寸。尺寸由 session 在显示帧时更新，不由后台预读提前改变。不支持中途更换视频编码种类；配置切换缺少关键帧仍明确报错。
 
-HEVC 竖屏：从 hvcC 的 SPS 数组读取编码尺寸、按色度采样单位计算的 conformance window 和 VUI SAR；配置 WebCodecs codedWidth/codedHeight 与 displayAspect，切换配置时同步更新。coded 与 SPS 不一致、visible 缺失/更小/错位、宽高互换时拒绝原生首帧并走软件回退，不能仅交换画布宽高；浏览器 visible 完全包含 SPS 可见区时只做 VideoFrame 元数据收窄（同一底层资源，无像素拷贝）并记 `hevc-visible-rect-repaired` 后继续 WebCodecs，像素区域一致时才可通过 VideoFrame 显示元数据修正比例。SPS 读取有边界/数量限制，多个不同尺寸 SPS 不猜测当前生效者。`test/hevc-geometry.test.ts` 包括 736→720 的 4:2:0 裁剪、720×1272→1270 收窄修复/拒绝分支与真实竖屏/非方形 SAR。
+HEVC 竖屏：从 hvcC 的 SPS 数组读取编码尺寸、按色度采样单位计算的 conformance window 和 VUI SAR；配置 WebCodecs codedWidth/codedHeight 与 displayAspect，切换配置时同步更新。coded 与 SPS 不一致、visible 缺失/更小/错位、宽高互换时拒绝原生首帧并走软件回退，不能仅交换画布宽高；浏览器 visible 完全包含 SPS 可见区时只做 VideoFrame 元数据收窄（同一底层资源，无像素拷贝）并记 `hevc-visible-rect-repaired` 后继续 WebCodecs，像素区域一致时才可通过 VideoFrame 显示元数据修正比例。SPS 读取有边界/数量限制，多个不同尺寸 SPS 不猜测当前生效者。`test/media/hevc-geometry.test.ts` 包括 736→720 的 4:2:0 裁剪、720×1272→1270 收窄修复/拒绝分支与真实竖屏/非方形 SAR。
 
 首帧与关闭重开：原生片源保留一份首帧引用，frameAt(0) 返回独立 clone，dispose 释放缓存及活跃 sink 迭代器。添加片源不会重复解码已经在会话时间 0 的其他轨道。浏览器回归使用带预滚的 H.264 / HEVC MP4，重复定位 0 不重新 configure 解码器，双轨打开/播放/关闭循环后检查所有主线程 VideoDecoder 都已关闭，并验证竖屏上屏与采样尺寸。
 
-软件解码预滚：逐个探测负时间前缀，仅将返回时间不匹配的不可输出包移出显示索引，原始包仍留在 core 中用于解码参考。最多探测 128 个，非负时间包及其他错误不跳过。`test/preroll.test.ts` 使用真实 HEVC open-GOP 裁切文件验证首次及重复定位；浏览器回归同时覆盖原生与可用的软件回退路径。
+软件解码预滚：逐个探测负时间前缀，仅将返回时间不匹配的不可输出包移出显示索引，原始包仍留在 core 中用于解码参考。最多探测 128 个，非负时间包及其他错误不跳过。`test/media/preroll.test.ts` 使用真实 HEVC open-GOP 裁切文件验证首次及重复定位；浏览器回归同时覆盖原生与可用的软件回退路径。
 
 HDR 上屏一致性：自有色彩模式接收满足契约的高位深 PQ/HLG 平面；浏览器原生 HDR 在浮点桥接与扩展画布能力满足时输出 HDR，其余环境走 SDR 兼容预览。首帧、播放、定位应使用同一路径，截图与缩略图保持 SDR。以实际资源 transfer 为准，不用容器标签覆盖已转换资源。具体准入、降级原因与真实屏幕测试入口见 [HDR 支持](hdr-support.md)及 [色彩链路契约](color-pipeline.md)；普通呈现回归不认证物理 HDR 显示。
 
@@ -592,7 +592,7 @@ WASM 堆增长：通过 Emscripten 公开的 instantiateWasm 回调取得 core �
 ## 帧契约与 FATE 门禁
 
 先同步 core、普通样片和 FATE 样本，再运行 `npm test` / `npm run build`。
-`test/avc-geometry.test.ts` 和 `test/media-state.test.ts` 使用固定 FATE 样本。
+`test/media/avc-geometry.test.ts` 和 `test/media/media-state.test.ts` 使用固定 FATE 样本。
 
 ```
 node scripts/sync-fate-samples.mjs
@@ -627,7 +627,7 @@ npm run test:fate:browser
 
 ### 有限 fMP4 分区
 
-`node scripts/make-analysis-fmp4-fixtures.ts` 生成三 codec 的 byte-identical fragment remux 与真实视频复制/AAC traf 片源。`test/bitstream-analysis-fmp4.test.ts` 覆盖 payload/config、独立 codec/VTM 答案、真实播放 AU、跨非关键片 range、whole drain、取消、实际 Blob IO、媒体库缓存重启/补缺与 edit-list/raw ticks。`test/mp4-fragments.test.ts` 校验 addressing/defaults、64 位时间、合法 CTO 及越界/截断/时间断裂等拒绝边界。
+`node scripts/make-analysis-fmp4-fixtures.ts` 生成三 codec 的 byte-identical fragment remux 与真实视频复制/AAC traf 片源。`test/media/bitstream-analysis-fmp4.test.ts` 覆盖 payload/config、独立 codec/VTM 答案、真实播放 AU、跨非关键片 range、whole drain、取消、实际 Blob IO、媒体库缓存重启/补缺与 edit-list/raw ticks。`test/unit/mp4-fragments.test.ts` 校验 addressing/defaults、64 位时间、合法 CTO 及越界/截断/时间断裂等拒绝边界。
 
 `ci-analysis-matrix-fmp4` 在 WebKit/Chromium 各自独立 job 执行 12 个组合，保留既有每操作上限和 600 秒 case watchdog；加严跨片 seek 后的实际 presented token/遮罩精确匹配，并明确断言 VVC 的实际软件路径。原普通 MP4 与两 FLV 分区继续独立运行。
 
@@ -655,7 +655,7 @@ The fixed-baseline comparison in `docs/evidence/test-entry-migration.json` recor
 
 Every `test`/`test:*` npm command now delegates to the catalog runner. The 48 migrated legacy commands are declared by stable case IDs in `manifest.json` `npmCommands`; engine alternatives share the canonical owner, and literal legacy arguments (including package paths and required hardware flags) remain argument arrays, never shell commands. The two chained HDR commands stop after an earlier stage fails. Manual/diagnostic execution remains explicit and its failing exit is blocking when directly invoked through npm; these customized aliases cannot count toward CI matrix coverage. Use `node scripts/run-tests.mjs --list --alias <name>` to inspect the exact plan.
 
-Unreferenced thin forwarding paths listed in `docs/evidence/retired-test-entrypoints.json` are retired: use their npm alias or `node scripts/run-tests.mjs --case <id>`. Their case IDs and canonical implementations remain, and `retiredAlias` is accepted only with the checked-in matching retirement record and an absent forwarding file. Documented/imported/workflow-used forwarding entries remain compatible. A legacy top-level test glob is not the complete unit suite; `npm test` discovers every canonical unit case, including retired aliases, exactly once.
+[旧路径对照表](evidence/retired-test-entrypoints.json) 保存已移除的转发入口、实际文件与 case ID。运行时直接读取清单中的当前路径。契约测试独立检查原命令、工作流分组与迁移记录。使用 `npm test` 执行完整 Node 套件，或用 `node scripts/run-tests.mjs --case <id>` 选择单项。
 
 Release aliases keep the browser default-archive `-` token. Explicit archives bypass only the latest-release fixture; default archive selection still requires that metadata. HEVC alias `--engine` selects only that engine's local/remote cases and conflicts or unsupported engines fail before execution.
 

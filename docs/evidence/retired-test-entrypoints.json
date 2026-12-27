@@ -1,5 +1,5 @@
 {
-  "policy": "Unreferenced thin forwarding paths retired after npm aliases and execution commands moved to the canonical catalog. Use the listed stable case ID through scripts/run-tests.mjs or its npm alias. Public/documented/workflow/imported forwarding paths remain. Canonical implementations and cases are retained.",
+  "policy": "Former forwarding paths are recorded here for callers migrating to the listed case IDs and canonical commands. Browser and tool entrypoints still used directly keep their wrappers. URI-state replacements for removed workspace tests are in test/uri-state-migration.json.",
   "aliases": [
     {
       "script": "test/bitstream-analysis-ts.test.ts",
@@ -999,6 +999,274 @@
       "implementation": "test/contract/playback-trace.test.mjs",
       "caseIds": [
         "node-playback-trace"
+      ]
+    },
+    {
+      "script": "test/analysis-products-core.test.ts",
+      "implementation": "test/media/analysis-products-core.test.ts",
+      "caseIds": [
+        "node-analysis-products-core"
+      ]
+    },
+    {
+      "script": "test/analysis-products.test.ts",
+      "implementation": "test/unit/analysis-products.test.ts",
+      "caseIds": [
+        "node-analysis-products"
+      ]
+    },
+    {
+      "script": "test/mp4-fragments.test.ts",
+      "implementation": "test/unit/mp4-fragments.test.ts",
+      "caseIds": [
+        "node-mp4-fragments"
+      ]
+    },
+    {
+      "script": "test/bitstream-analysis-fmp4.test.ts",
+      "implementation": "test/media/bitstream-analysis-fmp4.test.ts",
+      "caseIds": [
+        "node-bitstream-analysis-fmp4"
+      ]
+    },
+    {
+      "script": "test/bitstream-analysis-server.test.ts",
+      "implementation": "test/media/bitstream-analysis-server.test.ts",
+      "caseIds": [
+        "node-bitstream-analysis-server"
+      ]
+    },
+    {
+      "script": "test/bitstream-analysis.test.ts",
+      "implementation": "test/unit/bitstream-analysis.test.ts",
+      "caseIds": [
+        "node-bitstream-analysis"
+      ]
+    },
+    {
+      "script": "test/bitstream-analysis-core.test.ts",
+      "implementation": "test/media/bitstream-analysis-core.test.ts",
+      "caseIds": [
+        "node-bitstream-analysis-core"
+      ]
+    },
+    {
+      "script": "test/worker-rpc.test.ts",
+      "implementation": "test/contract/worker-rpc.test.ts",
+      "caseIds": [
+        "node-worker-rpc"
+      ]
+    },
+    {
+      "script": "test/avc-geometry.test.ts",
+      "implementation": "test/media/avc-geometry.test.ts",
+      "caseIds": [
+        "node-avc-geometry"
+      ]
+    },
+    {
+      "script": "test/flv-background.test.ts",
+      "implementation": "test/media/flv-background.test.ts",
+      "caseIds": [
+        "node-flv-background"
+      ]
+    },
+    {
+      "script": "test/flv-recovery.test.ts",
+      "implementation": "test/unit/flv-recovery.test.ts",
+      "caseIds": [
+        "node-flv-recovery"
+      ]
+    },
+    {
+      "script": "test/flv-resolution.test.ts",
+      "implementation": "test/media/flv-resolution.test.ts",
+      "caseIds": [
+        "node-flv-resolution"
+      ]
+    },
+    {
+      "script": "test/flv-startup.test.ts",
+      "implementation": "test/unit/flv-startup.test.ts",
+      "caseIds": [
+        "node-flv-startup"
+      ]
+    },
+    {
+      "script": "test/flv.test.ts",
+      "implementation": "test/media/flv.test.ts",
+      "caseIds": [
+        "node-flv"
+      ]
+    },
+    {
+      "script": "test/frame-index-build-policy.test.ts",
+      "implementation": "test/unit/frame-index-build-policy.test.ts",
+      "caseIds": [
+        "node-frame-index-build-policy"
+      ]
+    },
+    {
+      "script": "test/frame-index-cache.test.ts",
+      "implementation": "test/unit/frame-index-cache.test.ts",
+      "caseIds": [
+        "node-frame-index-cache",
+        "bun-frame-index-cache"
+      ]
+    },
+    {
+      "script": "test/frame-index-scan-modes.test.ts",
+      "implementation": "test/media/frame-index-scan-modes.test.ts",
+      "caseIds": [
+        "node-frame-index-scan-modes"
+      ]
+    },
+    {
+      "script": "test/hevc-geometry.test.ts",
+      "implementation": "test/media/hevc-geometry.test.ts",
+      "caseIds": [
+        "node-hevc-geometry"
+      ]
+    },
+    {
+      "script": "test/hevc-timeline.test.ts",
+      "implementation": "test/media/hevc-timeline.test.ts",
+      "caseIds": [
+        "node-hevc-timeline"
+      ]
+    },
+    {
+      "script": "test/measurement.test.ts",
+      "implementation": "test/unit/measurement.test.ts",
+      "caseIds": [
+        "node-measurement",
+        "bun-measurement"
+      ]
+    },
+    {
+      "script": "test/media-diagnostics.test.ts",
+      "implementation": "test/unit/media-diagnostics.test.ts",
+      "caseIds": [
+        "node-media-diagnostics"
+      ]
+    },
+    {
+      "script": "test/media-state.test.ts",
+      "implementation": "test/media/media-state.test.ts",
+      "caseIds": [
+        "node-media-state"
+      ]
+    },
+    {
+      "script": "test/mp4-packets.test.ts",
+      "implementation": "test/media/mp4-packets.test.ts",
+      "caseIds": [
+        "node-mp4-packets"
+      ]
+    },
+    {
+      "script": "test/playback.test.ts",
+      "implementation": "test/unit/playback.test.ts",
+      "caseIds": [
+        "node-playback"
+      ]
+    },
+    {
+      "script": "test/preroll.test.ts",
+      "implementation": "test/media/preroll.test.ts",
+      "caseIds": [
+        "node-preroll"
+      ]
+    },
+    {
+      "script": "test/range-media.test.ts",
+      "implementation": "test/media/range-media.test.ts",
+      "caseIds": [
+        "node-range-media"
+      ]
+    },
+    {
+      "script": "test/range-reader.test.ts",
+      "implementation": "test/media/range-reader.test.ts",
+      "caseIds": [
+        "node-range-reader"
+      ]
+    },
+    {
+      "script": "test/release-pipeline.test.mjs",
+      "implementation": "test/contract/release-pipeline.test.mjs",
+      "caseIds": [
+        "node-release-pipeline"
+      ]
+    },
+    {
+      "script": "test/session.test.ts",
+      "implementation": "test/unit/session.test.ts",
+      "caseIds": [
+        "node-session"
+      ]
+    },
+    {
+      "script": "test/startup.test.ts",
+      "implementation": "test/unit/startup.test.ts",
+      "caseIds": [
+        "node-startup"
+      ]
+    },
+    {
+      "script": "test/test-manifest.test.mjs",
+      "implementation": "test/contract/test-manifest.test.mjs",
+      "caseIds": [
+        "node-test-manifest"
+      ]
+    },
+    {
+      "script": "test/opportunistic-audio.test.ts",
+      "implementation": "test/unit/opportunistic-audio.test.ts",
+      "caseIds": [
+        "node-opportunistic-audio"
+      ]
+    },
+    {
+      "script": "test/js-ts-packets.test.ts",
+      "implementation": "test/media/js-ts-packets.test.ts",
+      "caseIds": [
+        "node-js-ts-packets"
+      ]
+    },
+    {
+      "script": "test/js-ts-server-index.test.ts",
+      "implementation": "test/media/js-ts-server-index.test.ts",
+      "caseIds": [
+        "node-js-ts-server-index"
+      ]
+    },
+    {
+      "script": "test/js-ts-engine.test.ts",
+      "implementation": "test/media/js-ts-engine.test.ts",
+      "caseIds": [
+        "node-js-ts-engine"
+      ]
+    },
+    {
+      "script": "test/ts-static-psi.test.ts",
+      "implementation": "test/unit/ts-static-psi.test.ts",
+      "caseIds": [
+        "node-ts-static-psi"
+      ]
+    },
+    {
+      "script": "test/nal-framing.test.ts",
+      "implementation": "test/unit/nal-framing.test.ts",
+      "caseIds": [
+        "node-nal-framing"
+      ]
+    },
+    {
+      "script": "test/index-stream-response.test.ts",
+      "implementation": "test/unit/index-stream-response.test.ts",
+      "caseIds": [
+        "node-index-stream-response"
       ]
     }
   ]
