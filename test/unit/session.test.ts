@@ -1531,3 +1531,54 @@ test('workspace open intent cancellation fences session commit and disposes a la
     assert.deepEqual(session.getState().marks, [mark]); assert.equal(original.disposed, 0); assert.equal(late.disposed, 1);
   } finally { await session.dispose(); }
 });
+
+for (const cancel of ['external', 'pause', 'load']) {
+  test(`progressive workspace cancellation (${cancel}) releases only its own load hook`, { timeout: 2000 }, async () => {
+    const original = new ReviewSession(() => {}), session = new ReviewSession(() => {});
+    const late = media('late'), preserved = media('preserved');
+    const intent = new AbortController(), started = deferred<void>(), pending = deferred<MediaSource>();
+    try {
+      await original.load('A', async () => media('a').source);
+      await original.load('B', async () => media('b').source);
+      const doc = original.exportWorkspace('http://localhost/');
+      let count = 0;
+      const restoring = session.restoreWorkspace(doc, async () => {
+        if (!count++) return preserved.source;
+        started.resolve(); return pending.promise;
+      }, { signal: intent.signal, progressive: true, skipUnavailable: true });
+      const stopped = assert.rejects(restoring, { name: 'AbortError' });
+      await started.promise;
+      if (cancel === 'external') intent.abort();
+      else if (cancel === 'load') session.cancelLoad();
+      else session.pause();
+      await stopped;
+      pending.resolve(late.source);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(late.disposed, 1);
+      assert.equal(preserved.disposed, 0);
+      assert.equal(session.getState().tracks.length, 1);
+      assert.equal(session.getState().mediaLoad?.state, 'cancelled');
+      assert.equal(session.getState().error, null);
+      // A stale hook would abort the unrelated seek's decode controller.
+      const seeking = session.seek(40_000);
+      session.cancelLoad();
+      await seeking;
+      assert.equal(session.getState().positionUs, 40_000);
+    } finally {
+      await session.dispose();
+      await original.dispose();
+    }
+  });
+}
+
+test('a progressive draw interrupted after frame selection releases the candidate once', async () => {
+  const original = new ReviewSession(() => {}), candidate = media('candidate'), intent = new AbortController();
+  const session = new ReviewSession(() => { intent.abort(); throw intent.signal.reason; });
+  try {
+    await original.load('A', async () => media('a').source);
+    await assert.rejects(session.restoreWorkspace(original.exportWorkspace('http://localhost/'), async () => candidate.source,
+      { signal: intent.signal, progressive: true, skipUnavailable: true }), { name: 'AbortError' });
+    assert.equal(candidate.disposed, 1);
+    assert.equal(session.getState().tracks.length, 0);
+  } finally { await session.dispose(); await original.dispose(); }
+});

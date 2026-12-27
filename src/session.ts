@@ -15,6 +15,7 @@ import { type ReferenceDecode, type ColorMode, type DecodeConfiguration } from '
 import { getColorOutput, defaultColorOutput } from '../shared/color/color-output.ts';
 import type { ColorOutput } from '../shared/color/color-output.ts';
 import type { AnnotationDocument } from '../shared/review/annotation-record.ts';import {recordPresentedFrame,updateMediaInfo} from './media/state.ts';
+import { IncomingMedia } from './session/incoming-media.ts';
 import type { MediaLoadStatus, MediaOpenProgress } from './media/progress.ts';
 import { abortableLoad } from '../shared/media/io/media-abort.ts';
 import { parseWorkspace, workspaceUrl } from '../shared/review/workspace-file.ts';
@@ -244,15 +245,14 @@ export class ReviewSession {
   private actor: { id: string; name: string } | null = null;
   setActor(actor: { id: string; name: string } | null) { this.actor = actor ? { id: actor.id, name: actor.name } : null; }
   private queue: Promise<unknown> = Promise.resolve();
-  private mediaLoad: MediaLoadStatus | null = null;
+  private readonly incoming = new IncomingMedia();
+  private get mediaLoad() { return this.incoming.status; }
   private abortLoad: (() => void) | undefined;
-  private abortIncoming: (() => void) | undefined;
   // REVIEW-03：定位/解码阶段的可中止生命周期。新操作进入即中止旧解码等待，
   // 旧操作快速释放会话队列；迟到帧经 releaseLate 明确 close，不修改游标。
   private decodeAbort: AbortController | null = null;
   cancelLoad() {
-    this.abortIncoming?.();
-    if (this.mediaLoad?.state === 'loading') { this.mediaLoad.state = 'cancelled'; this.mediaLoad.finishedAt = Date.now(); }
+    this.incoming.cancel();
     this.emit();
     return this.getState();
   }
@@ -609,15 +609,20 @@ export class ReviewSession {
       this.decodeAbort = decodeController;
       const signal = decodeController.signal;
       const operation = this.queue.catch(() => {}).then(async () => {
-        if (!current() || signal.aborted) throw new DOMException('操作已被更新的请求取代。', 'AbortError');
         try {
-          const result = await withLogContext(context, () => (work as (c: () => boolean, s: AbortSignal) => Promise<T>)(current, signal));
+          if (!current() || signal.aborted) throw new DOMException('操作已被更新的请求取代。', 'AbortError');
+          const result = await withLogContext(context, () => work(current, signal));
           if (!current() || signal.aborted) throw new DOMException('操作已被更新的请求取代。', 'AbortError');
           return result;
         } catch (e) {
-          if (current()) { this.error = e instanceof Error ? e.message : String(e); this.errorDiagnostic = mediaDiagnostic(e); if (!(e instanceof Error && e.name === 'AbortError')) this.captureDiagnostics('operation-error', e); }
+          if (current() && !(e instanceof Error && e.name === 'AbortError')) {
+            this.error = errorText(e);
+            this.errorDiagnostic = mediaDiagnostic(e);
+            this.captureDiagnostics('operation-error', e);
+          }
           throw e;
         } finally {
+          if (this.decodeAbort === decodeController) this.decodeAbort = null;
           if (current()) { this.busy = false; withLogContext(context, () => this.emit()); }
         }
       });
@@ -646,8 +651,8 @@ export class ReviewSession {
     const current = () => !controller.signal.aborted && this.mediaLoad === status;
     const check = () => { if (!current()) throw controller.signal.reason ?? new DOMException('载入已被取代。', 'AbortError'); };
     const progress: MediaOpenProgress = stage => { if (current() && status.state === 'loading') { status.stage = stage; this.emit(); } };
-    this.abortIncoming = abort;
-    this.mediaLoad = status; this.error = null; this.errorDiagnostic = undefined; this.emit();
+    const detach = this.incoming.register(status, controller.signal, abort);
+    this.error = null; this.errorDiagnostic = undefined; this.emit();
     try {
       await traceOperation('session', 'load', { slot, targetPtsUs: status.targetPtsUs }, async () => {
         // Keep the queued milestone observable and never call a superseded opener.
@@ -711,7 +716,7 @@ export class ReviewSession {
       throw controller.signal.aborted ? controller.signal.reason : error;
     } finally {
       if (!committed) release();
-      if (this.abortIncoming === abort) this.abortIncoming = undefined;
+      detach();
       if (this.mediaLoad === status) this.emit();
     }
     scoped.info('media', `轨道 ${slot} 已载入`, { name: source!.info.name, requestedUs: status.targetPtsUs, positionUs: this.positionUs, frame: this.tracks.get(slot)?.frame });
@@ -1225,14 +1230,18 @@ export class ReviewSession {
   async restoreWorkspace(value: unknown, open: (info: MediaInfo, signal: AbortSignal, onProgress: MediaOpenProgress, configuration: DecodeConfiguration) => Promise<MediaSource>, options: { skipUnavailable?: boolean; progressive?: boolean; signal?: AbortSignal; onSkipped?(info: MediaInfo, error: unknown): void } = {}) {
     const document = parseWorkspace(value);
     await this.run('restoreWorkspace', { tracks: document.tracks.length, marks: document.marks.length }, (sessionCurrent, sessionSignal) => this.configuration.run(async previousConfiguration => {
-      const signal = options.signal ? AbortSignal.any([sessionSignal, options.signal]) : sessionSignal;
+      const progressive = options.progressive && options.skipUnavailable && this.tracks.size === 0;
+      const controller = new AbortController();
+      const cancel = () => controller.abort(new DOMException('工作区导入已取消。', 'AbortError'));
+      const signals = [sessionSignal, controller.signal];
+      if (options.signal) signals.push(options.signal);
+      const signal = AbortSignal.any(signals);
       const current = () => sessionCurrent() && !signal.aborted;
       signal.throwIfAborted();
       const next = new Map<Slot, Track>(); let committed = false;
       const previousChannel = getPresentationChannel();
       const retained = [...this.tracks].filter(([, track]) => !track.failure);
       const selected = new Map<Slot, DecodedFrame>();
-      const progressive = options.progressive && options.skipUnavailable && this.tracks.size === 0;
       try {
         if (document.comparison) this.configuration.apply({colorMode:document.comparison.colorMode,referenceDecode:document.comparison.referenceDecode,colorOutput:document.comparison.version===2?document.comparison.colorOutput:defaultColorOutput()});
         setPresentationChannel(document.viewport.channel ?? 'rgb');
@@ -1251,8 +1260,9 @@ export class ReviewSession {
           let source: MediaSource | undefined;
           const status: MediaLoadStatus | undefined = progressive ? { name: info.name, slot: track.slot, stage: 'queued', state: 'loading', startedAt: Date.now(), targetPtsUs: Math.max(0, document.positionUs - track.offsetUs) } : undefined;
           const progress: MediaOpenProgress = stage => { if (status && current() && !signal.aborted) { status.stage = stage; this.emit(); } };
-          if (status) { this.mediaLoad = status; this.abortIncoming = () => this.decodeAbort?.abort(new DOMException('工作区导入已取消。', 'AbortError')); this.emit(); }
+          const detach = status && this.incoming.register(status, signal, cancel);
           try {
+            if (status) this.emit();
             progress('inspect');
             source = await this.openCandidate((signal, progress, configuration) => open(info, signal, progress, configuration), signal, progress);
             if (status) {
@@ -1270,7 +1280,9 @@ export class ReviewSession {
             next.set(track.slot, { source, frame: null, offsetUs: track.offsetUs, visible: track.visible, sourceGen: ++this.nextSourceGen });
             if (progressive) {
               if (!current() || signal.aborted) throw new DOMException('工作区导入已取消。', 'AbortError');
-              this.draw(track.slot, frame); recordPresentedFrame(source, frame);
+              this.draw(track.slot, frame);
+              signal.throwIfAborted();
+              recordPresentedFrame(source, frame);
               this.tracks.get(track.slot)?.source.dispose();
               const restoredTrack = next.get(track.slot)!; restoredTrack.frame = this.frameInfo(frame);
               this.tracks.set(track.slot, restoredTrack);
@@ -1279,9 +1291,13 @@ export class ReviewSession {
               status!.state = 'complete'; status!.finishedAt = Date.now(); this.emit();
             }
           } catch (error) {
+            // A progressive peer already committed to the session is never a failed candidate.
+            if (source && this.tracks.get(track.slot)?.source === source) throw error;
+            next.delete(track.slot);
             source?.dispose();
             if (!options.skipUnavailable || signal.aborted || !current()) throw error;
-            selected.get(track.slot)?.close(); selected.delete(track.slot); next.delete(track.slot);
+            selected.get(track.slot)?.close();
+            selected.delete(track.slot);
             log.warn('session', '工作区片源恢复失败，已跳过', { slot: track.slot, name: info.name,
               sourceKind: info.source ? 'library' : 'local', sourceId: info.source?.id, reason: (error as { kind?: string })?.kind,
               httpStatus: (error as { status?: number })?.status, error: errorText(error) });
@@ -1289,7 +1305,7 @@ export class ReviewSession {
             if (progressive) {
               status!.state = 'error'; status!.error = errorText(error); status!.finishedAt = Date.now(); this.emit();
             }
-          }
+          } finally { detach?.(); }
         }
         const duration = Math.max(0, ...[...next.values()].map(t => t.source.info.durationUs + t.offsetUs));
         await this.drawAt(Math.min(document.positionUs, Math.max(0, duration - 1)), current, next, () => {
@@ -1302,7 +1318,7 @@ export class ReviewSession {
             track.source.onInfoChange = () => { if ([...this.tracks.values()].some(t => t.source === track.source)) this.emit(); };
           }
           this.marks = document.marks; this.measurements = null; this.pruneCatalog(); committed = true;
-          this.mediaLoad = null;
+          this.incoming.status = null;
           // URI restoration commits the same verified first frame as an open.
           // Offer before drawAt releases it; no extra decode or seek for covers.
           for (const [slot, track] of next) {
@@ -1320,7 +1336,6 @@ export class ReviewSession {
       } finally {
         for (const frame of selected.values()) frame.close();
         if (!committed) for (const [slot, track] of next) if (!progressive || this.tracks.get(slot)?.source !== track.source) track.source.dispose();
-        if (progressive && current()) { this.abortIncoming = undefined; if (signal.aborted && this.mediaLoad?.state === 'loading') { this.mediaLoad.state = 'cancelled'; this.mediaLoad.finishedAt = Date.now(); } }
       }
     }));
     return this.getState();
