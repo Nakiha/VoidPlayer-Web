@@ -235,8 +235,9 @@ export class PacketTimeline {
     try{return await work();}catch(error){
       const p=this.actualPacket;
       const context = `解码操作 ${operation}，目标 PTS=${target}，实际包 offset=${p?.offset}, bytes=${p?.size}, PTS=${p?.pts}, DTS=${p?.dts}, originalPTS=${p?.originalPts??p?.pts}, config=${this.configuration}，实际输出 PTS=${this.lastPts}`;
-      if (!(error instanceof MediaOpenError) &&
-        !(error instanceof DOMException && ['NotSupportedError', 'EncodingError', 'DataError'].includes(error.name))) {
+      // Only the decoder knows whether a DOMException came from WebCodecs.
+      // A reader and a growing index may reject with the very same names.
+      if (!(error instanceof MediaOpenError)) {
         if (error instanceof DOMException && error.name === 'AbortError') throw error;
         // The timeline can no longer trust its cursor. Preserve the packet
         // context and cause without promoting a defect to a retryable stage.

@@ -66,6 +66,53 @@ test('an unsupported WebCodecs flush is a decoder failure while an unclassified 
   } finally { decoder.close(); }
 });
 
+test('WebCodecs reports typed reset, reconfiguration and submit failures without converting reader or programming errors', async t => {
+  const { nativeFlvDecoder } = await import('../../src/media/decoding/flv-decoder.ts');
+  const { PacketTimeline } = await import('../../src/media/decoding/packet-timeline.ts');
+  const { MediaOpenError } = await import('../../shared/media/io/media-errors.ts');
+  let at = '', failure: Error = new DOMException('unsupported packet', 'OperationError');
+  class Decoder {
+    static async isConfigSupported(config: VideoDecoderConfig) {
+      if (at === 'probe') throw failure;
+      return { supported: true, config };
+    }
+    configure() { if (at === 'configure') throw failure; }
+    reset() { if (at === 'reset') throw failure; }
+    decode() { throw failure; }
+    close() {}
+  }
+  for (const [name, value] of [['VideoDecoder', Decoder], ['EncodedVideoChunk', class {}]] as const) {
+    const saved = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+    t.after(() => { if (saved) Object.defineProperty(globalThis, name, saved); else Reflect.deleteProperty(globalThis, name); });
+  }
+  const packet = { offset: 0, size: 1, pts: 0, dts: 0, key: true };
+  const config = { codec: 'vp8' as const, description: new Uint8Array() };
+  const index = { ...config, packets: [packet], order: [0], firstPts: 0, duration: 40000, durations: [40000] };
+  const decoder = (await nativeFlvDecoder(index))!;
+  const isCodec = (error: unknown) => error instanceof MediaOpenError && error.stage === 'decode' && error.cause === failure;
+  try {
+    at = 'reset';
+    assert.throws(() => decoder.reset(), isCodec);
+    at = 'configure';
+    await assert.rejects(decoder.reconfigure!(config), isCodec);
+    at = 'probe';
+    await assert.rejects(decoder.reconfigure!(config), isCodec);
+    at = 'decode';
+    await assert.rejects(decoder.send(Uint8Array.of(1), packet), isCodec);
+    assert.equal(decoder.snapshot?.().outstanding, 0);
+    const timeline = new PacketTimeline(index, decoder, async () => Uint8Array.of(1));
+    await assert.rejects(timeline.at(0), e => e instanceof MediaOpenError && e.stage === 'decode');
+    failure = new TypeError('bug in a decoder wrapper');
+    await assert.rejects(decoder.send(Uint8Array.of(1), packet), e => e === failure);
+    for (const name of ['OperationError', 'DataError', 'NotSupportedError']) {
+      const cause = new DOMException('reader failed', name);
+      const reading = new PacketTimeline(index, decoder, async () => { throw cause; });
+      await assert.rejects(reading.at(0), e => e instanceof Error && !(e instanceof MediaOpenError) && e.cause === cause);
+    }
+  } finally { decoder.close(); }
+});
+
 test('opaque native output remains WebCodecs through receive without allocation or cloning', async t => {
   const { nativeFlvDecoder } = await import('../../src/media/decoding/flv-decoder.ts');
   let output!: (frame: VideoFrame) => void;

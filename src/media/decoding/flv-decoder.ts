@@ -64,12 +64,18 @@ export async function nativeFlvDecoder(index: PacketDecodeIndex, initialConfig?:
   if (initialReorder === null) { diagnostic({ reason: 'hevc-reorder-unknown', codec: index.codec }); return null; }
   const parsed = initialConfig ?? packetDecoderConfig(index);
   if (!parsed || typeof VideoDecoder === 'undefined') { diagnostic({ reason: !parsed ? 'no-native-config' : 'webcodecs-unavailable', codec: index.codec }); return null; }
+  const codecFailure = (failure: unknown) => {
+    if (failure instanceof DOMException && ['OperationError', 'NotSupportedError', 'EncodingError', 'DataError'].includes(failure.name)) {
+      return packetDecodeError(failure, 'WebCodecs ' + index.codec);
+    }
+    return failure;
+  };
   let config = await preferredVideoConfig({ ...parsed, optimizeForLatency: true }, async candidate => {
     const result = await VideoDecoder.isConfigSupported(candidate);
     diagnostic({ reason: 'capability-probe', codec: candidate.codec, codedWidth: candidate.codedWidth, codedHeight: candidate.codedHeight,
       hardwareAcceleration: candidate.hardwareAcceleration, optimizeForLatency: candidate.optimizeForLatency, supported: result.supported });
     return result;
-  });
+  }).catch(error => { throw codecFailure(error); });
   if (!config) return null;
   let geometry = index.codec === 'hevc' ? hevcGeometry(index.description) : index.codec==='h264'?avcGeometry(index.description):null;
   // Platform decoders can discard negative presentation times (edit-list
@@ -95,7 +101,7 @@ export async function nativeFlvDecoder(index: PacketDecodeIndex, initialConfig?:
   let needsKey = true;
   let error: Error | null = null, outstanding = 0, minimum = -Infinity;
   let notify: (() => void) | undefined;
-  const decoder = new VideoDecoder({
+  const callbacks: VideoDecoderInit = {
     output(frame) {
       outstanding = Math.max(0, outstanding - 1);
       if (error) { frame.close(); notify?.(); return; }
@@ -127,12 +133,17 @@ export async function nativeFlvDecoder(index: PacketDecodeIndex, initialConfig?:
       notify?.();
     },
     error(e) { error = e; notify?.(); },
-  });
-  const codecFailure = (failure: unknown) => {
-    if (failure instanceof DOMException && ['OperationError', 'NotSupportedError', 'EncodingError', 'DataError'].includes(failure.name)) {
-      return packetDecodeError(failure, 'WebCodecs ' + index.codec);
-    }
-    return failure;
+  };
+  let decoder: VideoDecoder;
+  try { decoder = new VideoDecoder(callbacks); }
+  catch (failure) { throw codecFailure(failure); }
+  const restart = (next: VideoDecoderConfig) => {
+    try {
+      decoder.reset();
+      decoder.configure(next);
+    } catch (failure) { throw codecFailure(failure); }
+    needsKey = true;
+    outstanding = 0;
   };
   const flush = async () => {
     try { await decoder.flush(); }
@@ -158,12 +169,19 @@ export async function nativeFlvDecoder(index: PacketDecodeIndex, initialConfig?:
       const nextReorder = next.codec === 'hevc' ? hevcReorderFrames(next.description) : 0;
       if (nextReorder === null) throw new MediaOpenError('decode', '无法确定 HEVC 配置的帧重排上限。');
       const parsed = packetDecoderConfig(next);
-      const nextConfig = parsed && await preferredVideoConfig({ ...parsed, optimizeForLatency: true });
+      const nextConfig = parsed && await preferredVideoConfig({ ...parsed, optimizeForLatency: true }).catch(e => { throw codecFailure(e); });
       if (!nextConfig) throw new MediaOpenError('decode', `浏览器不支持切换后的 ${next.codec} 视频配置。`);
-      clearFrames(); decoder.reset(); decoder.configure(nextConfig); needsKey = true;
-      config = nextConfig; currentIndex = next; geometry = next.codec === 'hevc' ? hevcGeometry(next.description) : next.codec==='h264'?avcGeometry(next.description):null; outstanding = 0; error = null; minimum = -Infinity; reorderFrames = nextReorder; drained = false;
+      clearFrames();
+      restart(nextConfig);
+      config = nextConfig; currentIndex = next; geometry = next.codec === 'hevc' ? hevcGeometry(next.description) : next.codec==='h264'?avcGeometry(next.description):null; error = null; minimum = -Infinity; reorderFrames = nextReorder; drained = false;
     },
-    reset() { clearFrames(); decoder.reset(); decoder.configure(config!); needsKey = true; outstanding = 0; error = null; minimum = -Infinity; drained = false; },
+    reset() {
+      clearFrames();
+      restart(config!);
+      error = null;
+      minimum = -Infinity;
+      drained = false;
+    },
     async send(bytes, packet) {
       check();
       if (hasOutput()) return false;
@@ -179,12 +197,16 @@ export async function nativeFlvDecoder(index: PacketDecodeIndex, initialConfig?:
           const next={codec:currentIndex.codec,description};
           const nextGeometry=avcGeometry(description),parsed=flvDecoderConfig(next);
           if(!nativeAvcCompatible(nextGeometry)||!parsed)throw new MediaOpenError('decode','AVC 带内参数集需要软件解码。');
-          const nextConfig=await preferredVideoConfig({...parsed,optimizeForLatency:true});
+          const nextConfig = await preferredVideoConfig({ ...parsed, optimizeForLatency: true }).catch(e => { throw codecFailure(e); });
           if(!nextConfig)throw new MediaOpenError('decode','浏览器不支持 AVC 带内配置切换。');
           // Drain with OLD geometry, retain those outputs, then accept the new
           // configuration. A prefetched SPS must not relabel older pictures.
-          await flush();check();decoder.reset();decoder.configure(nextConfig);needsKey=true;
-          config=nextConfig;currentIndex=next;geometry=nextGeometry;outstanding=0;
+          await flush();
+          check();
+          restart(nextConfig);
+          config = nextConfig;
+          currentIndex = next;
+          geometry = nextGeometry;
         }
       }
       // WebCodecs AV1 has no description field. Include sequence-header OBUs
@@ -199,7 +221,14 @@ export async function nativeFlvDecoder(index: PacketDecodeIndex, initialConfig?:
       if (hasOutput()) return false;
       drained = false;
       outstanding++;
-      decoder.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: packet.pts - timestampOrigin, data: bytes as Uint8Array<ArrayBuffer> }));
+      try {
+        decoder.decode(new EncodedVideoChunk({
+          type: key ? 'key' : 'delta', timestamp: packet.pts - timestampOrigin, data: bytes as Uint8Array<ArrayBuffer>,
+        }));
+      } catch (failure) {
+        outstanding--;
+        throw codecFailure(failure);
+      }
       needsKey = false;
       check();
     },
