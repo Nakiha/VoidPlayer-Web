@@ -85,6 +85,9 @@ export class ProtocolGateway {
       sockets.add(client); let upstream: Socket | undefined;
       const timeout = setTimeout(() => client.destroy(), 10000); timeout.unref();
       client.once('error', () => client.destroy());
+      // After an upstream EOF the pipe flushes every response byte before
+      // finish. A keep-alive peer may never send its own FIN.
+      client.once('finish', () => client.destroy());
       client.once('close', () => { clearTimeout(timeout); sockets.delete(client); upstream?.destroy(); });
       client.once('data', (first: Buffer) => {
         client.pause();

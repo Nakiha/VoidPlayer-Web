@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { connect } from 'node:net';
+import { connect, type Socket } from 'node:net';
+import { once } from 'node:events';
 import os from 'node:os';
 import { ProtocolGateway } from '../../server/protocol-server.ts';
 import type { IncomingMessage } from '../../server/http.ts';
@@ -35,4 +36,30 @@ test('gateway handles a fragmented HTTP method, retains peer attribution and clo
   const incomplete=connect(publicPort,address);await accepted;
   const closed=new Promise<void>(resolve=>incomplete.once('close',()=>resolve()));front.closeAllConnections();await closed;
  }finally{front.closeAllConnections();backend.closeAllConnections();await Promise.all([front,backend].map(server=>new Promise<void>(resolve=>server.close(()=>resolve()))));}
+});
+
+test('gateway releases a completed response even when the client keeps its write half open', async () => {
+  const backend = createServer((_req, res) => { res.setHeader('connection', 'close'); res.end('complete'); });
+  await new Promise<void>(resolve => backend.listen(0, '127.0.0.1', resolve));
+  const port = (backend.address() as { port: number }).port;
+  const front = new ProtocolGateway().create(port, port);
+  await new Promise<void>(resolve => front.listen(0, '127.0.0.1', resolve));
+  const accepted = new Promise<Socket>(resolve => front.once('connection', resolve));
+  const client = connect({ port: (front.address() as { port: number }).port, host: '127.0.0.1', allowHalfOpen: true });
+  try {
+    const peer = await accepted;
+    let body = '';
+    client.on('data', part => { body += part; });
+    const ended = once(client, 'end');
+    client.write('GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n');
+    await ended;
+    assert.ok(body.endsWith('complete'));
+    if (!peer.destroyed) await once(peer, 'close', { signal: AbortSignal.timeout(1000) });
+    assert.ok(peer.destroyed);
+  } finally {
+    client.destroy();
+    front.closeAllConnections();
+    backend.closeAllConnections();
+    await Promise.all([front, backend].map(server => new Promise<void>(resolve => server.close(() => resolve()))));
+  }
 });
