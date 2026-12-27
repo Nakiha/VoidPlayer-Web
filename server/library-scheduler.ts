@@ -3,8 +3,8 @@ import type { DirectoryScope } from './library-watch.ts';
 
 export const LIBRARY_RECHECK_MS = 30 * 60 * 1000;
 const key = (scope: DirectoryScope) => JSON.stringify([scope.rootId, scope.directory]);
-const within = (directory: string) => directory ? ' AND (c.path=? OR substr(c.path,1,?)=?)' : '';
-const parameters = (directory: string) => directory ? [directory, directory.length + 1, directory + '/'] : [];
+const within = (directory: string) => directory ? ' AND (c.path=? OR instr(c.path,?)=1)' : '';
+const parameters = (directory: string) => directory ? [directory, directory + '/'] : [];
 type Observation = DirectoryScope & { recursive: boolean; expires: number };
 
 /** Durable per-directory work, with bounded hints and fair foreground priority.

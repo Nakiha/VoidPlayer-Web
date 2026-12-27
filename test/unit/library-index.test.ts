@@ -58,6 +58,12 @@ test('explicit library file commands move, rename and delete without overwriting
     for (const value of ['../secret.mp4','/secret.mp4','a\\secret.mp4','']) assert.equal((await call({operation:'delete',sources:[{...file('a.mp4'),path:value}]})).status,400);
     assert.equal((await call({operation:'move',sources:[file('a.mp4')],target:{rootId:'a',directory:'link'}})).status,409);
     assert.equal((await call({operation:'delete',sources:[{rootId:'a',path:'protected',kind:'directory'}]})).status,409);
+    if (process.platform === 'win32') {
+      const folder = (path: string) => ({ rootId: 'a', path, kind: 'directory' });
+      assert.equal((await call({ operation: 'delete', recursive: true, sources: [folder('PROTECTED')] })).status, 409);
+      assert.equal((await call({ operation: 'move', sources: [folder('pack')], target: { rootId: 'a', directory: 'PACK' } })).status, 400);
+      assert.equal((await call({ operation: 'delete', recursive: true, sources: [folder('PACK'), file('pack/clip.mp4')] })).status, 400);
+    }
     assert.equal((await call({operation:'move',sources:[{rootId:'a',path:'pack',kind:'directory'}],target:{rootId:'a',directory:'pack'}})).status,400);
     assert.equal((await call({operation:'move',sources:[file('c.mp4'),file('d.mp4')],target})).status,409);
     assert.equal(await fs.readFile(path.join(media,'d.mp4'),'utf8'),'d.mp4','whole-batch conflict validation precedes all writes');
@@ -92,13 +98,20 @@ test('explicit library file commands move, rename and delete without overwriting
     fs.rename=(async (...args:Parameters<typeof fs.rename>) => {entered();await gate;return renameFile(...args);}) as typeof fs.rename;
     const pending=call({operation:'rename',source:{rootId:'b',path:'pack',kind:'directory'},name:'renamed-pack'});
     await started;
+    const forcedScan = index.refreshRoot('b');
     try {
+      assert.equal(index.status().scanning, false, 'even a manual refresh waits for relocation witnesses');
       assert.equal((await call({operation:'delete',sources:[file('d.mp4','b')]})).status,409);
       await assert.rejects(index.reconfigure([],async () => async () => {}),{status:409});
     } finally {release();}
     assert.equal((await (await pending).json()).results[0].ok,true);
+    await forcedScan;
     fs.rename=renameFile;
-    const removedFolder=await (await call({operation:'delete',sources:[{rootId:'b',path:'renamed-pack',kind:'directory'}]})).json();
+    const removeFolder = { operation: 'delete', sources: [{ rootId: 'b', path: 'renamed-pack', kind: 'directory' }] };
+    assert.equal((await call(removeFolder)).status, 409);
+    assert.equal((await call({ ...removeFolder, recursive: 'true' })).status, 400);
+    assert.equal(await fs.readFile(path.join(other, 'renamed-pack/notes.txt'), 'utf8'), 'folder contents');
+    const removedFolder = await (await call({ ...removeFolder, recursive: true })).json();
     assert.equal(removedFolder.results[0].ok,true);await assert.rejects(fs.stat(path.join(other,'renamed-pack')),{code:'ENOENT'});
     // Shutdown waits for the accepted physical write; an interrupted rescan is explicit.
     let deleting!:()=>void,finishDelete!:()=>void,stopped=false;
@@ -118,6 +131,55 @@ test('explicit library file commands move, rename and delete without overwriting
     fs.link=link;fs.unlink=unlink;fs.rename=renameFile;
     server.closeAllConnections();await new Promise<void>(resolve => server.close(() => resolve()));await index.close();
   }
+}));
+
+test('a witnessed rename supersedes an externally removed destination even before its next scan', async () => fixture(async (_, media) => {
+  await writeFile(path.join(media, 'a.mp4'), 'a');
+  await writeFile(path.join(media, 'b.mp4'), 'b');
+  const index = new MediaLibraryIndex([{ id: 'a', path: media }], { watch: false });
+  try {
+    await index.refresh();
+    const original = index.browse().entries.find(entry => entry.name === 'a.mp4')!;
+    await fs.unlink(path.join(media, 'b.mp4'));
+    const source = { rootId: 'a', path: original.name, version: original.version, kind: 'file' };
+    assert.equal((await index.mutateFiles({ operation: 'rename', source, name: 'b.mp4' })).indexRefreshed, true);
+    const [file] = index.browse().entries;
+    assert.deepEqual([file.id, file.name, file.version], [original.id, 'b.mp4', original.version]);
+  } finally { await index.close(); }
+}));
+
+test('a folder relocation drains a prior scan and preserves non-BMP paths across witness pages', async () => fixture(async (_, media) => {
+  const name = '镜头🎬', source = path.join(media, name);
+  await mkdir(source);
+  for (let i = 0; i < 130; i++) await writeFile(path.join(source, i + '.mp4'), String(i));
+  const index = new MediaLibraryIndex([{ id: 'a', path: media }], { watch: false });
+  const lstat = fs.lstat;
+  let entered!: () => void, release!: () => void;
+  const started = new Promise<void>(resolve => { entered = resolve; }), gate = new Promise<void>(resolve => { release = resolve; });
+  try {
+    await index.refresh();
+    const original = index.browse({ directory: name, limit: 200 }).entries;
+    assert.equal(original.length, 130);
+    assert.equal(index.browse({ directory: name, recursive: true }).total, 130);
+    fs.lstat = (async (...args: Parameters<typeof fs.lstat>) => {
+      if (String(args[0]) === path.join(source, '0.mp4')) {
+        entered();
+        await gate;
+      }
+      return lstat(...args);
+    }) as typeof fs.lstat;
+    const scan = index.refresh();
+    await started;
+    const move = index.mutateFiles({ operation: 'rename', source: { rootId: 'a', path: name, kind: 'directory' }, name: 'new' });
+    try {
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(await fs.stat(source).then(s => s.isDirectory()), true);
+    } finally { release(); }
+    await scan;
+    assert.equal((await move).indexRefreshed, true);
+    const snapshot = (entry: typeof original[number]) => [entry.id, entry.version];
+    assert.deepEqual(index.browse({ directory: 'new', limit: 200 }).entries.map(snapshot), original.map(snapshot));
+  } finally { release(); fs.lstat = lstat; await index.close(); }
 }));
 
 test('browse validators skip unchanged row queries while retaining scope, revision and content checks', async () => fixture(async (root, media) => {

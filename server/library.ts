@@ -103,7 +103,7 @@ export class MediaLibraryIndex {
     this.scheduleAutomatic(0);
   }
   private scheduleAutomatic(delay = this.options.scanDelayMs ?? 250, idle = false) {
-    if (!this.started || this.closed || this.configuring || this.pending || this.storageReads.size) return;
+    if (!this.started || this.closed || this.configuring || this.fileMutation || this.pending || this.storageReads.size) return;
     if (this.timer) {
       if (!this.timerIdle || idle) return;
       clearTimeout(this.timer); this.timer = null; this.timerIdle = false;
@@ -111,7 +111,7 @@ export class MediaLibraryIndex {
     this.timerIdle = idle;
     this.timer = setTimeout(() => {
       this.timer = null; this.timerIdle = false;
-      if (this.pending || this.storageReads.size || !this.started || this.closed) return;
+      if (this.fileMutation || this.pending || this.storageReads.size || !this.started || this.closed) return;
       if (this.now() < this.resumeAt) { this.scheduleAutomatic(Math.min(1000, this.resumeAt - this.now()), false); return; }
       const scope = this.scheduler.next();
       if (!scope) { this.scheduleAutomatic(Math.min(this.options.ttlMs ?? LIBRARY_RECHECK_MS, 1000), true); return; }
@@ -193,7 +193,7 @@ export class MediaLibraryIndex {
     const filters = ['r.active=1', "m.state!='missing'"], values: (string | number)[] = [];
     if (query.rootId) { filters.push('m.root_id=?'); values.push(query.rootId); }
     if (!query.recursive) { filters.push('m.parent=?'); values.push(directory); }
-    else if (directory) { filters.push("substr(m.path,1,?)=?"); values.push(directory.length + 1, directory + '/'); }
+    else if (directory) { filters.push('instr(m.path,?)=1'); values.push(directory + '/'); }
     if (query.search) { filters.push('instr(lower(m.path),lower(?))>0'); values.push(query.search.slice(0, 300)); }
     const where = filters.join(' AND ');
     const total = (this.store.db.prepare(`SELECT COUNT(*) AS total FROM media m JOIN roots r ON r.id=m.root_id WHERE ${where}`).get(...values) as { total: number }).total;
@@ -218,9 +218,10 @@ export class MediaLibraryIndex {
   refresh(): Promise<void> {
     if (this.configuring) return Promise.reject(new Error('媒体目录配置正在更新。'));
     if (this.closed) return Promise.reject(new Error('媒体索引已关闭。'));
-    if (!this.pending && this.storageReads.size) {
+    if (this.fileMutation || (!this.pending && this.storageReads.size)) {
       const generation = this.cancelGeneration;
-      return Promise.allSettled([...this.storageReads]).then(() => { if (generation === this.cancelGeneration) return this.refresh(); });
+      const drained = this.fileMutation?.catch(() => {}) ?? Promise.allSettled([...this.storageReads]);
+      return drained.then(() => { if (generation === this.cancelGeneration) return this.refresh(); });
     }
     if (this.pending) {
       const generation = this.cancelGeneration;
@@ -241,7 +242,7 @@ export class MediaLibraryIndex {
     return pending;
   }
   refreshDirectories(scopes: DirectoryScope[]) { return this.refreshScopes(scopes); }
-  private async refreshScopes(scopes: DirectoryScope[], rootOnly = false) {
+  private async refreshScopes(scopes: DirectoryScope[], rootOnly = false, fromMutation = false) {
     if (this.configuring) throw new Error('媒体目录配置正在更新。');
     if (this.closed) throw new Error('媒体索引已关闭。');
     if (rootOnly && this.options.scan) throw new Error('当前扫描适配器不支持单目录扫描。');
@@ -250,20 +251,24 @@ export class MediaLibraryIndex {
       if (!this.definitions.some(r => r.id === scope.rootId) || scope.directory.startsWith('/') || scope.directory.includes('\\') || scope.directory !== '' && scope.directory.split('/').some(p => !p || p.startsWith('.'))) throw new Error('无效的媒体目录。');
     }
     for (const scope of scopes) this.changes.add(scope);
-    while (this.pending || this.storageReads.size) {
-      await (this.pending ?? Promise.allSettled([...this.storageReads]));
+    while ((!fromMutation && this.fileMutation) || this.pending || this.storageReads.size) {
+      if (!fromMutation && this.fileMutation) await this.fileMutation.catch(() => {});
+      else await (this.pending ?? Promise.allSettled([...this.storageReads]));
       if (generation !== this.cancelGeneration) return;
     }
     if (!this.changes.size) return;
-    if (!rootOnly && (!this.ready || this.options.scan)) return this.refresh();
+    if (!rootOnly && (!this.ready || this.options.scan)) {
+      this.changes.clear();
+      return this.runScan();
+    }
     return this.runScan(this.changes.take());
   }
   private scheduleChanges() {
-    if (this.changeTimer || this.pending || this.storageReads.size || this.closed || this.stopped) return;
+    if (this.changeTimer || this.fileMutation || this.pending || this.storageReads.size || this.closed || this.stopped) return;
     // A fixed batching window also bounds latency under continuous writes.
     this.changeTimer = setTimeout(() => {
       this.changeTimer = null;
-      if (this.pending || this.storageReads.size || this.closed || this.stopped) return;
+      if (this.fileMutation || this.pending || this.storageReads.size || this.closed || this.stopped) return;
       if (this.started) {
         for (const scope of this.automaticChanges.take()) this.scheduler.hint(scope);
         this.scheduleAutomatic(0);
@@ -521,16 +526,16 @@ export class MediaLibraryIndex {
               const children = db.prepare("SELECT path FROM directories WHERE root_id=? AND parent=? AND path!=''").all(root.id, directory);
               for (const row of children) if (!seenDirectories.has(String(row.path))) {
                 const name = String(row.path), prefix = name + '/';
-                db.prepare("UPDATE media SET state='missing' WHERE root_id=? AND state!='missing' AND substr(path,1,?)=?")
-                  .run(root.id, prefix.length, prefix);
-                db.prepare('DELETE FROM directories WHERE root_id=? AND (path=? OR substr(path,1,?)=?)')
-                  .run(root.id, name, prefix.length, prefix);
+                db.prepare("UPDATE media SET state='missing' WHERE root_id=? AND state!='missing' AND instr(path,?)=1")
+                  .run(root.id, prefix);
+                db.prepare('DELETE FROM directories WHERE root_id=? AND (path=? OR instr(path,?)=1)')
+                  .run(root.id, name, prefix);
                 this.scheduler.prune({ rootId: root.id, directory: name });
               }
             } else {
               const prefix = directory + '/';
-              const within = directory ? ' AND (path=? OR substr(path,1,?)=?)' : '';
-              const values = directory ? [directory, prefix.length, prefix] : [];
+              const within = directory ? ' AND (path=? OR instr(path,?)=1)' : '';
+              const values = directory ? [directory, prefix] : [];
               db.prepare("UPDATE media SET state='missing' WHERE root_id=? AND generation!=?" + within).run(root.id, job, ...values);
               db.prepare('DELETE FROM directories WHERE root_id=? AND generation!=?' + within).run(root.id, job, ...values);
               this.scheduler.prune(scope);
@@ -625,6 +630,11 @@ export class MediaLibraryIndex {
     if (this.closed||this.configuring||this.fileMutation) throw new AdminError(409,'媒体库正在处理其他文件操作或配置变更。','library-files-busy');
     const command=parseLibraryFileCommand(body);
     const operation=(async () => {
+      // The first await lets fileMutation become the admission gate. Do not
+      // cancel a user scan or let a watcher see a half-applied relocation.
+      await this.pending;
+      await Promise.allSettled([...this.storageReads]);
+      if (this.closed) throw new AdminError(503, '服务正在关闭。', 'service-closed');
       const sources=command.operation==='rename'?[command.source]:command.sources;
       const ids=new Set([...sources.map(source => source.rootId),...(command.operation==='move'?[command.target.rootId]:[])]);
       for (const id of ids) {
@@ -645,13 +655,18 @@ export class MediaLibraryIndex {
         await relocations!.approve(mutation,this.definitions);this.relocations=relocations;
         let indexRefreshed=true;
         const generation=this.cancelGeneration;
-        try {await this.refreshDirectories(mutation.scopes);indexRefreshed=!this.closed&&generation===this.cancelGeneration;}
+        try {await this.refreshScopes(mutation.scopes, false, true);indexRefreshed=!this.closed&&generation===this.cancelGeneration;}
         catch {indexRefreshed=false;}
         return {results:mutation.results,indexRefreshed};
       } finally {this.relocations=undefined;relocations?.dispose();}
     })();
     this.fileMutation=operation;
-    try {return await operation;} finally {this.fileMutation=undefined;}
+    try { return await operation; }
+    finally {
+      this.fileMutation = undefined;
+      if (this.automaticChanges.size) this.scheduleChanges();
+      this.scheduleAutomatic();
+    }
   }
   private indexReaders = new Set<()=>Promise<void>>();
   registerIndexReader(stop:()=>Promise<void>) {

@@ -7,6 +7,11 @@ import type {LibraryFileCommand,LibraryFileRef,LibraryFileResult} from '../share
 
 type Root = {id:string; path:string};
 const bad = (message:string) => new AdminError(400,message,'invalid-library-file-command');
+const pathKey = (name: string) => process.platform === 'win32' ? name.toLowerCase() : name;
+const within = (directory: string, name: string) => {
+  const parent = pathKey(directory), child = pathKey(name);
+  return child === parent || child.startsWith(parent + path.sep);
+};
 function relative(value:unknown, empty=false):string {
   if (typeof value!=='string'||value.length>4096||(!value&&!empty)||/[\\\x00-\x1f:]/.test(value)
     ||value.split('/').some(part => !part||part.startsWith('.')||/[. ]$/.test(part))) {
@@ -34,7 +39,10 @@ export function parseLibraryFileCommand(body:unknown):LibraryFileCommand {
   if (value.operation!=='move'&&value.operation!=='delete') throw bad('未知文件操作。');
   if (!Array.isArray(value.sources)||!value.sources.length||value.sources.length>LIBRARY_FILE_BATCH_LIMIT) throw bad('每次操作需要 1 至 100 个项目。');
   const sources=value.sources.map(reference);
-  if (value.operation==='delete') return {operation:'delete',sources};
+  if (value.operation === 'delete') {
+    if (value.recursive !== undefined && typeof value.recursive !== 'boolean') throw bad('recursive 必须是布尔值。');
+    return { operation: 'delete', sources, recursive: value.recursive === true };
+  }
   if (!value.target||typeof value.target.rootId!=='string'||!value.target.rootId) throw bad('缺少目标媒体库。');
   return {operation:'move',sources,target:{rootId:value.target.rootId,directory:relative(value.target.directory,true)}};
 }
@@ -61,20 +69,35 @@ export async function mutateLibraryFiles(roots:readonly Root[], command:LibraryF
       absolute=path.join(absolute,part);
       if ((await fs.lstat(absolute)).isSymbolicLink()) throw new AdminError(409,'文件操作不跟随符号链接。','library-file-symlink');
     }
-    return absolute;
+    // Canonical spelling also resolves short Windows aliases after the link checks.
+    return fs.realpath(absolute);
   };
   const occupied=async (absolute:string) => {
     try {await fs.lstat(absolute);return true;} catch (error) {if((error as NodeJS.ErrnoException).code==='ENOENT')return false;throw error;}
   };
   const planned=[];
   const destinations=new Set<string>();
+  const mounts = new Set<string>();
+  for (const root of roots) {
+    mounts.add(path.resolve(root.path));
+    const real = await fs.realpath(root.path).catch(() => undefined);
+    if (real) {
+      mounts.add(real);
+      rootPaths.set(root.id, real);
+    }
+  }
   for (const source of sources) {
     const absolute=await resolve(source.rootId,source.path),stat=await fs.lstat(absolute);
-    for (const root of roots) {
-      const mounted=await fs.realpath(root.path).catch(() => undefined);
-      if (mounted&&(mounted===absolute||mounted.startsWith(absolute+path.sep))) throw new AdminError(409,'不能移动、改名或删除已配置的媒体库挂载目录。','library-mount-protected');
+    for (const mounted of mounts) {
+      if (within(absolute, mounted)) throw new AdminError(409,'不能移动、改名或删除已配置的媒体库挂载目录。','library-mount-protected');
     }
     if (source.kind==='file'?!stat.isFile():!stat.isDirectory()) throw new AdminError(409,'文件类型已变化。','library-file-changed');
+    if (command.operation === 'delete' && !command.recursive && source.kind === 'directory') {
+      const directory = await fs.opendir(absolute);
+      try {
+        if (await directory.read()) throw new AdminError(409, '删除非空目录需要明确指定 recursive。', 'library-directory-not-empty');
+      } finally { await directory.close(); }
+    }
     if (source.version&&version(stat)!==(expectedFingerprint?.(source)??source.version)) throw new AdminError(409,'文件已变化，请刷新目录后重试。','library-file-changed');
     let destination:{rootId:string;path:string}|undefined, target:string|undefined;
     if (command.operation!=='delete') {
@@ -85,15 +108,17 @@ export async function mutateLibraryFiles(roots:readonly Root[], command:LibraryF
       if (!parentStat.isDirectory()) throw bad('目标不是目录。');
       if (source.kind==='directory'&&stat.dev!==parentStat.dev) throw new AdminError(409,'跨磁盘移动文件夹暂不支持，原目录已保留。','library-directory-cross-device');
       target=path.join(parent,command.operation==='rename'?command.name:path.basename(absolute));
-      const key=process.platform==='win32'?target.toLocaleLowerCase():target;
+      const key = pathKey(target);
       if (destinations.has(key)||await occupied(target)) throw new AdminError(409,'目标位置已有同名项目。','library-file-conflict');
       destinations.add(key);
-      if (target===absolute||target.startsWith(absolute+path.sep)) throw bad('不能把目录移入自身或子目录。');
+      if (within(absolute, target)) throw bad('不能把目录移入自身或子目录。');
       destination={rootId,path:path.relative(await rootPath(rootId),target).split(path.sep).join('/')};
     }
     planned.push({source,absolute,stat,target,destination});
   }
-  for (const a of planned) for (const b of planned) if (a!==b&&(a.absolute===b.absolute||b.absolute.startsWith(a.absolute+path.sep))) throw bad('操作列表包含重复项目或父子目录。');
+  for (const a of planned) for (const b of planned) {
+    if (a !== b && within(a.absolute, b.absolute)) throw bad('操作列表包含重复项目或父子目录。');
+  }
   beforeWrite?.();
   const results:LibraryFileResult['results']=[];
   const relocatedFiles:{source:LibraryFileRef;destination:{rootId:string;path:string};sourceVersion:string;version:string}[]=[];
@@ -124,8 +149,10 @@ export async function mutateLibraryFiles(roots:readonly Root[], command:LibraryF
             relocatedFiles.push({source:item.source,destination:item.destination!,sourceVersion:version(current),version:version(destination)});
           }
         } else await fs.rename(item.absolute,item.target);
-      } else if (item.source.kind==='directory') await fs.rm(item.absolute,{recursive:true});
-      else await fs.unlink(item.absolute);
+      } else if (item.source.kind === 'directory') {
+        if (command.operation === 'delete' && command.recursive) await fs.rm(item.absolute, { recursive: true });
+        else await fs.rmdir(item.absolute);
+      } else await fs.unlink(item.absolute);
       results.push({source:item.source,...(item.destination?{destination:item.destination}:{}),ok:true});
     } catch (error) {
       const code=(error as NodeJS.ErrnoException).code;
