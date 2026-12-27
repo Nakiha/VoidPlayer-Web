@@ -249,4 +249,9 @@ try {
  }
  await writeFile(path.join(artifacts,'results.json'),JSON.stringify(reports,null,2));
 } catch(error){if(activePage)await saveBrowserFailure({page:activePage,directory:artifacts,name:engine,error,evidence});throw error;}
-finally{await browser?.close();await new Promise(r=>server?server.close(r):r());library?.close();await rm(temporary,{recursive:true,force:true});}
+finally {
+  await browser?.close();
+  if (server) await new Promise(resolve => server.close(resolve));
+  await library?.close();
+  await rm(temporary, { recursive: true, force: true });
+}
