@@ -153,6 +153,13 @@ try {
     await page.waitForTimeout(1200); // One local sync tick must also stay off the network.
     await page.evaluate(() => window.dispatchEvent(new Event('appinstalled')));
     await page.locator('#web-app[data-offline="ready"]').waitFor({ state: 'attached', timeout: 45000 });
+    const precache = await page.evaluate(async () => {
+      const names = (await caches.keys()).filter(name => name.startsWith('voidplayer-offline-'));
+      const keys = await (await caches.open(names[0])).keys();
+      return keys.map(request => new URL(request.url).pathname).filter(key => key.startsWith('/vendor/'));
+    });
+    assert.equal(precache.filter(url => url.endsWith('.wasm')).length, isolated ? 4 : 2);
+    assert.equal(precache.filter(url => /-mt\.(?:js|wasm)$/.test(url)).length, isolated ? 4 : 0);
     await context.setOffline(true);
     const offline = await context.newPage();
     if (engine === 'chromium') await offline.addInitScript(encoded => {
@@ -171,6 +178,7 @@ try {
     await offline.waitForFunction(() => window.voidPlayer?.getState().tracks[0]?.frame, null, { timeout: 45000 });
     const offlineTrack = await offline.evaluate(() => window.voidPlayer.getState().tracks[0]);
     assert.equal(offlineTrack.name, engine === 'chromium' ? 'offline-launch.h264' : path.basename(raw));
+    assert.equal(await offline.evaluate(() => crossOriginIsolated), isolated, 'offline shell retains host isolation headers');
     assert.equal(offlineTrack.container, 'annexb');
     assert.equal(offlineTrack.frame.ptsUs, 0);
     await offline.evaluate(() => window.voidPlayer.step(1));

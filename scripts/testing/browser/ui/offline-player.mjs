@@ -426,8 +426,33 @@ export async function verifyOfflinePlayer(browser, browserType, staticDir) {
       });
       assert.equal(await update(), 'redundant');
       assert.deepEqual(await offline.evaluate(() => caches.keys()), [initial.cacheName]);
+      // A damaged cached entry must be fetched again. Other versioned core bytes
+      // must survive even a failed update without another round trip.
+      const damaged = await offline.evaluate(async name => {
+        const cache = await caches.open(name);
+        const key = (await cache.keys()).find(request => /\/vendor\/.*\/manifest\.json\?v=/.test(request.url));
+        await cache.put(key, new Response('corrupt'));
+        return key.url;
+      }, initial.cacheName);
+      const requests = [];
+      const observe = request => { if (request.url.startsWith('/vendor/')) requests.push(request.url); };
+      service.server.on('request', observe);
       await writeFile(guard, updated);
-      assert.equal(await update(), 'installed');
+      try { assert.equal(await update(), 'installed'); }
+      finally { service.server.off('request', observe); }
+      const repaired = await offline.evaluate(async ({ name, damaged }) => {
+        const next = (await caches.keys()).find(id => id !== name);
+        const cache = await caches.open(next);
+        const response = await cache.match(damaged, { ignoreVary: true });
+        const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', await response.arrayBuffer()));
+        return {
+          hash: [...digest].map(byte => byte.toString(16).padStart(2, '0')).join(''),
+          wasm: (await cache.keys()).filter(request => /\.wasm\?v=/.test(request.url)).length,
+        };
+      }, { name: initial.cacheName, damaged });
+      assert.equal(repaired.hash, new URL(damaged).searchParams.get('v'));
+      assert.equal(repaired.wasm, 4);
+      assert.deepEqual(requests, [damaged.slice(base.length)], 'the update downloads only the invalid vendor entry');
       assert.ok(await offline.evaluate(async () => (await navigator.serviceWorker.ready).waiting));
       assert.equal(await offline.evaluate(() => window.voidPlayer.getState().positionUs), next);
       const parallel = await context.newPage();

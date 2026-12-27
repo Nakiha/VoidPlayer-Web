@@ -1,14 +1,56 @@
 // The build prepends the revision and exact public URL/integrity pairs.
 const cachePrefix = 'voidplayer-offline-';
 const cacheName = cachePrefix + buildId + '-' + revision;
+
+function assetRequest(url) {
+  return new Request(url, { integrity: assets[url], credentials: 'omit', redirect: 'error', cache: 'no-cache' });
+}
+
+function isolatedShell(headers) {
+  const policy = name => headers.get(name)?.split(';')[0].trim().toLowerCase();
+  return policy('cross-origin-opener-policy') === 'same-origin'
+    && ['require-corp', 'credentialless'].includes(policy('cross-origin-embedder-policy'));
+}
+
+async function reuseCore(cache, previous, request, shell) {
+  // The digest in the URL narrows the lookup. Verify the actual decoded bytes
+  // against this build as Cache Storage is also writable by same-origin pages.
+  for (const name of previous) {
+    let hit;
+    try {
+      hit = await caches.match(request, { cacheName: name, ignoreVary: true });
+      if (!hit || hit.status !== 200 || hit.type !== 'basic' || hit.redirected || hit.url !== request.url) continue;
+      if (hit.headers.get('cross-origin-embedder-policy') !== shell.headers.get('cross-origin-embedder-policy')) continue;
+      const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', await hit.clone().arrayBuffer()));
+      if ('sha256-' + btoa(String.fromCharCode(...hash)) !== request.integrity) continue;
+    } catch { continue; }
+    await cache.put(request, hit);
+    return true;
+  }
+  return false;
+}
+
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const cache = await caches.open(cacheName);
     try {
-      // addAll commits atomically. A mixed deployment or a truncated download cannot replace a working installation.
-      await cache.addAll(Object.entries(assets).map(([url, integrity]) => new Request(url, {
-        integrity, credentials: 'omit', redirect: 'error', cache: 'no-cache',
-      })));
+      const previous = (await caches.keys()).filter(name => name.startsWith(cachePrefix) && name !== cacheName);
+      const shellRequest = assetRequest(shellPath), shell = await fetch(shellRequest);
+      if (shell.status !== 200 || shell.type !== 'basic') throw new Error('Invalid offline shell');
+      // Sites navigations inherit the exact headers of the cached offline shell.
+      // Keep single-thread fallbacks even on hosts that can run both variants.
+      const singleOnly = shellPath === '/offline-shell.txt' && !isolatedShell(shell.headers);
+      const missing = [];
+      for (const url of Object.keys(assets)) {
+        if (url === shellPath || (singleOnly && url.startsWith('/vendor/') && /-mt\.(?:js|wasm)\?v=/.test(url))) continue;
+        const request = assetRequest(url);
+        if (/^\/vendor\/[^?]+\?v=[a-f0-9]{64}$/.test(url) && await reuseCore(cache, previous, request, shell)) continue;
+        missing.push(request);
+      }
+      await cache.addAll(missing);
+      // The shell is the readiness marker used by both existing and new clients.
+      // A failed update leaves the active cache untouched.
+      await cache.put(shellRequest, shell);
     } catch (error) {
       await caches.delete(cacheName);
       throw error;
@@ -31,6 +73,7 @@ function cached(key) {
 async function retained(key, prefix) {
   for (const name of await caches.keys()) {
     if (!name.startsWith(prefix)) continue;
+    if (key !== shellPath && !await caches.match(shellPath, { cacheName: name, ignoreVary: true })) continue;
     const hit = await caches.match(key, { cacheName: name, ignoreVary: true });
     if (hit) return hit;
   }
