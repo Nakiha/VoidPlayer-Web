@@ -4,6 +4,10 @@ import {checkMediaTranslationBoundary} from '../../scripts/testing/i18n-architec
 import {extract,validate,parameters,pseudo,generate,validateScope,portablePath} from '../../scripts/i18n.mjs';
 import {lowerDescriptors} from '../../scripts/testing/i18n-transform.mjs';
 const root=join(import.meta.dirname,'../..');
+test('message lowering never rewrites a partially parsed source file', () => {
+  const code = "import { msg } from './i18n.ts';msg('test.id','测试');const bad = ;";
+  assert.throws(() => lowerDescriptors(code, '/src/ui/example.ts'), /example\.ts:1:\d+.*TS\d+/);
+});
 test('ICU validation rejects stale/missing translations, malformed syntax, wrong parameters and conflicting IDs',()=>{
  const m={count:{source:'{count, plural, other {# 项}}',params:{count:'number'}}};
  const good={count:{source:m.count.source,translation:'{count, plural, one {One} other {# items}}'}};validate(m,good);
@@ -145,7 +149,7 @@ test('media architecture negative fixtures reject missing roots and thumbnail de
   const worker=join(temp,'src/thumbnails/pixel-worker.ts');
   await t.test('thumbnail root rejects imports, re-exports and literal dynamic imports',()=>{
    try{
-    for(const code of ["import {msg} from '../i18n.ts';","export {msg} from '../i18n.ts';","void import('../i18n.ts');"]){
+    for(const code of ["import {msg} from '../i18n.ts';","export {msg} from '../i18n.ts';","void import('../i18n.ts');", "import {type Message} from '../i18n.ts';"]){
      writeFileSync(worker,code);assert.throws(()=>checkMediaTranslationBoundary(temp),/i18n/);
     }
    }finally{writeFileSync(worker,'export {};');}
@@ -157,7 +161,7 @@ test('media architecture negative fixtures reject missing roots and thumbnail de
    finally{writeFileSync(worker,'export {};');}
   });
   await t.test('type-only imports are outside the runtime graph',()=>{
-   writeFileSync(worker,"import type {Message} from '../i18n.ts'; import {type Message2} from '../i18n.ts';");
+   writeFileSync(worker,"import type {Message} from '../i18n.ts'; export type {Message2} from '../i18n.ts';");
    checkMediaTranslationBoundary(temp);
   });
  }finally{rmSync(temp,{recursive:true});}

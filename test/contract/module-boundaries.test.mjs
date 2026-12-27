@@ -96,7 +96,7 @@ test('embedded Bun Worker addresses resolve from the compiled server root',()=>{
 });
 
 test('service, decoder and bitstream validation dependencies retain their declared direction',()=>{
- project({'src/services/access.ts':"import '../../src/ui/view.ts';",'src/ui/view.ts':'export {};'},root=>assert.throws(()=>checkModuleBoundaries(root),/service imports UI/));
+ project({'src/services/access.ts':"import '../../src/ui/view.ts';",'src/ui/view.ts':'export {};'},root=>assert.throws(()=>checkModuleBoundaries(root),/lower layer imports UI/));
  project({'src/media/decoding/packet-media.ts':"import './ffmpeg-media.ts';",'src/media/decoding/ffmpeg-media.ts':'export {};'},root=>assert.throws(()=>checkModuleBoundaries(root),/concrete decoder imports routing facade/));
  project({'shared/analysis/bitstream/contract.ts':"import './diagrams.ts';",'shared/analysis/bitstream/diagrams.ts':'export {};'},root=>assert.throws(()=>checkModuleBoundaries(root),/analysis contract imports product\/display owner/));
  project({'shared/analysis/bitstream/contract.ts':"import type {Picture} from './diagrams.ts';",'shared/analysis/bitstream/diagrams.ts':'export type Picture=number;'},root=>assert.doesNotThrow(()=>checkModuleBoundaries(root)));
@@ -114,7 +114,8 @@ for (const specifier of ['node:fs', 'fs', 'fs/promises', 'node:worker_threads'])
       project({ 'src/media/probe.ts': syntax(specifier) }, (root) =>
         assert.throws(() => checkModuleBoundaries(root), /browser code imports Node builtin/),
       ));
-for (const from of ['src/media/decoding/probe.ts', 'src/analysis/bitstream/probe.ts', 'src/session/probe.ts', 'src/session.ts'])
+const resourceLayers = ['media/decoding', 'analysis/bitstream', 'presentation', 'thumbnails', 'review', 'storage', 'logging', 'services'];
+for (const from of [...resourceLayers.map(layer => `src/${layer}/probe.ts`), 'src/session/probe.ts', 'src/session.ts'])
   test(`${from} cannot depend on UI or application entries`, () => {
     for (const to of ['src/ui/view.ts', 'src/admin/panel.ts', 'src/main.ts', 'src/agent.ts'])
       project(
@@ -125,6 +126,27 @@ for (const from of ['src/media/decoding/probe.ts', 'src/analysis/bitstream/probe
         (root) => assert.throws(() => checkModuleBoundaries(root), /lower layer imports UI\/application entry/),
       );
   });
+test('independent resource owners cannot depend on session state, even via types', () => {
+  for (const layer of resourceLayers) {
+    const from = `src/${layer}/probe.ts`, to = 'src/session/resources.ts';
+    const target = path.posix.relative(path.posix.dirname(from), to);
+    project({ [from]: `export type {T} from '${target}'`, [to]: 'export type T=number' }, root =>
+      assert.throws(() => checkModuleBoundaries(root), /imports session/));
+  }
+});
+test('analysis can depend on browser media types but never a backend, even a lazy one', () => {
+  for (const syntax of ["import('../../media/decoding/core.ts')", "import type {T} from '../../media/decoding/core.ts'"])
+    project({ 'src/analysis/bitstream/test.ts': syntax, 'src/media/decoding/core.ts': 'export type T=number' },
+      root => assert.throws(() => checkModuleBoundaries(root), /analysis imports media implementation/));
+  project({ 'src/analysis/metadata/test.ts': "import type {T} from '../../media/contract.ts'", 'src/media/contract.ts': 'export type T=number' },
+    root => assert.doesNotThrow(() => checkModuleBoundaries(root)));
+});
+test('module and profile checks reject recovered ASTs with syntax errors', () => {
+  const file = path.join(root, 'src', 'ui', 'shell.ts');
+  const code = "import { localOnly } from '../services/build-profile.ts';\nexport const value = ;";
+  for (const scan of [() => moduleEdges(code, file), () => inlineBuildProfile(code, file, root, true)])
+    assert.throws(scan, /shell\.ts:2:\d+.*TS\d+/);
+});
 test('media cannot observe a concrete presenter or session owner', () => {
   for (const to of ['src/presentation/gpu.ts', 'src/session.ts'])
     project({ 'src/media/probe.ts': `import '../${to.slice(4)}'`, [to]: 'export {}' }, (root) =>
@@ -132,14 +154,13 @@ test('media cannot observe a concrete presenter or session owner', () => {
     );
 });
 test('static runtime cycles fail with their complete path, while type and Worker edges stay independent', () => {
-  for (const first of ["import './b.ts'", "export * from './b.ts'", "import('./b.ts')"])
+  for (const first of ["import './b.ts'", "export * from './b.ts'", "import('./b.ts')", "import {type T} from './b.ts'", "export {type T} from './b.ts'"])
     project({ 'shared/a.ts': first, 'shared/b.ts': "import './a.ts'" }, (root) =>
       assert.throws(() => checkModuleBoundaries(root), /Runtime dependency cycle: shared\/a.ts -> shared\/b.ts -> shared\/a.ts/),
     );
   for (const first of [
     "import type {T} from './b.ts'",
-    "import {type T} from './b.ts'",
-    "export {type T} from './b.ts'",
+    "export type {T} from './b.ts'",
     "new URL('./b.ts',import.meta.url)",
   ])
     project({ 'shared/a.ts': first, 'shared/b.ts': "import './a.ts';export type T=number;" }, (root) =>

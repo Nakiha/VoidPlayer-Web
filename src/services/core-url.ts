@@ -1,4 +1,4 @@
-import { buildInfo } from '../../build-info.ts';
+import { buildInfo } from '../build-info.ts';
 
 /** Exact asset bytes identify each URL, including glue and manifests. */
 export function coreAssetUrl(input: string | URL, base?: string) {

@@ -1,7 +1,7 @@
 import { emptyCounters, countCore, countProduct } from '../../../shared/analysis/bitstream/counters.ts';
 import { analysisIndexIdentity, isProduct } from '../../../shared/analysis/bitstream/products.ts';
 import type { AnalysisOutput } from '../../../shared/analysis/bitstream/products.ts';
-import { coreAssetUrl } from '../../media/decoding/core-url.ts';
+import { coreAssetUrl } from '../../services/core-url.ts';
 import { createThreadedAnalysisCore } from '../../../shared/analysis/bitstream/core-memory.ts';
 import { validateAnalysisCore } from '../../../shared/analysis/bitstream/core-abi.ts';
 import { RangeReader } from "../../../shared/media/io/range-reader.ts";

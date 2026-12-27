@@ -1,7 +1,7 @@
 import { instantiateCore } from '../../../shared/wasm/core.ts';
 import { playbackPthreads } from './pthread-owner.ts';
 import { fallbackCoreVariant } from './fallback-runtime.ts';
-import { coreAssetUrl } from './core-url.ts';
+import { coreAssetUrl } from '../../services/core-url.ts';
 import type { MediaInfo } from '../../../shared/media/types.ts';
 
 export function decoderConcurrency(

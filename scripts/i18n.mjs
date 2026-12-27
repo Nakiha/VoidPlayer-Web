@@ -1,4 +1,5 @@
 import ts from 'typescript-ast';
+import { parseSource } from './testing/source-file.mjs';
 import MessageFormat from '@messageformat/core';
 import compileModule from '@messageformat/core/compile-module.js';
 import { parse } from '@messageformat/parser';
@@ -24,7 +25,7 @@ export function extract(root) {
   const messages = {};
   function scan(dir) { for (const entry of readdirSync(dir,{withFileTypes:true}).sort((a,b)=>a.name.localeCompare(b.name))) {
     const file=resolve(dir,entry.name); if(entry.isDirectory()){if(entry.name !== 'generated')scan(file);continue;} if(!file.endsWith('.ts'))continue;
-    const source=readFileSync(file,'utf8'); const tree=ts.createSourceFile(file,source,ts.ScriptTarget.Latest,true);
+    const source=readFileSync(file,'utf8'); const tree=parseSource(file, source);
     function visit(node){
       if(ts.isCallExpression(node)&&ts.isIdentifier(node.expression)&&node.expression.text==='msg'){
         const [id,text]=node.arguments;
@@ -63,7 +64,7 @@ export function validateScope(root) {
   for (const directory of ['src/ui','src/admin']) if(existsSync(resolve(root,directory)))classified(resolve(root,directory));
   const used = new Set();
   for (const file of scope.files) {
-    const tree = ts.createSourceFile(file,readFileSync(resolve(root,file),'utf8'),ts.ScriptTarget.Latest,true);
+    const tree = parseSource(file, readFileSync(resolve(root,file),'utf8'));
     function visit(node) {
       if (ts.isCallExpression(node) && node.expression.getText(tree) === 'msg') return;
       if ((ts.isStringLiteral(node) || ts.isTemplateLiteralToken(node)) && /[\u4e00-\u9fff]/.test(node.text)) {

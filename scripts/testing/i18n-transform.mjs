@@ -1,8 +1,9 @@
 import ts from 'typescript-ast';
+import { parseSource } from './source-file.mjs';
 /** Vite-only lowering: source defaults remain in TS but never duplicate the compiled catalog in browser chunks. */
 export function lowerDescriptors(code,id) {
   if(!id.endsWith('.ts')||!code.includes('msg(')||!code.includes('i18n.ts'))return;
-  const tree=ts.createSourceFile(id,code,ts.ScriptTarget.Latest,true),edits=[];
+  const tree=parseSource(id, code),edits=[];
   function visit(node) {
     if(ts.isCallExpression(node)&&ts.isIdentifier(node.expression)&&node.expression.text==='msg') {
       const [key,source]=node.arguments;

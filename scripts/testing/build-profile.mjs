@@ -1,5 +1,6 @@
 import path from 'node:path';
 import ts from 'typescript-ast';
+import { parseSource } from './source-file.mjs';
 
 const profile = 'src/services/build-profile.ts';
 const fullOnly = new Set([
@@ -14,7 +15,7 @@ const fullOnly = new Set([
 // Cross-module propagation happens too late to prevent emitting separate chunks.
 export function inlineBuildProfile(code, id, root, sites) {
   if (!id.endsWith('.ts') || !code.includes('build-profile.ts')) return;
-  const file = ts.createSourceFile(id, code, ts.ScriptTarget.Latest, true);
+  const file = parseSource(id, code);
   for (const node of file.statements) {
     if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier)) continue;
     if (path.resolve(path.dirname(id), node.moduleSpecifier.text) !== path.resolve(root, profile)) continue;

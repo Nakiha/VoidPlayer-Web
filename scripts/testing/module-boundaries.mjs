@@ -3,6 +3,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript-ast';
+import { parseSource } from './source-file.mjs';
 import { isBuiltin } from 'node:module';
 
 const portable = file => file.replaceAll('\\', '/');
@@ -11,16 +12,13 @@ const computedLoaders = new Set(['src/i18n.ts','src/media/decoding/core-loader.t
 const entrypoints = new Set(['bootstrap.ts','agent.ts','build-info.ts','env.d.ts','i18n.ts','main.ts','session.ts']);
 const codeFile = file => /\.(?:[cm]?js|[cm]?ts|tsx)$/.test(file);
 export function moduleEdges(code, file) {
-  const tree = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true), edges = [];
+  const tree = parseSource(file, code), edges = [];
   const add = (node, kind) => { if (node && ts.isStringLiteralLike(node)) edges.push({ specifier: node.text, kind }); else if (kind === 'load') edges.push({specifier:null,kind:'computed-load'}); };
   function visit(node) {
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
-      const bindings = ts.isImportDeclaration(node) ? node.importClause?.namedBindings : node.exportClause;
-      const namedTypes = (bindings && ts.isNamedImports(bindings)) || (bindings && ts.isNamedExports(bindings));
-      const onlyTypes =
-        node.importClause?.isTypeOnly ||
-        node.isTypeOnly ||
-        (namedTypes && bindings.elements.length > 0 && bindings.elements.every((e) => e.isTypeOnly) && !node.importClause?.name);
+      // Node strips only declaration-level type imports. An empty named
+      // import or re-export left by inline type specifiers still evaluates.
+      const onlyTypes = ts.isImportDeclaration(node) ? node.importClause?.isTypeOnly : node.isTypeOnly;
       add(node.moduleSpecifier, onlyTypes ? 'type' : 'module');
     } else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) add(node.moduleReference.expression, node.isTypeOnly ? 'type' : 'module');
     else if (ts.isImportTypeNode(node)) add(node.argument.literal, 'type');
@@ -142,7 +140,7 @@ export function checkModuleBoundaries(root) {
   assert.ok(files.length, 'No production modules found');
   const mediaContract = path.join(root, 'src/media/contract.ts');
   if (existsSync(mediaContract)) {
-    const tree = ts.createSourceFile(mediaContract, readFileSync(mediaContract, 'utf8'), ts.ScriptTarget.Latest, true);
+    const tree = parseSource(mediaContract, readFileSync(mediaContract, 'utf8'));
     for (const statement of tree.statements) {
       assert.ok(
         ts.isInterfaceDeclaration(statement) || ts.isTypeAliasDeclaration(statement) ||
@@ -187,17 +185,17 @@ export function checkModuleBoundaries(root) {
     if (from.startsWith('src/')) assert.ok(!to.startsWith('server/'), `${from}: frontend imports server ${to}`);
     if (from.startsWith('shared/')) assert.ok(!/^(src|server)\//.test(to), `${from}: shared code imports host ${to}`);
     if (from.startsWith('server/') && to.startsWith('src/')) assert.ok(false, `${from}: server imports frontend ${to}`);
-      if (/^src\/(media|analysis|session)\//.test(from) || from === 'src/session.ts') {
-        assert.ok(
-          !/^src\/(ui|admin)\//.test(to) && !/^src\/(main|agent|bootstrap)\.ts$/.test(to),
-          `${from}: lower layer imports UI/application entry ${to}`,
-        );
-      }
-      if (/^src\/(media|analysis)\//.test(from)) {
-        assert.ok(to !== 'src/session.ts' && !to.startsWith('src/session/'), `${from}: lower layer imports session ${to}`);
-        assert.ok(!to.startsWith('src/presentation/'), `${from}: media/analysis imports concrete presentation ${to}`);
-      }
-    if(from.startsWith('src/services/'))assert.ok(!to.startsWith('src/ui/'),`${from}: service imports UI ${to}`);
+    const resourceOwner = /^src\/(media|analysis|presentation|thumbnails|review|storage|logging|services)\//.test(from);
+    if (resourceOwner || from.startsWith('src/session/') || from === 'src/session.ts') {
+      assert.ok(!/^src\/(ui|admin|agent)\//.test(to) && !/^src\/(main|agent|bootstrap)\.ts$/.test(to),
+        `${from}: lower layer imports UI/application entry ${to}`);
+    }
+    if (resourceOwner)
+      assert.ok(to !== 'src/session.ts' && !to.startsWith('src/session/'), `${from}: lower layer imports session ${to}`);
+    if (/^src\/(media|analysis)\//.test(from))
+      assert.ok(!to.startsWith('src/presentation/'), `${from}: media/analysis imports concrete presentation ${to}`);
+    if (from.startsWith('src/analysis/') && to.startsWith('src/media/'))
+      assert.ok(to === 'src/media/contract.ts' && edge.kind === 'type', `${from}: analysis imports media implementation ${to}`);
     if(['src/media/decoding/packet-media.ts','src/media/decoding/ffmpeg-container-media.ts','src/media/decoding/fallback-runtime.ts'].includes(from))
       assert.ok(!['src/media/decoding/software-media.ts','src/media/decoding/ffmpeg-media.ts'].includes(to),`${from}: concrete decoder imports routing facade ${to}`);
     if(from==='shared/analysis/bitstream/contract.ts'&&edge.kind!=='type')assert.ok(!/shared\/analysis\/bitstream\/(diagrams|products)\.ts$/.test(to),`${from}: analysis contract imports product/display owner ${to}`);
@@ -225,7 +223,7 @@ export function checkModuleBoundaries(root) {
   for(const directory of ['scripts','test']) scanHarness(path.join(root,directory));
   let program, checker, harnessLoads=0;
   for(const file of harnessFiles) {
-    const tree=ts.createSourceFile(file,readFileSync(file,'utf8'),ts.ScriptTarget.Latest,true);
+    const tree=parseSource(file, readFileSync(file,'utf8'));
     function visit(node) {
       if(ts.isCallExpression(node)&&node.expression.kind===ts.SyntaxKind.ImportKeyword&&ts.isStringLiteralLike(node.arguments[0])&&/^\/(src|shared)\//.test(node.arguments[0].text)) {
         const target=path.resolve(root,'.'+node.arguments[0].text),from=portable(path.relative(root,file));

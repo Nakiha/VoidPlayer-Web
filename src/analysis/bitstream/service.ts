@@ -6,7 +6,7 @@ import { configuredPicturePixels } from '../../../shared/media/codecs/coding-fea
 import { decoderForCodec } from '../../../shared/analysis/bitstream/threading.ts';
 import {analysisIndexIdentity} from '../../../shared/analysis/bitstream/products.ts';
 import type {ProductIndexIdentity} from '../../../shared/analysis/bitstream/products.ts';
-import {coreAssetUrl} from '../../media/decoding/core-url.ts';
+import {coreAssetUrl} from '../../services/core-url.ts';
 import {emptyCounters} from '../../../shared/analysis/bitstream/counters.ts';
 import type {AnalysisCounters} from '../../../shared/analysis/bitstream/counters.ts';
 import { validateDemandPlan, demandStarts, demandGroupAt } from '../../../shared/analysis/bitstream/demand.ts';

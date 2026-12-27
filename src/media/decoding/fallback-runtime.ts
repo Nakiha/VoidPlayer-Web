@@ -1,4 +1,4 @@
-import { coreAssetUrl } from './core-url.ts';
+import { coreAssetUrl } from '../../services/core-url.ts';
 import { lightPlaybackThreads, VVC_EXPERIMENTAL_CAPACITY, vvcFrameContextCount, vvcThreadCount, wasmThreadMode,
   type DecodeThreads, type WasmThreadMode } from '../policy/wasm-threads.ts';
 import type {MediaOpenProgress} from '../progress.ts';
