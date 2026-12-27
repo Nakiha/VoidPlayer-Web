@@ -42,19 +42,21 @@ export async function installPage(files: AnalysisCacheFiles, file: string, paylo
   return revision && { revision, checksum };
 }
 
-export async function appendPage(files: AnalysisCacheFiles, file: string, head: PageHead, json: string, limit: number, protectedFiles: Set<string>) {
+export async function appendPage(
+  files: AnalysisCacheFiles, file: string, head: PageHead, json: string, limit: number, protectedFiles: Set<string>, admit?: () => void,
+) {
   const checksum = digest(head.checksum + json);
   const row = Buffer.from(checksum + ' ' + json + '\n');
   if (head.revision.bytes + row.length > limit) return;
-  const revision = await files.append(file, head.revision, row, protectedFiles);
+  const revision = await files.append(file, head.revision, row, protectedFiles, admit);
   return revision && { revision, checksum };
 }
 
 /** At most one current page per active worker. Eviction is harmless:
  * the next writer simply revalidates the file and installs a compact page. */
-export function rememberPage<T>(pages: Map<string, T>, file: string, page: T | undefined) {
+export function rememberPage<T extends { head: PageHead }>(pages: Map<string, T>, file: string, page: T | undefined) {
   pages.delete(file);
-  if (page === undefined) return;
+  if (!page?.head.revision.stamp) return;
   if (pages.size >= 32) pages.delete(pages.keys().next().value!);
   pages.set(file, page);
 }

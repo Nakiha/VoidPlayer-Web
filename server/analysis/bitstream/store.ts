@@ -68,7 +68,10 @@ export class AnalysisStore {
   constructor(directory: string, quota = 128 * 1024 * 1024, protectedFiles = () => new Set<string>()) {
     this.directory = directory;
     this.quota = quota;
-    this.files = new AnalysisCacheFiles(directory, quota, protectedFiles);
+    this.files = new AnalysisCacheFiles(directory, quota, protectedFiles, file => {
+      this.pages.delete(file);
+      this.streams.delete(file);
+    });
   }
   private filename(id: string) {
     if (!/^[a-f0-9]{64}$/.test(id)) throw new Error('Invalid analysis chunk');
@@ -135,13 +138,15 @@ export class AnalysisStore {
         return;
       }
       if (pageKey(value) !== id) throw Error('Summary page key mismatch');
-      const member = encodeMember(value), cached = this.pages.get(id);
+      const member = encodeMember(value), cached = this.pages.get(target);
       if (cached && !cached.aus.has(member.au) && (cached.budget + member.budget) * 2 + 256 <= PRODUCT_LIMIT.page) {
-        const nodes = admitJson(member.json, 'page', cached.nodes);
-        const head = await appendPage(this.files, target, cached.head, member.json, PRODUCT_LIMIT.page, protectedFiles);
+        // An evicted or externally replaced page has a different admission budget.
+        let nodes = 0;
+        const head = await appendPage(this.files, target, cached.head, member.json, PRODUCT_LIMIT.page, protectedFiles,
+          () => { nodes = admitJson(member.json, 'page', cached.nodes); });
         if (head) {
           cached.aus.add(member.au);
-          rememberPage(this.pages, id, { head, aus: cached.aus, budget: cached.budget + member.budget, nodes });
+          rememberPage(this.pages, target, { head, aus: cached.aus, budget: cached.budget + member.budget, nodes });
           return;
         }
       }
@@ -164,7 +169,7 @@ export class AnalysisStore {
       const payload = '{"pageSchema":1,"page":' + pageOf(member.au) + ',"members":[' + members.map(v => v.json).join(',') + ']}';
       const nodes = admitJson(payload, 'page');
       const head = await installPage(this.files, target, payload, PRODUCT_LIMIT.page, protectedFiles);
-      rememberPage(this.pages, id, head && { head, aus: new Set(members.map(v => v.au)), budget, nodes });
+      rememberPage(this.pages, target, head && { head, aus: new Set(members.map(v => v.au)), budget, nodes });
     });
   }
   async manifest(id: string): Promise<string[] | null> {

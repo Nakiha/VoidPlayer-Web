@@ -224,6 +224,92 @@ test('analysis startup removes only stale owned scratch files', async t => {
   assert.deepEqual((await fs.readdir(folder)).sort(), [active, fresh, directory, 'unrelated.tmp', id + '.json.quality'].sort());
 });
 
+test('fresh analysis scratch files count against quota until safe to collect', async t => {
+  const { AnalysisStore } = await import('../../server/analysis/bitstream/store.ts');
+  const fs = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os'), { join } = await import('node:path');
+  const { randomUUID } = await import('node:crypto');
+  const folder = await fs.mkdtemp(join(tmpdir(), 'vp-cache-restart-'));
+  t.after(() => fs.rm(folder, { recursive: true, force: true }));
+  const scratch = join(folder, randomUUID() + '.tmp'), id = 'b'.repeat(64);
+  await fs.writeFile(scratch, Buffer.alloc(1000));
+  const store = new AnalysisStore(folder, 1024);
+  await assert.rejects(store.putQualityReport(id, { ok: true }), /quota/);
+  assert.equal((await fs.stat(scratch)).size, 1000);
+  const future = Date.now() + 25 * 60 * 60 * 1000;
+  t.mock.method(Date, 'now', () => future);
+  await store.putQualityReport(id, { ok: true });
+  assert.deepEqual(await fs.readdir(folder), [id + '.json.quality']);
+});
+
+test('eviction invalidates summary allocation history before a new page is admitted', async t => {
+  const { AnalysisStore } = await import('../../server/analysis/bitstream/store.ts');
+  const fs = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os'), { join } = await import('node:path');
+  const { createHash } = await import('node:crypto'), { productKey } = await import('../../shared/analysis/bitstream/products.ts');
+  const folder = await fs.mkdtemp(join(tmpdir(), 'vp-cache-evicted-head-'));
+  t.after(() => fs.rm(folder, { recursive: true, force: true }));
+  const store = new AnalysisStore(folder, 8192), summary = summaryOf(result());
+  const id = createHash('sha256').update(productKey({ ...summary.picture, au: 0 }, summary.buildId, null, 'summary')).digest('hex');
+  await store.putOutput(id, summary);
+  // Isolate the admission limit without a fixture containing a quarter million JSON nodes.
+  const pages = Reflect.get(store, 'pages') as Map<string, { nodes: number }>;
+  const cached = pages.values().next().value!;
+  cached.nodes = 262144;
+  await store.putQualityReport(id, { text: 'x'.repeat(7900) });
+  await assert.rejects(fs.stat(store.productFile(id)), { code: 'ENOENT' });
+  const next = { ...summary, picture: { ...summary.picture, au: 4 } };
+  await store.putOutput(id, next);
+  assert.equal(await store.getOutput(id, 3), null);
+  assert.deepEqual(await store.getOutput(id, 4), next);
+  assert.equal(pages.size, 1);
+});
+
+test('post-commit sharing violations never replay a page and partial writes resume exactly once', async t => {
+  const { AnalysisStore } = await import('../../server/analysis/bitstream/store.ts');
+  const { default: fs } = await import('node:fs/promises');
+  const { syncBuiltinESMExports } = await import('node:module');
+  const { tmpdir } = await import('node:os'), { join } = await import('node:path');
+  const folder = await fs.mkdtemp(join(tmpdir(), 'vp-cache-stamps-'));
+  const store = new AnalysisStore(folder), id = 'f'.repeat(64);
+  const refs = Array.from({ length: 5 }, (_, i) => ({
+    id, cursor: i + 1, au: i, gop: { startAu: 0, endAu: 5, configuration: 0, anchor: 'closed' as const },
+  }));
+  const persist = (n: number) => store.putStreamPage(id, 0, refs.slice(0, n), new Set());
+  const file = store.streamPageFile(id, 0);
+  const { open, lstat } = fs;
+  let failStats = 1, writes = 0;
+  try {
+    const swaps = t.mock.method(fs, 'rename');
+    t.mock.method(fs, 'lstat', async (...args: Parameters<typeof lstat>) => {
+      if (args[0] === file && failStats-- > 0) throw Object.assign(Error('locked'), { code: 'EPERM' });
+      return lstat(...args);
+    });
+    t.mock.method(fs, 'open', async (...args: Parameters<typeof open>) => {
+      const handle = await open(...args);
+      if (args[1] === 'r+') {
+        const write = handle.write.bind(handle);
+        t.mock.method(handle, 'write', (bytes: Buffer, offset: number, length: number, pos: number) => {
+          writes++;
+          return write(bytes, offset, Math.min(length, 37), pos);
+        });
+      }
+      return handle;
+    });
+    syncBuiltinESMExports();
+    await persist(1);
+    failStats = 9;
+    await persist(2);
+    assert.ok(writes > 1, 'positive short writes advance through the record');
+    assert.equal(swaps.mock.callCount(), 1, 'a committed append must never be reinstalled');
+    assert.deepEqual(await store.streamPage(id, 0), refs.slice(0, 2));
+    await persist(3);
+    failStats = 0;
+    await persist(4); await persist(5);
+    assert.deepEqual(await store.streamPage(id, 0), refs);
+  } finally { t.mock.restoreAll(); syncBuiltinESMExports(); await fs.rm(folder, { recursive: true, force: true }); }
+});
+
 test('cache quota scans once, and transient read/write failures cannot discard prior commits', async t => {
   const { AnalysisStore } = await import('../../server/analysis/bitstream/store.ts');
   const { default: fs } = await import('node:fs/promises');
