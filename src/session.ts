@@ -316,11 +316,19 @@ export class ReviewSession {
     });
   }
   subscribePresentedFrames(listener:(slot:Slot,token:PresentedFrameToken)=>void){this.frameListeners.add(listener);return()=>this.frameListeners.delete(listener);}
-  getPresentedFrame(slot:Slot):PresentedFrameToken|null{
+  private presentedToken(slot: Slot) {
     slotValue(slot);const track=this.tracks.get(slot),token=this.presentedFrames.get(slot);
     if(!track||track.failure||!track.frame||!token||track.frame.sourcePtsUs!==token.sourcePtsUs)return null;
     const version=trackSourceVersion(track.source);if(token.picture&&token.picture.sourceVersion!==version)return null;
-    return structuredClone({...token,generation:track.sourceGen});
+    return token;
+  }
+  presentedChartAu(slot: Slot, sourceVersion: string) {
+    const picture = this.presentedToken(slot)?.picture;
+    return picture?.sourceVersion === sourceVersion ? picture.au : null;
+  }
+  getPresentedFrame(slot: Slot): PresentedFrameToken | null {
+    const token = this.presentedToken(slot);
+    return token ? structuredClone({ ...token, generation: this.tracks.get(slot)!.sourceGen }) : null;
   }
   getBitstreamAnalysisState(slot?: Slot): DeepAnalysisState {
     if (slot !== undefined) slotValue(slot);
@@ -360,6 +368,7 @@ export class ReviewSession {
   queryBitstreamDiagrams(slot: Slot, startAu?: number, limit = 128) {
     return this.bitstream.queryDiagrams(slot, this.tracks.get(slot), this.getPresentedFrame(slot), startAu, limit);
   }
+  get bitstreamChartRevision() { return this.bitstream.queries?.diagramRevision ?? 0; }
   bitstreamChartDomain(slot: Slot, axis: import('../shared/analysis/metadata/types.ts').AnalysisAxis = 'pts') {
     return this.bitstream.chartDomain(slot, this.tracks.get(slot), axis);
   }

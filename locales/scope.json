@@ -19,6 +19,8 @@
     "src/ui/analysis/bitstream-diagrams.ts",
     "src/ui/analysis/canvas.ts",
     "src/ui/analysis/card.ts",
+    "src/ui/analysis/chart-anchor.ts",
+    "src/ui/analysis/chart-data.ts",
     "src/ui/analysis/chart-navigation.ts",
     "src/ui/analysis/chart-overlay.ts",
     "src/ui/analysis/concurrency.ts",

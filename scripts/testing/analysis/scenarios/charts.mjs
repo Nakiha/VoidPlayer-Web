@@ -24,6 +24,35 @@ const { page, artifact, phase, checkpoint, limitsDir, requests, rows, call, stab
       for (const close of await page.locator('.toast-close').all()) await close.click();
       await page.locator('.toast-stack .toast').waitFor({ state: 'hidden' });
       const playback = await page.evaluate(() => ({ positionUs: window.voidPlayer.getState().positionUs, playing: window.voidPlayer.getState().playing }));
+      if (input === 'local-file') {
+        const chart = page.locator('#bitstream-diagram-nalu-size');
+        await chart.waitFor({ state: 'visible' });
+        await page.mouse.move(1, 1);
+        await page.locator('#play').click();
+        await page.waitForFunction(start => window.voidPlayer.getState().positionUs > start + 100_000, playback.positionUs);
+        await chart.evaluate(canvas => {
+          const context = canvas.getContext('2d');
+          const clear = context.clearRect;
+          const sizeChanges = [];
+          let paints = 0;
+          const observer = new MutationObserver(records => sizeChanges.push(...records));
+          observer.observe(canvas, { attributes: true, attributeFilter: ['width', 'height'] });
+          context.clearRect = function (...args) { paints++; return clear.apply(this, args); };
+          window.__finishChartProbe = () => {
+            observer.disconnect();
+            context.clearRect = clear;
+            return { resets: sizeChanges.length, paints };
+          };
+        });
+        const start = (await call('get_review_session')).positionUs;
+        await page.waitForFunction(start => window.voidPlayer.getState().positionUs > start + 300_000, start);
+        const probe = await page.evaluate(() => window.__finishChartProbe());
+        await call('pause_review', {});
+        await call('seek_review', { ptsUs: playback.positionUs });
+        await stable();
+        assert.equal(probe.resets, 0, 'stationary chart keeps its backing store during playback');
+        assert.ok(probe.paints <= 1, 'presentation changes update the current frame overlay, not the plot');
+      }
       const requestsBefore = requests.length;
       const warmWorkers = [];
       const recordWorker = worker => { if (/local-worker/.test(worker.url())) warmWorkers.push(worker.url()); };
@@ -821,6 +850,8 @@ const { page, artifact, phase, checkpoint, limitsDir, requests, rows, call, stab
       assert.equal(await sharedAxis.isVisible(), false, 'empty selection has no shared axis');
       assert.equal(await page.locator('.bitstream-diagrams canvas').count(), 0);
       assert.equal(await page.locator('.analysis-no-charts').isVisible(), true);
+      assert.equal(await page.locator('.analysis-individual-layer .analysis-view-card:not([data-diagram="overview"])').count(), 0,
+        'deselection disposes detached detail cards');
       assert.equal(await page.locator('.analysis-linked-card:visible').count(), 0, 'empty selection hides the shared card');
       assert.ok(requests.slice(requestsBefore).filter(r => r.method === 'POST' && /bitstream-analysis\/requests/.test(r.url)).every(r => r.target?.mode==='stream' && r.target.window), 'chart selections and hover do not launch whole-source analysis');
       await call('apply_uri_state', { state: multiple });

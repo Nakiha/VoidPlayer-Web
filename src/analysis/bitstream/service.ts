@@ -64,6 +64,7 @@ export function localDecoderSettings(codec: string, wholeStreamPixels = 0) {
 export class BitstreamAnalysisService {
   private cache = new AnalysisCache();
   private diagrams = new DiagramStore();
+  get diagramRevision() { return this.diagrams.revision; }
   queryDiagrams(sourceVersion: string, au: number | null, sourcePtsUs: number, startAu?: number, limit?: number) { return this.diagrams.query(sourceVersion, au, sourcePtsUs, startAu, limit); }
   queryChart(sourceVersion: string, startUs: number, endUs: number, pixelWidth: number, axis: import('../../../shared/analysis/metadata/types.ts').AnalysisAxis = 'pts') { return this.diagrams.queryChart(sourceVersion, startUs, endUs, pixelWidth, axis); }
   qualityTemporalAt(sourceVersion: string, au: number) { return this.diagrams.qualityTemporalAt(sourceVersion, au); }

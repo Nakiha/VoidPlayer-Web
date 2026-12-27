@@ -165,6 +165,8 @@ GOP 按源包表的 AU/解码 ordinal 与配置段划分；容器 key 标记仅�
 
 ## 图示数据与开发内核
 
+图表数据按轨道、视口、时间轴、宽度和分析修订在面板内部复用，外部查询仍独立复制。播放时只移动当前 AU 的标记和参考连线，跟随模式改变视口后重画图表。分析进行中的图表批量刷新间隔为 125 ms，完成时立即刷新。参考层级按受影响的锚帧区间从小到大修复 AU，随后按 PTS 计算时域质量。最近保留至多四个间隔八帧的递推检查点，乱序插入可从前一检查点回放。更早的修正、详细记录被替换或淘汰时，从现有已验证记录重建，不使用已失效的层级与呼吸图。
+
 轻量图示元数据独立于块 LRU 保存（另有 32 MiB 上限），避免块结果淘汰后整片图消失；按 sourceVersion/configuration/AU 隔离，取消保留已收到结果。NAL 每帧最多 4096 条，参考边最多 64 条；导入先验证类型、长度、前向解码身份及重复边，再进入缓存。图示查询保留可见窗口，禁止把全片块数组放进 UI/Agent 会话状态。新增 query_bitstream_chart / session.queryBitstreamChart 以会话时间和像素宽度查询：最多 256 个 raw picture / 2 MiB，或按像素分辨率汇总的桶。另有最多 8 个片源、每源 1024 个自适应时间桶与 2M AU 去重位图，整片汇总独立于原始记录淘汰，重复检查不会累计两遍。若详细缓存被淘汰，缩放仍保留汇总并明确提示重新检查可恢复细节，禁止把缓存尾段伪装成全片。工作区只保存图示选择，不保存任务、核心或结果。
 
 参考 ABI 1 的导出位于独立 VoidPlayer-FFmpeg-Build 的 `analysis/stream.c`、`scripts/build-analysis.sh`；解码器插桩与参考身份逻辑已直接进入 `Nakiha/FFmpeg@c160c1bb3f0faf3ac59b8fbf907a8e3fb604632e`，不再在构建时通过文本补丁注入。源帧标识直接取参考 AVFrame 的 COPY_OPAQUE，不用 POC 猜测身份。必需出口包括 reference ABI/count/pointer/invalid/type/POC，记录为 u32 AU + u32 list，take 后失效。发布锁固定已提交并推送的 `7c2f9b053e19961568b5ca4ecd5a23c123e2c73b`，声明 block ABI 1 与 reference ABI 1。Worker 初始化、runner 和准备发布核心均检查实际 WASM 接口，缺失任一参考出口直接拒绝；CI 缓存恢复也必须执行相同检查。打包拒绝 dirty 核心，原生包验收要求三种 codec 的 `references.state` 均为 `ready`。服务缓存使用 buildId，避免旧块结果遮掉新图示字段。

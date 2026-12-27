@@ -1,3 +1,4 @@
+import { chartData } from './chart-data.ts';
 import { diagramTime } from '../../../shared/analysis/bitstream/diagrams.ts';
 import { icon } from '../icons.ts';
 import { analysisRetryButton } from './retry.ts';
@@ -198,17 +199,26 @@ export function installAnalysisPanel(session: ReviewSession, act: Action, hooks:
       if (charts.style.getPropertyValue(name) !== value) charts.style.setProperty(name, value);
     }
   }
-  let deepRaf = 0;
+  const snapshots = chartData(session);
+  let deepRaf = 0, streamTimer = 0, lastDeepDraw = -Infinity, streamSignature = '';
+  function refreshStreamCharts() {
+    streamTimer = 0;
+    if (signal.aborted || !open) return;
+    if (prefs.showBitrate && loadMetrics.has('qp')) requestRender();
+    else refreshDeep();
+  }
   function refreshDeep(immediate = false) {
-    if (open && !immediate) {
-      // Coalesce stream batches and playback updates, while preparing every
+    if (!open || signal.aborted) return;
+    if (!immediate) {
+      // Coalesce stream batches and layout changes, while preparing every
       // sibling chart together in the animation frame before it is painted.
       if (!deepRaf) deepRaf = requestAnimationFrame(() => { deepRaf = 0; refreshDeep(true); });
       return;
     }
     if (deepRaf) cancelAnimationFrame(deepRaf);
     deepRaf = 0;
-    if (open) {
+    lastDeepDraw = performance.now();
+    if (deepPanels.size) {
       syncChartMinimum();
       const primary = selectedTracks()[0]?.slot;
       for (const { mode, slot, panel } of deepPanels.values()) panel.refresh(mode, slot, primary === slot);
@@ -301,7 +311,7 @@ export function installAnalysisPanel(session: ReviewSession, act: Action, hooks:
         const abort = new AbortController(), slot = track.slot;
         const panel = installBitstreamDiagrams(host, session, act, abort.signal, {
           axis: () => prefs.axis, range: () => viewRange(), domain: () => domainBounds(), containerColumn: () => containerColumn(), set: (start, end) => setView(start, end),
-        }, { filter: filters.get(slot)!, filterChanged: () => { clearSharedHover(); refreshDeep(); }, hover: hoverDeep,
+        }, { charts: snapshots, filter: filters.get(slot)!, filterChanged: () => { clearSharedHover(); refreshDeep(); }, hover: hoverDeep,
           pinned: () => inspection.state.pinned != null, layoutChanged: syncNaluMinimum, rendered: positionIndividualCards,
           inspection: () => inspectionUi(slot), slotColor: () => slotColors.get(slot) ?? '#888', avoid: rangeEditorBounds,
           inspectOverlay: hooks.inspectQualityOverlay });
@@ -659,9 +669,13 @@ export function installAnalysisPanel(session: ReviewSession, act: Action, hooks:
   }
 
   const retryButtons = new Map<Slot, ReturnType<typeof analysisRetryButton>>();
-  function refreshStream() {
+  function refreshStream(sessionUpdate = false) {
+    let streaming = false;
+    let signature = String(session.bitstreamChartRevision);
     for (const chip of tracksEl.querySelectorAll<HTMLElement>('.analysis-track-control')) {
       const slot = chip.dataset.slot as Slot, ui = inspectionUi(slot);
+      streaming ||= ui.pending;
+      signature += '/' + slot + '/' + ui.state + '/' + ui.percent;
       chip.dataset.state = ui.state;
       let retry = retryButtons.get(slot);
       if (!retry) { retry = analysisRetryButton(slot, () => act(() => session.requestBitstreamStream(slot, undefined, visibleAnalysisWindow(slot), 'explicit', 'summary'), 'ui.retry-analysis', { slot })); retry.button.id = `analysis-retry-${slot}`; retryButtons.set(slot, retry); }
@@ -687,9 +701,16 @@ export function installAnalysisPanel(session: ReviewSession, act: Action, hooks:
       const playing = String(!paused);
       if (action.dataset.playing !== playing) { action.dataset.playing = playing; animatePlaybackIcon(action, !paused); }
     }
-    refreshDeep(); queueAutomaticStreams();
-    if (open) renderSharedAxis();
-    if(open && prefs.showBitrate && loadMetrics.has('qp')) requestRender();
+    queueAutomaticStreams();
+    if (!open || (sessionUpdate && signature === streamSignature)) return;
+    streamSignature = signature;
+    const wait = streaming && sessionUpdate ? 125 - (performance.now() - lastDeepDraw) : 0;
+    if (wait > 0) {
+      if (!streamTimer) streamTimer = window.setTimeout(refreshStreamCharts, wait);
+    } else {
+      clearTimeout(streamTimer);
+      refreshStreamCharts();
+    }
   }
 
   // ---- 工具条：静态控件一次装配，动态部分（轨道、菜单标签）按需刷新 ----
@@ -826,7 +847,7 @@ export function installAnalysisPanel(session: ReviewSession, act: Action, hooks:
     if (!domain) return null;
     const start = Math.max(domain.start, range.start), end = Math.min(domain.end, range.end);
     if (end <= start) return null;
-    return session.queryBitstreamChart(slot, start, end, Math.max(32, Math.min(4096, plotWidthCss())), prefs.axis);
+    return snapshots.read(slot, range.start, range.end, plotWidthCss(), prefs.axis);
   }
   function qpAt(slot: Slot,time: number): number|null {
     const data=qpChart(slot); if(!data)return null;
@@ -1124,7 +1145,7 @@ export function installAnalysisPanel(session: ReviewSession, act: Action, hooks:
     if (target === canvas) return;
     if (target.closest('.bitstream-diagram-plot canvas')) { gestures.cancelHover(); return; }
     const button = target.closest<HTMLElement>('button, [role="button"]');
-    if (button?.innerText.trim() || target.closest('input, select, textarea, [contenteditable="true"]')) {
+    if (button?.textContent?.trim() || target.closest('input, select, textarea, [contenteditable="true"]')) {
       gestures.cancelHover();
       if (sharedHover) clearSharedHover();
       return;
@@ -1219,6 +1240,7 @@ export function installAnalysisPanel(session: ReviewSession, act: Action, hooks:
       }
     }
     if (sig !== trackSig) {
+      snapshots.clear();
       trackSig = sig;
       for (const previous of tracks) {
         const current = entries.find(t => t.slot === previous.slot);
@@ -1263,15 +1285,17 @@ export function installAnalysisPanel(session: ReviewSession, act: Action, hooks:
       }
       positionPlayhead();
       updateStatus();
-      refreshStream();
+      refreshStream(true);
     }
     queueAutomaticStreams();
   };
 
   const onProgress = (pos: number) => {
     positionUs = pos;
-    refreshDeep();
-    if (open) { positionPlayhead(); if (follow) requestLocate(true); }
+    if (!open) return;
+    positionPlayhead();
+    for (const { panel } of deepPanels.values()) panel.positionAnchor();
+    if (follow) requestLocate(true);
   };
 
   const offSession = session.subscribe(onSession);
@@ -1354,6 +1378,8 @@ export function installAnalysisPanel(session: ReviewSession, act: Action, hooks:
     if (viewRaf) cancelAnimationFrame(viewRaf);
     if (resizeRaf) cancelAnimationFrame(resizeRaf);
     offSession();
+    clearTimeout(streamTimer);
+    snapshots.clear();
     offProgress();
     stopLanguage();
     resizer_obs.disconnect();

@@ -201,12 +201,27 @@ export function installAnalysisCard(canvas: HTMLCanvasElement, options: {
 
 export const ANALYSIS_CARD_SIDE_GAP = 24;
 
+/** Final placement pass for already measured cards. The stack, rather than
+ * each child, owns scrolling and clipping. Do not measure after a style write. */
+export function placeAnalysisCard(element: HTMLElement, clientX: number, y: number, width: number, height: number,
+  parentTop: number, peer: DOMRect | undefined, viewportWidth: number, viewportHeight: number) {
+  const gap = ANALYSIS_CARD_SIDE_GAP;
+  const right = clientX + gap + width <= viewportWidth - 8;
+  const left = Math.round(Math.max(8, Math.min(viewportWidth - width - 8, right ? clientX + gap : clientX - width - gap)));
+  const top = Math.round(y);
+  const shift = peer ? Math.round(floatingAvoidanceShift({ top: top + parentTop, left, width, height }, peer, viewportHeight)) : 0;
+  element.dataset.side = right ? 'right' : 'left';
+  element.style.left = left + 'px';
+  element.style.top = top + 'px';
+  element.style.setProperty('--floating-offset-y', shift + 'px');
+}
+
 /** Shared glass surface, removed with its owner and clamped to the visible viewport. */
 export function installFloatingAnalysisCard(canvas: HTMLCanvasElement, signal: AbortSignal, panelBounds?: () => DOMRect, beside = false, avoid?: () => DOMRect | undefined) {
   const layer = document.createElement('div'); layer.className = 'analysis-float-layer'; layer.setAttribute('aria-hidden', 'true');
   const element = document.createElement('div'); element.className = 'analysis-card'; element.hidden = true;
   layer.append(element); document.body.append(layer);
-  signal.addEventListener('abort', () => layer.remove(), { once: true });
+  signal.addEventListener('abort', () => { element.remove(); layer.remove(); }, { once: true });
   const hide = () => { element.hidden = true; };
   let lastX = 0, lastY: number | undefined, managed = false;
   window.addEventListener('scroll', () => { if (managed) return; if (panelBounds && !element.hidden) position(lastX, lastY); else hide(); }, { signal, capture: true });
@@ -237,6 +252,11 @@ export function installFloatingAnalysisCard(canvas: HTMLCanvasElement, signal: A
     if (!managed && !beside && shift > 0) element.style.maxHeight = `${Math.max(0, innerHeight - (targetTop + shift) - 8)}px`;
     element.classList.toggle('is-scrollable', element.scrollHeight > element.clientHeight);
   }
-  const managePosition = (parent: HTMLElement) => { managed = true; parent.append(element); };
+  const managePosition = (parent: HTMLElement) => {
+    managed = true;
+    element.style.maxHeight = 'none';
+    parent.append(element);
+    layer.remove();
+  };
   return { element, hide, position, managePosition };
 }

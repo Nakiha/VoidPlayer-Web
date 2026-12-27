@@ -1,3 +1,5 @@
+import { chartAnchor } from './chart-anchor.ts';
+import type { chartData } from './chart-data.ts';
 import type { ReviewSession } from '../../session.ts';
 import type { Slot } from '../../../shared/review/model.ts';
 import { AXIS_H, drawTimeAxis, drawHitRect, drawHitPoint, plotGeometry, formatAxis as formatTime } from './canvas.ts';
@@ -59,7 +61,7 @@ function drawContainerBar(ctx: CanvasRenderingContext2D, x: number, y: number, w
 const seconds = (us: number) => `${(us / 1e6).toFixed(3)}s`;
 type CardPresentation = { size: boolean; types: boolean; header?: boolean };
 type Point = { x: number; y: number; picture?: DiagramPicture; bucket?: DiagramBucket };
-export function installBitstreamDiagrams(host: HTMLElement, session: ReviewSession, act: AnalysisAction, signal: AbortSignal, viewport: AnalysisViewport, options: { filter: NaluFilter; filterChanged(): void; hover(value: ChartHover | null, clientX?: number, clientY?: number): void; pinned(): boolean; layoutChanged?(): void; rendered?(): void; slotColor?(): string; avoid?(): DOMRect | undefined; inspectOverlay?(slot: Slot, options?: { filterDegraded?: boolean }): void; inspection(): { status: string; pending: boolean; percent: number; state: string; name: string } }) {
+export function installBitstreamDiagrams(host: HTMLElement, session: ReviewSession, act: AnalysisAction, signal: AbortSignal, viewport: AnalysisViewport, options: { charts: ReturnType<typeof chartData>; filter: NaluFilter; filterChanged(): void; hover(value: ChartHover | null, clientX?: number, clientY?: number): void; pinned(): boolean; layoutChanged?(): void; rendered?(): void; slotColor?(): string; avoid?(): DOMRect | undefined; inspectOverlay?(slot: Slot, options?: { filterDegraded?: boolean }): void; inspection(): { status: string; pending: boolean; percent: number; state: string; name: string } }) {
   host.innerHTML = `<div class="bitstream-diagram-head"><div class="bitstream-diagram-navigation"><strong></strong><output></output></div><div class="bitstream-diagram-legend"></div><div class="bitstream-diagram-actions" hidden></div></div><div class="bitstream-diagram-plot"><canvas tabindex="0" role="img" ></canvas><div class="bitstream-diagram-empty"><div class="bitstream-empty-copy"><strong role="status"></strong><span></span></div><button type="button" class="bitstream-empty-action"></button></div></div><output class="bitstream-diagram-detail" aria-live="polite"></output>`;
   const canvas = host.querySelector('canvas')!, ctx = canvas.getContext('2d')!;
   const plot = host.querySelector<HTMLElement>('.bitstream-diagram-plot')!;
@@ -109,7 +111,10 @@ export function installBitstreamDiagrams(host: HTMLElement, session: ReviewSessi
     headerCard.position(clientX, height <= bottom - top ? Math.max(top, Math.min(bottom - height, centerY - height / 2)) : centerY - height / 2);
   };
   canvas.addEventListener('pointerleave', hideHeader, { signal });
-  const trackBadge = document.createElement('span'); trackBadge.className = 'bitstream-track-badge';
+  const dot = document.createElement('i'), badgeText = document.createTextNode('');
+  dot.className = 'dot';
+  const trackBadge = document.createElement('span');
+  trackBadge.append(dot, badgeText); trackBadge.className = 'bitstream-track-badge';
   host.querySelector('.bitstream-diagram-navigation')!.prepend(trackBadge);
   const layerBadge = document.createElement('span'); layerBadge.className = 'bitstream-layer-badge'; layerBadge.hidden = true;
   host.querySelector('.bitstream-diagram-navigation')!.append(layerBadge);
@@ -121,6 +126,9 @@ export function installBitstreamDiagrams(host: HTMLElement, session: ReviewSessi
     : p.referenceLayer?.provisional ? msg('analysis.inferredLayerPartial', '推断层级（参考信息不完整）') : msg('analysis.inferredLayer', '推断层级'));
   let mode: BitstreamDiagram = 'nalu-size', slot: Slot | undefined, identity = '';
   let data: ReturnType<ReviewSession['queryBitstreamChart']> = null;
+  const anchor = chartAnchor(plot);
+  const currentAu = () => slot && data ? session.presentedChartAu(slot, data.sourceVersion) : null;
+  const positionAnchor = () => anchor.show(sharedHover || (mode === 'references' && chosenAu !== undefined) ? null : currentAu());
   let chosenAu: number | undefined, chosenBucket: number | undefined, points: Point[] = [];
   let raf = 0, lastSignature = '', geometry = { left: 65, right: 66 };
   let overlayLinked = false;
@@ -293,16 +301,13 @@ export function installBitstreamDiagrams(host: HTMLElement, session: ReviewSessi
     const bottomPadding = showTimeAxis ? 0 : 4;
     const w = Math.max(1, Math.floor(plot.clientWidth)), sharedGeometry = plotGeometry(w), left = sharedGeometry.gutter, right = left + sharedGeometry.plotW, top = 8, span = sharedGeometry.plotW;
     geometry = { left, right };
-    const base = slot ? session.queryBitstreamChart(slot, undefined, undefined, Math.max(32, Math.min(4096, Math.round(span))), viewport.axis()) : null;
-    if (base && identity && identity !== base.sourceVersion) { resetNaluFilter(options.filter); chosenAu = chosenBucket = undefined; }
-    if (base) identity = base.sourceVersion;
     const domain = viewport.domain(), duration = Math.max(1, domain.end - domain.start);
     const { start: startUs, end: endUs } = viewport.range();
     const column = viewport.containerColumn();
     headerGeometry = null;
-    const queryStart = Math.max(startUs, base?.domain.start ?? startUs), queryEnd = Math.min(endUs, base?.domain.end ?? endUs);
-    data = base && queryEnd > queryStart ? queryStart === base.startUs && queryEnd === base.endUs ? base : session.queryBitstreamChart(slot!, queryStart, queryEnd, Math.max(32, Math.min(4096, Math.round(span))), viewport.axis())
-      : base ? { ...base, pictures: [], buckets: [], aggregated: false, detailMissing: false } : null;
+    data = slot ? options.charts.read(slot, startUs, endUs, span, viewport.axis()) : null;
+    if (data && identity && identity !== data.sourceVersion) { resetNaluFilter(options.filter); chosenAu = chosenBucket = undefined; }
+    if (data) identity = data.sourceVersion;
     const pictures = data?.pictures ?? [], buckets = data?.buckets ?? [];
     const headers = mode === 'references' || mode === 'quality' ? [] : data?.containerHeaders ?? [];
 
@@ -346,7 +351,7 @@ export function installBitstreamDiagrams(host: HTMLElement, session: ReviewSessi
       : usable.length > 0 || (mode !== 'references' ? buckets.length > 0 : buckets.some(b => b.frames.I + b.frames.P + b.frames.B > 0));
     empty.hidden = hasRecords; canvas.hidden = !data?.count; legend.hidden = !hasRecords; actions.hidden = mode !== 'quality' || !hasRecords;
     const inspection = options.inspection();
-    const noResults = !base?.count;
+    const noResults = !data?.count;
     emptyTitle.textContent = !slot ? t(msg('analysis.diagramNoTrack', '先载入一条视频轨道'))
       : noResults ? inspection.state !== 'idle' ? inspection.status : t(msg('analysis.streamNotStarted','{slot} 尚未检查'), { slot })
       : mode === 'references' && (pictures.length || buckets.length) ? t(msg('analysis.diagramReferencesUnsupported', '这些帧没有可用的参考记录，需要支持参考列表的分析内核'))
@@ -363,6 +368,7 @@ export function installBitstreamDiagrams(host: HTMLElement, session: ReviewSessi
     if (host.dataset.empty !== emptyState) { host.dataset.empty = emptyState; options.layoutChanged?.(); }
     if (!hasRecords) {
       localQualityRange = null;
+      anchor.reset();
       ctx.clearRect(0, 0, canvas.width, canvas.height); points = []; legend.replaceChildren(); actions.replaceChildren(); lastSignature = ''; detail.textContent = ''; return;
     }
     const text = style.getPropertyValue('--text-secondary').trim() || '#aaa', grid = style.getPropertyValue('--analysis-grid').trim() || '#80808030';
@@ -496,7 +502,12 @@ export function installBitstreamDiagrams(host: HTMLElement, session: ReviewSessi
     const bottom = h - axisHeight - bottomPadding;
     const axisLabelY = (y: number) => Math.min(h - 3, y + 4);
     const dpr = Math.min(2, devicePixelRatio || 1);
-    canvas.style.width = `${w}px`; canvas.style.height = `${h}px`; canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+    canvas.style.width = w + 'px'; canvas.style.height = h + 'px';
+    const surfaceWidth = Math.round(w * dpr), surfaceHeight = Math.round(h * dpr);
+    if (canvas.width !== surfaceWidth) canvas.width = surfaceWidth;
+    if (canvas.height !== surfaceHeight) canvas.height = surfaceHeight;
+    ctx.globalAlpha = 1; ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic'; ctx.setLineDash([]);
+    let reference: { radius: number; colors: string[]; outline: string } | undefined;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h); ctx.font = '10px system-ui'; ctx.fillStyle = text; ctx.strokeStyle = grid; ctx.lineWidth = 1;
     const xOf = (sourceUs: number) => left + (sessionTime(sourceUs) - startUs) / Math.max(1, endUs - startUs) * span;
     const clipPlot = () => { ctx.save(); ctx.beginPath(); ctx.rect(left, 0, span, bottom + 5); ctx.clip(); };
@@ -649,9 +660,6 @@ export function installBitstreamDiagrams(host: HTMLElement, session: ReviewSessi
           points.push({ picture: pt.picture, x: pt.x, y: pt.y });
           const color = qualityScoreColor(pt.score);
           const picked = pt.picture.picture.au === chosenAu;
-          if (!sharedHover && pt.picture.picture.au === data?.anchorAu) {
-            ctx.strokeStyle = text; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(pt.x, top - 3); ctx.lineTo(pt.x, bottom + 4); ctx.stroke();
-          }
           if (picked) {
             drawHitPoint(ctx, pt.x, pt.y, 3.6, color, hitOutline);
             continue;
@@ -702,7 +710,8 @@ export function installBitstreamDiagrams(host: HTMLElement, session: ReviewSessi
         const map = new Map<number, Point>();
         for (const p of usable) { const point = { picture: p, x: xOf(pictureTime(p)), y: yOf(p.referenceLayer?.level ?? 0) }; points.push(point); map.set(p.picture.au, point); }
         clipPlot();
-        const selected = chosenAu ?? data?.anchorAu;
+        reference = { radius, colors: referenceColors, outline: hitOutline };
+        const selected = chosenAu;
         for (const point of points) for (const edge of point.picture!.references!.edges) {
           const target = map.get(edge.au), highlighted = point.picture!.picture.au === selected || edge.au === selected;
           const x = target?.x ?? left - 12, yy = target?.y ?? bottom - 8;
@@ -755,7 +764,6 @@ export function installBitstreamDiagrams(host: HTMLElement, session: ReviewSessi
         }
         if (picked && mode === 'nalu-size') { const width = chartBarWidth(sample.width); drawHitRect(ctx, { x: sample.x - width / 2, y: yy, width, height: bottom - yy }, hitOutline); }
         points.push({ ...sample, y: yy });
-        if (!sharedHover && 'picture' in sample && sample.picture?.picture.au === data?.anchorAu) { ctx.strokeStyle = text; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(sample.x, top - 3); ctx.lineTo(sample.x, bottom + 4); ctx.stroke(); }
       }
       if (headerVisible) {
         const width = chartBarWidth(headerWidth, mode === 'nalu-size' ? 1 : 2);
@@ -773,6 +781,8 @@ export function installBitstreamDiagrams(host: HTMLElement, session: ReviewSessi
       canvas.setAttribute('aria-label', t(mode === 'nalu-size' ? msg('analysis.naluSizeCanvas', 'NALU 大小图，横轴为整片时间，放大可查看逐帧大小；点击图例筛选类型，方向键选择，回车查看') : msg('analysis.naluTypeCanvas', 'NALU 类型图，横轴为整片时间，放大可查看逐帧类型；点击图例筛选类型，方向键选择，回车查看')));
     }
     points = points.filter(p => inPlot(p.x));
+    anchor.reset({ left, right, top, bottom, text, reference }, points);
+    positionAnchor();
     const cursorTimeUs = sharedHover?.cursorTimeUs ?? sharedHover?.timeUs;
     if (sharedHover && !sharedHover.unmapped && cursorTimeUs! >= startUs && cursorTimeUs! <= endUs) {
       const x = left + (cursorTimeUs! - startUs) / (endUs - startUs) * span;
@@ -892,7 +902,7 @@ export function installBitstreamDiagrams(host: HTMLElement, session: ReviewSessi
     if (event.key === 'Escape') hideHeader();
     if (!points.length) return;
     if (['ArrowLeft', 'ArrowRight', 'Enter', 'Escape'].includes(event.key)) event.stopPropagation();
-    const index = Math.max(0, points.findIndex(p => chosenAu !== undefined ? p.picture?.picture.au === chosenAu : chosenBucket !== undefined ? p.bucket?.startUs === chosenBucket : p.picture?.picture.au === data?.anchorAu));
+    const index = Math.max(0, points.findIndex(p => chosenAu !== undefined ? p.picture?.picture.au === chosenAu : chosenBucket !== undefined ? p.bucket?.startUs === chosenBucket : p.picture?.picture.au === currentAu()));
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
       event.preventDefault();
       if (headerGeometry && (headerHovered || event.key === 'ArrowLeft' && index === 0)) {
@@ -938,7 +948,7 @@ export function installBitstreamDiagrams(host: HTMLElement, session: ReviewSessi
     const bucket = data.buckets.find(b => value.timeUs >= sessionTime(b.startUs) && value.timeUs < sessionTime(b.endUs));
     return bucket ? { bucket, x: 0, y: 0 } : null;
   }
-  return { hideCard: clearHover,
+  return { hideCard: clearHover, positionAnchor,
     prepareLayout() { draw(true); },
     qualityRange: () => localQualityRange,
     setQualityDomain(bounds: QualityYBounds | null) { sharedQualityBounds = bounds; },
@@ -981,11 +991,14 @@ export function installBitstreamDiagrams(host: HTMLElement, session: ReviewSessi
     if (slot !== nextSlot) { clearHover(); if (slot !== undefined) resetNaluFilter(options.filter); identity = ''; chosenAu = chosenBucket = undefined; detail.textContent = ''; }
     else if (mode !== nextMode) { clearHover(); chosenAu = chosenBucket = undefined; detail.textContent = ''; }
     mode = nextMode; slot = nextSlot; canvas.id = `bitstream-diagram-${mode}${primary ? '' : `-${slot}`}`; canvas.dataset.slot = slot ?? '';
-    trackBadge.replaceChildren();
-    if (slot) { const dot = document.createElement('i'); dot.className = 'dot'; dot.style.background = options.slotColor?.() ?? '#888'; trackBadge.append(dot, document.createTextNode(slot)); trackBadge.title = options.inspection().name; }
+    trackBadge.hidden = !slot;
+    if (slot) {
+      dot.style.background = options.slotColor?.() ?? '#888';
+      if (badgeText.data !== slot) badgeText.data = slot;
+      trackBadge.title = options.inspection().name;
+    }
     label.dataset.label = mode; label.title = nextMode === 'quality' ? t(msg('analysis.subjectiveQuality', '主观质量'))
       : nextMode === 'references' ? t(msg('analysis.referencePyramid','帧参考金字塔')) : t(nextMode === 'nalu-size' ? msg('analysis.naluSize','NALU 大小') : msg('analysis.naluTypes','NALU 类型'));
     host.querySelector('strong')!.textContent = mode === 'nalu-size' && host.closest('.bitstream-nalu-group') ? 'NALU' : label.title;
-    drawSoon();
   } };
 }

@@ -7,10 +7,11 @@ import type { CanvasModel } from './canvas.ts';
 import { layoutAnalysisCards } from './geometry.ts';
 import { chartHoverStyle, CHART_HOVER_STYLE_EVENT } from '../chart-hover-style.ts';
 import type { BitstreamDiagram, installBitstreamDiagrams } from './bitstream-diagrams.ts';
-import { ANALYSIS_CARD_SIDE_GAP, analysisTrackBadge, installAnalysisCard, installFloatingAnalysisCard } from './card.ts';
+import { ANALYSIS_CARD_SIDE_GAP, placeAnalysisCard, analysisTrackBadge, installAnalysisCard, installFloatingAnalysisCard } from './card.ts';
 import type { ChartHover } from './shared.ts';
 
 export interface DeepDiagramEntry {
+  abort: AbortController;
   mode: BitstreamDiagram;
   slot: Slot;
   host: HTMLElement;
@@ -148,12 +149,12 @@ export function installAnalysisHoverCards(deps: AnalysisHoverCardsDeps) {
   }
   let crossing = false, hoveredCard: HTMLElement | null = null, pointerX: number | null = null;
   const holdingCard = () => crossing || (hoveredCard !== null && !hoveredCard.hidden);
-  function watchCard(element: HTMLElement) {
-    element.addEventListener('pointerenter', () => { hoveredCard = element; }, { signal });
+  function watchCard(element: HTMLElement, owner = signal) {
+    element.addEventListener('pointerenter', () => { hoveredCard = element; }, { signal: owner });
     element.addEventListener('pointerleave', event => {
       if (hoveredCard === element) hoveredCard = null;
       leaveInspection(event);
-    }, { signal });
+    }, { signal: owner });
   }
   function leaveInspection(event: PointerEvent) {
     const staysInside = inSurface(event.relatedTarget);
@@ -180,18 +181,23 @@ export function installAnalysisHoverCards(deps: AnalysisHoverCardsDeps) {
     const hover = sharedHover();
     if (holdingCard() || !hover || chartHoverStyle() !== 'separate') return;
     const clip = charts.getBoundingClientRect();
-    const pending: { card: { element: HTMLElement; position(x: number, y?: number): void }; x: number; height: number; preferredTop: number; order: number; top: number; bottom: number; centerY: number }[] = [];
+    const viewportWidth = innerWidth, viewportHeight = innerHeight;
+    const parentTop = individualLayer.getBoundingClientRect().top;
+    const peer = avoid(), range = viewRange();
+    const stack = Number(overviewVisible()) + deepPanelCount() > 1;
+    const hide: HTMLElement[] = [];
+    const pending: { element: HTMLElement; x: number; height: number; width: number; preferredTop: number;
+      order: number; top: number; bottom: number; centerY: number }[] = [];
     const widths = new Map<string, number>();
     const pointerY = sharedPointerY();
     for (const [mode, c] of individualCards) {
       const rect = cardGroupBounds(mode);
-      if (!rect) { c.element.hidden = true; continue; }
+      if (!rect) { hide.push(c.element); continue; }
       const top = Math.max(8, clip.top, rect.top) + 2;
-      const bottom = Math.min(innerHeight - 8, clip.bottom, rect.bottom) - 2;
-      if (bottom - top < 24) { c.element.hidden = true; continue; }
+      const bottom = Math.min(viewportHeight - 8, clip.bottom, rect.bottom) - 2;
+      if (bottom - top < 24) { hide.push(c.element); continue; }
       const time = mode === 'overview' ? hoverUs() ?? hover.timeUs : hover.cursorTimeUs ?? hover.timeUs;
       const geometry = plotGeometry(rect.width);
-      const range = viewRange();
       let x = rect.left + geometry.gutter + (time - range.start) / Math.max(1, range.end - range.start) * geometry.plotW;
       const anchor = individualAnchors.get(c.element);
       // Keep the card within reach while the pointer crosses the space beside it.
@@ -201,29 +207,34 @@ export function installAnalysisHoverCards(deps: AnalysisHoverCardsDeps) {
             (clientX >= anchor && clientX < box.left || clientX <= anchor && clientX > box.right)) x = anchor;
       }
       individualAnchors.set(c.element, x);
-      c.element.hidden = false;
-      c.element.style.width = '';
-      c.position(x, 0);
-      const kind = c.element.dataset.diagram!;
-      widths.set(kind, Math.max(widths.get(kind) ?? 0, c.element.offsetWidth));
-      const height = c.element.offsetHeight;
-      // Prefer the owner's centre in a stack, or follow the pointer in a single chart.
-      // Keep full height when the owner is too short, then move neighbouring cards.
-      const centerY = Number(overviewVisible()) + deepPanelCount() > 1 || pointerY == null ? (top + bottom) / 2 : pointerY;
-      const preferredTop = height <= bottom - top ? Math.max(top, Math.min(bottom - height, centerY - height / 2)) : centerY - height / 2;
-      pending.push({ card: c, x, height, preferredTop, order: rect.top, top, bottom, centerY });
+      const centerY = stack || pointerY == null ? (top + bottom) / 2 : pointerY;
+      pending.push({ element: c.element, x, height: 0, width: 0, preferredTop: 0, order: rect.top, top, bottom, centerY });
+    }
+    // Read all natural widths in one pass, then all wrapped heights in a
+    // second pass. The number of forced layouts is independent of card count.
+    for (const element of hide) element.hidden = true;
+    for (const { element } of pending) { element.hidden = false; element.style.width = ''; }
+    for (const { element } of pending) {
+      const kind = element.dataset.diagram!;
+      widths.set(kind, Math.max(widths.get(kind) ?? 0, element.offsetWidth));
     }
     for (const item of pending) {
-      item.card.element.style.width = `${widths.get(item.card.element.dataset.diagram!)!}px`;
-      item.height = item.card.element.offsetHeight;
-      item.preferredTop = item.height <= item.bottom - item.top ? Math.max(item.top, Math.min(item.bottom - item.height, item.centerY - item.height / 2)) : item.centerY - item.height / 2;
+      item.width = widths.get(item.element.dataset.diagram!)!;
+      item.element.style.width = item.width + 'px';
+    }
+    for (const item of pending) {
+      item.height = item.element.offsetHeight;
+      const preferred = item.centerY - item.height / 2;
+      item.preferredTop = item.height <= item.bottom - item.top ? Math.max(item.top, Math.min(item.bottom - item.height, preferred)) : preferred;
     }
     pending.sort((a, b) => a.order - b.order);
-    const layout = layoutAnalysisCards(pending, 8, innerHeight - 8);
+    const layout = layoutAnalysisCards(pending, 8, viewportHeight - 8);
     const wasScrollable = individualLayer.classList.contains('is-scrollable');
     individualLayer.classList.toggle('is-scrollable', layout.scroll);
     if (!layout.scroll || !wasScrollable) individualLayer.scrollTop = 0;
-    for (const [i, item] of pending.entries()) item.card.position(item.x, layout.tops[i] - 8);
+    for (const [i, item] of pending.entries()) {
+      placeAnalysisCard(item.element, item.x, layout.tops[i] - parentTop, item.width, item.height, parentTop, peer, viewportWidth, viewportHeight);
+    }
   }
 
   function positionFloat(x: number) {
@@ -243,15 +254,21 @@ export function installAnalysisHoverCards(deps: AnalysisHoverCardsDeps) {
     const activeDiagrams = diagrams();
     cardEl.hidden = true;
     if (overviewVisible()) { overviewCard.render(snapshot, null); overviewCard.element.dataset.hoverTime = String(hover.timeUs); }
-    for (const { mode, slot, host, panel } of detailPanels()) {
+    for (const { mode, slot, host, panel, abort } of detailPanels()) {
       const kind = mode === 'quality' ? 'quality' : mode === 'references' ? 'references' : 'nalu';
       const group: CardGroup = `${kind}:${slot}`;
       let floating = individualCards.get(group);
       if (!floating) {
-        floating = installFloatingAnalysisCard(host.querySelector('canvas')!, signal, () => cardGroupBounds(group) ?? host.getBoundingClientRect(), true, avoid);
+        floating = installFloatingAnalysisCard(host.querySelector('canvas')!, abort.signal, () => cardGroupBounds(group) ?? host.getBoundingClientRect(), true, avoid);
         floating.element.classList.add('analysis-view-card'); floating.element.dataset.diagram = kind; floating.element.dataset.slot = slot;
         floating.managePosition(individualLayer);
-        individualCards.set(group, floating); watchCard(floating.element);
+        individualCards.set(group, floating);
+        const element = floating.element;
+        watchCard(element, abort.signal);
+        abort.signal.addEventListener('abort', () => {
+          if (hoveredCard === element) { hoveredCard = null; crossing = false; }
+          individualCards.delete(group);
+        }, { once: true });
       }
       floating.element.replaceChildren(panel.details(trackHover(slot, hover, snapshot), { size: activeDiagrams.has('nalu-size'), types: activeDiagrams.has('nalu-types') }).element);
       floating.element.dataset.hoverTime = String(hover.timeUs);
@@ -332,7 +349,13 @@ export function installAnalysisHoverCards(deps: AnalysisHoverCardsDeps) {
     const active = activeInspection();
     if (sharedHover() && active) renderCombined(active, lastClientX());
   }, { signal });
-  charts.addEventListener('scroll', () => positionIndividualCards(), { signal, capture: true });
+  let positionFrame = 0;
+  function requestPosition() {
+    if (positionFrame || !sharedHover() || chartHoverStyle() !== 'separate') return;
+    positionFrame = requestAnimationFrame(() => { positionFrame = 0; positionIndividualCards(); });
+  }
+  signal.addEventListener('abort', () => cancelAnimationFrame(positionFrame), { once: true });
+  charts.addEventListener('scroll', requestPosition, { signal, capture: true });
   section.addEventListener('keydown', event => { if (event.key === 'Escape' && !pinned()) clearSharedHover(); }, { signal });
 
   return {
@@ -343,7 +366,7 @@ export function installAnalysisHoverCards(deps: AnalysisHoverCardsDeps) {
     inGap,
     text: cardText,
     visibleCard,
-    positionIndividual: positionIndividualCards,
+    positionIndividual: requestPosition,
     positionFloat,
     refreshAvoidance: refreshCardAvoidance,
     renderCombined,

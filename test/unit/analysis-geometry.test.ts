@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { chartData } from '../../src/ui/analysis/chart-data.ts';
 import { groupSamples } from '../../shared/analysis/metadata/grouping.ts';
 import { canLayoutRaw, layoutMergedSamples, layoutMergedBuckets, pickGlyph, valueToY, sampleBarWidth, chartBarWidth, referenceNodeRadius, paddedChartDomain, containerChartColumn, layoutAnalysisCards, floatingAvoidanceShift, computeQualityYBounds, qualityAxisTicks } from '../../src/ui/analysis/geometry.ts';
 import type { Slot } from '../../shared/review/model.ts';
@@ -384,4 +385,30 @@ test('computeQualityYBounds and qualityAxisTicks zoom to visible score bands wit
   const floorBand = computeQualityYBounds(12, 48);
   assert.equal(floorBand.min, 0);
   assert.ok(floorBand.max >= 50 && (floorBand.max - floorBand.min) % 10 === 0);
+});
+
+test('sibling charts, hover and paint share only the current version and viewport', () => {
+  let queries = 0;
+  const session = {
+    bitstreamChartRevision: 1,
+    bitstreamChartDomain: () => ({ start: 0, end: 1000 }),
+    queryBitstreamChart(_slot: Slot, from?: number, to?: number) {
+      assert.ok(from !== undefined && to !== undefined && from >= 0 && to <= 1000);
+      queries++;
+      return null;
+    },
+  };
+  const cache = chartData(session);
+  for (let i = 0; i < 12; i++) cache.read('A', -1, 200, 800, 'pts');
+  assert.equal(queries, 1);
+  cache.read('A', -1, 200, 799, 'pts');
+  cache.read('A', -1, 200, 800, 'pts');
+  assert.equal(queries, 2);
+  cache.read('B', -1, 200, 800, 'pts');
+  cache.read('A', -1, 200, 800, 'dts');
+  session.bitstreamChartRevision++;
+  cache.read('A', -1, 200, 800, 'dts');
+  cache.clear();
+  cache.read('A', -1, 200, 800, 'dts');
+  assert.equal(queries, 6);
 });

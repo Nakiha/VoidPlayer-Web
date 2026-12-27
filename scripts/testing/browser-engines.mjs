@@ -26,7 +26,15 @@ export function chromiumLaunchOptions(options = {}, platform = process.platform,
 }
 const chromium = new Proxy(nativeChromium, {
   get(target, key) {
-    if (key === 'launch') return (options = {}) => target.launch(chromiumLaunchOptions(options));
+    if (key === 'launch') return (options = {}) => {
+      const launch = chromiumLaunchOptions(options);
+      // Opt in on Windows machines with a working GPU-backed full headless
+      // Chromium. Never override cases that explicitly require a visible UI.
+      if (process.platform === 'win32' && process.env.VOIDPLAYER_CHROMIUM_HEADLESS === '1' && options.headless !== false) {
+        return target.launch({ ...launch, channel: 'chromium', headless: true });
+      }
+      return target.launch(launch);
+    };
     const value = Reflect.get(target, key);
     return typeof value === 'function' ? value.bind(target) : value;
   },

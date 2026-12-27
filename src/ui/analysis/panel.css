@@ -283,6 +283,8 @@
 .bitstream-layer-badge { font-size: 10px; padding: 1px 4px; border-radius: 4px; background: var(--surface-group); color: var(--text-secondary); white-space: nowrap; }
 .bitstream-diagram-plot { position:relative; flex:1; min-height:48px; overflow:hidden; }
 .bitstream-diagram-plot canvas { display:block; cursor:crosshair; }
+.analysis-chart-anchor { position:absolute; top:0; pointer-events:none; overflow:hidden; fill:none; stroke-width:1.6; }
+.analysis-chart-anchor circle { stroke-width:2; }
 .bitstream-diagram-empty { height:100%; display:flex; align-items:center; justify-content:center; margin:0; padding:12px; box-sizing:border-box; text-align:center; }
 .bitstream-diagram-detail { padding:3px 8px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-height:18px; flex:0 0 auto; }
 
