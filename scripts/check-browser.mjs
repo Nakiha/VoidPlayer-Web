@@ -2052,7 +2052,13 @@ try {
     const script=[fixture].flat().flatMap(output=>output.output).find(output=>output.type==='chunk').code;
     await page.route('**/recovery-fixture',route=>route.fulfill({contentType:'text/html',body:
       `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8">${sheets.map(href=>`<link rel="stylesheet" href="${href}">`).join('')}</head><body>${markup}</body></html>`}));
-    await page.goto(`${base}/recovery-fixture`); await page.addScriptTag({content:script});
+    await page.goto(`${base}/recovery-fixture`);
+    // The simplified harness mounts controls directly. Include the styles
+    // Vite split out of those modules before measuring the retry caption.
+    for (const asset of [fixture].flat().flatMap(output => output.output)) {
+      if (asset.type === 'asset' && asset.fileName.endsWith('.css')) await page.addStyleTag({ content: String(asset.source) });
+    }
+    await page.addScriptTag({content:script});
     await page.evaluate(async()=>{
       const {ReviewSession,BitstreamAnalysisService,AnalysisFailure,installBitstreamControls,installAnalysisPanel,rgbaDescription,packLegacy,summaryOf}=RecoveryFixture;
       const manifest=await fetch(new URL('/vendor/voidplayer-analysis/manifest.json',location.href)).then(r=>r.json()),buildId=manifest.buildId??manifest.revision;
