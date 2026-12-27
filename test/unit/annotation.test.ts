@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { installMarkPreviewBackfill } from '../../src/ui/mark-preview-backfill.ts';
 import { createAnnotationRanks } from '../../src/ui/annotation-ranks.ts';
 import { deferred } from '../helpers/deferred.ts';
 import { drawingsValue, drawingStrokeWidth } from '../../shared/review/annotation.ts';
@@ -61,6 +62,23 @@ test('stroke widths are CSS pixels and legacy widths have a stable fallback', ()
   for (const width of [.001, .01, .1]) assert.equal(drawingStrokeWidth({ ...rect, width }), 4);
   for (const strokeWidth of [2, 4, 8]) assert.equal(drawingStrokeWidth(drawingsValue([{ ...rect, strokeWidth }])[0]), strokeWidth);
   for (const strokeWidth of [0, -1, 65, Infinity, '4']) assert.throws(() => drawingsValue([{ ...rect, strokeWidth }]));
+});
+
+test('empty and playing scenes leave no preview timer, state reads or idle log writes', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let calls = 0;
+  const state = { playing: false, busy: false, tracks: [{ visible: true, frame: { ptsUs: 0 } }], marks: [] as object[] };
+  const session = { getViewState() { calls++; return state; } };
+  const backfill = installMarkPreviewBackfill(session as never, {} as never, () => false);
+  try {
+    for (let i = 0; i < 20; i++) {
+      state.playing = i % 2 === 0;
+      state.marks = state.playing ? [{}] : [];
+      backfill.schedule(state as never);
+      t.mock.timers.tick(1000);
+    }
+    assert.equal(calls, 0);
+  } finally { backfill.dispose(); }
 });
 
 test('frame labels query only visible frames, deduplicate preview and bound outstanding decoder work', async t => {
