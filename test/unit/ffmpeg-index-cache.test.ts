@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseFfmpegIndex, serializeFfmpegIndex } from '../../shared/media/indexing/ffmpeg-index-cache.ts';
+import { ffmpegRecordTiming, fillFrameTimes } from '../../src/media/indexing/ffmpeg-timing.ts';
+import { FFMPEG_NO_TIMESTAMP, parseFfmpegIndex, serializeFfmpegIndex } from '../../shared/media/indexing/ffmpeg-index-cache.ts';
 
 const metadata = {
   size: 1024, codec: 'mpeg2video', timeBaseNum: 1, timeBaseDen: 90000,
@@ -69,4 +70,32 @@ test('damaged FFmpeg prefixes round-trip their terminal decode boundary and reje
   ]) assert.equal(parseFfmpegIndex({ ...document, ...patch }, metadata.size), null);
   const broken = records(); new DataView(broken.buffer).setBigInt64(56, -9223372036854775808n, true);
   assert.equal(parseFfmpegIndex(serializeFfmpegIndex({ ...metadata, ...recovery }, broken), metadata.size), null);
+});
+
+test('FFmpeg timing reads signed, unaligned v3 fields and excludes untimed packets without collapsing duplicates', () => {
+  const data = new Uint8Array(3 * 48 + 1).subarray(1);
+  const view = new DataView(data.buffer, data.byteOffset);
+  view.setBigInt64(0, -100n, true);
+  view.setBigInt64(16, 42n, true);
+  view.setBigInt64(48, -100n, true);
+  view.setBigInt64(64, -2n, true);
+  view.setBigInt64(96, FFMPEG_NO_TIMESTAMP, true);
+  assert.deepEqual(ffmpegRecordTiming(data), { ticks: [-100, -100], durations: [42, -2] });
+  assert.throws(() => ffmpegRecordTiming(data.subarray(1)));
+  view.setBigInt64(96, 2n ** 54n, true);
+  assert.throws(() => ffmpegRecordTiming(data));
+});
+
+test('progressive timing only revisits the old tail and agrees with one-shot VFR durations', () => {
+  const ticks: number[] = [], durations: number[] = [], relative: number[] = [], lengths: number[] = [];
+  let conversions = 0;
+  const us = (t: number) => Math.round(t * 1e6 / 90_000);
+  for (let i = 0; i < 1024; i++) {
+    ticks.push(i ? ticks[i - 1] + (i % 5) * 123 : -110);
+    durations.push(i % 3 ? 0 : 250);
+    fillFrameTimes(ticks, durations, relative, lengths, ticks[0], t => { conversions++; return us(t); });
+  }
+  assert.ok(conversions < ticks.length * 7, 'no prefix rescan');
+  assert.deepEqual(relative, ticks.map(t => us(t) - us(ticks[0])));
+  assert.deepEqual(lengths, ticks.map((t, i) => us(durations[i] || (i + 1 < ticks.length ? ticks[i + 1] - t : t - ticks[i - 1]))));
 });

@@ -1,3 +1,4 @@
+import { ffmpegRecordTiming } from '../indexing/ffmpeg-timing.ts';
 import {ffmpegAnalysisConfiguration} from '../../../shared/media/indexing/ffmpeg-analysis-config.ts';
 import { FfmpegPacketIndex } from '../../../shared/analysis/metadata/ffmpeg-adapter.ts';
 import { workerReply } from '../workers/worker-protocol.ts';
@@ -157,7 +158,7 @@ async function init(payload: FfmpegCommands['init']['request'], onProgress: Medi
     let streamedCount = 0;
     let streamedLastSeq = -1;
     let streamedSafeTick = FFMPEG_NO_TIMESTAMP;
-    let originRecordSkipped = false;
+    let originRecordSkipped = false, prerollPackets = 0;
     let recordImportMs = 0;
     let externalIndexTrace: MediaIndexTrace = { serverIndexRequests: 0, reconnects: 0 };
     const importRecordManifest = (manifest: MediaIndexRecordManifest, trace: MediaIndexTrace) => {
@@ -187,7 +188,6 @@ async function init(payload: FfmpegCommands['init']['request'], onProgress: Medi
       const safeTick = lastFfmpegPts(batch.records, streamedSafeTick);
       const ptr = core._malloc(batch.records.byteLength) >>> 0;
       if (!ptr) throw new MediaOpenError('resource', 'FFmpeg 索引 batch 内存分配失败。');
-      const previousCount = streamedCount;
       const importStarted = performance.now();
       try {
         heap().set(batch.records, ptr);
@@ -203,16 +203,19 @@ async function init(payload: FfmpegCommands['init']['request'], onProgress: Medi
       const timeBaseNum = core.ccall('vp_tb_num', 'number', ['number'], [ctx]) as number;
       const timeBaseDen = core.ccall('vp_tb_den', 'number', ['number'], [ctx]) as number;
       entry.packets.append(batch.records, timeBaseNum, timeBaseDen);
-      const newTicks: number[] = [], newDurations: number[] = [];
-      for (let i = previousCount; i < streamedCount; i++) {
-        const rawTick = BigInt(core.ccall('vp_index_ticks', 'i64', ['number', 'number'], [ctx, i]));
-        if (rawTick === FFMPEG_NO_TIMESTAMP) continue;
-        const tick = Number(rawTick);
-        const duration = Number(core.ccall('vp_index_duration', 'i64', ['number', 'number'], [ctx, i]));
-        if (tick < firstPresentation.pts) continue;
-        if (!originRecordSkipped && tick === firstPresentation.pts) { originRecordSkipped = true; continue; }
-        newTicks.push(tick);
-        newDurations.push(duration);
+      const { ticks: newTicks, durations: newDurations } = ffmpegRecordTiming(batch.records);
+      if (!originRecordSkipped) {
+        let start = 0;
+        while (start < newTicks.length && newTicks[start] < firstPresentation.pts) start++;
+        prerollPackets += start;
+        if (prerollPackets > 128) throw new MediaOpenError('resource', '视频预滚范围超过 128 帧探测上限。');
+        if (start < newTicks.length) {
+          if (newTicks[start] !== firstPresentation.pts) throw new MediaOpenError('resource', '索引中找不到已展示的首帧时间戳。');
+          entry.durations[0] = newDurations[start++];
+          originRecordSkipped = true;
+        }
+        newTicks.splice(0, start);
+        newDurations.splice(0, start);
       }
       entry.ticks.push(...newTicks);
       entry.durations.push(...newDurations);
@@ -242,13 +245,25 @@ async function init(payload: FfmpegCommands['init']['request'], onProgress: Medi
     };
     const makeIndexResult = (count: number, indexSource: 'server' | 'client', localIndexBuildCalls: number): FfmpegInitResult => {
       if (count <= 0) throw new Error('FFmpeg WASM 无法建立该文件的帧索引。');
-      const ticks: number[] = [], durations: number[] = [];
-      for (let i = 0; i < count; i++) {
-        const raw = BigInt(core.ccall('vp_index_ticks', 'i64', ['number', 'number'], [ctx, i]));
-        if (raw === FFMPEG_NO_TIMESTAMP) continue;
-        ticks.push(Number(raw));
-        durations.push(Number(core.ccall('vp_index_duration', 'i64', ['number', 'number'], [ctx, i])));
+      const entry = contexts.get(ctx);
+      if (!entry) throw new MediaOpenError('resource', '索引尚未绑定到可播放媒体。');
+      if (streamImportStarted && !originRecordSkipped) throw new MediaOpenError('resource', '索引中找不到已展示的首帧时间戳。');
+      if (!streamImportStarted) {
+        const bytes = core.ccall('vp_index_export_bytes', 'number', ['number'], [ctx]) as number;
+        if (bytes !== count * FFMPEG_INDEX_RECORD_BYTES) throw new MediaOpenError('resource', 'FFmpeg 索引记录长度无效。');
+        const ptr = core._malloc(bytes) >>> 0;
+        if (!ptr) throw new MediaOpenError('resource', 'FFmpeg 包索引内存分配失败。');
+        try {
+          if (core.ccall('vp_index_export', 'number', ['number', 'number', 'number'], [ctx, ptr, bytes]) !== count) throw new Error('FFmpeg 包索引导出失败。');
+          const records = heap().subarray(ptr, ptr + bytes);
+          entry.packets.append(records, core.ccall('vp_tb_num', 'number', ['number'], [ctx]), core.ccall('vp_tb_den', 'number', ['number'], [ctx]));
+          const timing = ffmpegRecordTiming(records);
+          entry.ticks = timing.ticks;
+          entry.durations = timing.durations;
+        } finally { core._free(ptr); }
       }
+      if (entry.packets.summary.packetCount !== count) throw new Error('FFmpeg 播放与分析索引记录数不一致。');
+      const { ticks, durations } = entry;
       let prefix = 0;
       const timelineOrigin = firstPresentation?.pts ?? 0;
       while (prefix < ticks.length && ticks[prefix] < timelineOrigin) {
@@ -263,21 +278,7 @@ async function init(payload: FfmpegCommands['init']['request'], onProgress: Medi
       if (firstPresentation && ticks[prefix] !== timelineOrigin) throw new MediaOpenError('resource', '索引中找不到已展示的首帧时间戳。');
       if (prefix) { ticks.splice(0, prefix); durations.splice(0, prefix); }
       if (!ticks.length) throw new MediaOpenError('decode', '视频只有预滚包，没有可显示的画面。');
-      const entry = contexts.get(ctx);
-      if (entry) {
-        entry.ticks = ticks; entry.durations = durations;
-        if (!entry.packets.summary.packetCount) {
-          const bytes = core.ccall('vp_index_export_bytes', 'number', ['number'], [ctx]) as number;
-          const ptr = core._malloc(bytes) >>> 0;
-          if (!ptr) throw new MediaOpenError('resource', 'FFmpeg 包索引内存分配失败。');
-          try {
-            if (core.ccall('vp_index_export', 'number', ['number', 'number', 'number'], [ctx, ptr, bytes]) !== count) throw new Error('FFmpeg 包索引导出失败。');
-            entry.packets.append(heap().subarray(ptr, ptr + bytes), core.ccall('vp_tb_num', 'number', ['number'], [ctx]), core.ccall('vp_tb_den', 'number', ['number'], [ctx]));
-          } finally { core._free(ptr); }
-        }
-        if (entry.packets.summary.packetCount !== count) throw new Error('FFmpeg 播放与分析索引记录数不一致。');
-        entry.indexComplete = true;
-      }
+      entry.indexComplete = true;
       return {
         ...readRecovery(),
         ...decoderConcurrency(core, ctx),

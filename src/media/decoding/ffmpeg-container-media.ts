@@ -1,3 +1,4 @@
+import { fillFrameTimes } from '../indexing/ffmpeg-timing.ts';
 import { decodeThreadsForCodec, wasmThreadMode } from '../policy/wasm-threads.ts';
 import { sharePixelFrame } from './pixel-frame.ts';
 import { attachCachedTrackMetadata } from '../indexing/cached-track-metadata-client.ts';
@@ -180,12 +181,9 @@ async function openFFmpegMediaInner(file: FallbackInput, deps: FallbackDeps, ope
     ticks = [firstTick];
     durationsTicks = [init.firstFrame.duration];
   }
-  let relUs = ticks.map(t => ticksToUs(t) - ticksToUs(firstTick));
-  const frameDurationsUs = (times: number[], durations: number[]) => durations.map((d, i) => {
-    const declared = ticksToUs(d);
-    return declared > 0 ? declared : (i + 1 < times.length ? ticksToUs(times[i + 1] - times[i]) : (i > 0 ? ticksToUs(times[i] - times[i - 1]) : 0));
-  });
-  let durationsUs = frameDurationsUs(ticks, durationsTicks);
+  const relUs: number[] = [], durationsUs: number[] = [];
+  const extendTimes = () => fillFrameTimes(ticks, durationsTicks, relUs, durationsUs, firstTick, ticksToUs);
+  extendTimes();
   const firstFrameDurationUs = Math.max(0, durationsUs[0] || 0);
   const initialDurationUs = Math.max(1, firstFrameDurationUs || 40_000);
   const initialStableCoverageUs = init.firstFrame ? Math.max(1, firstFrameDurationUs) : Math.max(1, relUs[relUs.length - 1] + durationsUs[durationsUs.length - 1]);
@@ -235,7 +233,8 @@ async function openFFmpegMediaInner(file: FallbackInput, deps: FallbackDeps, ope
       });
     }
     const lastTick = ticks[ticks.length - 1];
-    if (result.ticks.length !== result.durations.length || result.ticks.some(tick => !Number.isSafeInteger(tick))
+    if (result.ticks.length !== result.durations.length || result.durations.some(duration => !Number.isSafeInteger(duration))
+      || result.ticks.some((tick, i) => !Number.isSafeInteger(tick) || (i > 0 && tick < result.ticks[i - 1]))
       || (result.ticks.length && lastTick !== undefined && result.ticks[0] < lastTick)
       || !Number.isFinite(result.stableCoverageUs) || result.stableCoverageUs < 0) {
       activeRpc.terminate(new MediaOpenError('resource', '服务端 FFmpeg 索引 batch 破坏了呈现时间顺序。'));
@@ -244,8 +243,7 @@ async function openFFmpegMediaInner(file: FallbackInput, deps: FallbackDeps, ope
     if (result.ticks.length) {
       ticks.push(...result.ticks);
       durationsTicks.push(...result.durations);
-      relUs = ticks.map(t => ticksToUs(t) - ticksToUs(firstTick));
-      durationsUs = frameDurationsUs(ticks, durationsTicks);
+      extendTimes();
     }
     const stableCoverageUs = Math.max(info.stableCoverageUs ?? 1, Math.floor(result.stableCoverageUs));
     updateMediaInfo(source, {
@@ -267,8 +265,9 @@ async function openFFmpegMediaInner(file: FallbackInput, deps: FallbackDeps, ope
     }
     ticks = result.ticks;
     durationsTicks = result.durations;
-    relUs = ticks.map(t => ticksToUs(t) - ticksToUs(firstTick));
-    durationsUs = frameDurationsUs(ticks, durationsTicks);
+    relUs.length = 0;
+    durationsUs.length = 0;
+    extendTimes();
     const durationUs = Math.max(1, relUs[relUs.length - 1] + durationsUs[durationsUs.length - 1]);
     contextLog().info('media', 'FFmpeg 索引完成', {
       name: file.name, indexSource: result.indexSource, frames: ticks.length,
