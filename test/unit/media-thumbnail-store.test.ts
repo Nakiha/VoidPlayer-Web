@@ -4,6 +4,8 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { MediaLibraryIndex } from '../../server/library.ts';
+import { ThumbnailJobs } from '../../server/thumbnail-jobs.ts';
+import { ControlledThumbnailWorker } from '../helpers/thumbnail-worker.ts';
 import { AdminController } from '../../server/admin.ts';
 import { loadConfig } from '../../server/config.ts';
 import { createMediaServer } from '../../server/app.ts';
@@ -19,6 +21,98 @@ function jpeg320x240(): Uint8Array<ArrayBuffer> {
     0xff, 0xd9,
   ]);
 }
+
+const coverInput = { filePath: 'unused', fingerprint: 'version' };
+const image = { bytes: jpeg320x240(), width: 320, height: 240, sourcePtsUs: 0 };
+const available = new AbortController().signal;
+
+test('a real thumbnail Worker with a missing core fails the slot, never the file or its retry', async () => {
+  const empty = await mkdtemp(path.join(os.tmpdir(), 'vp-empty-core-'));
+  const jobs = new ThumbnailJobs(empty, { put() { throw Error('no image expected'); } });
+  try {
+    for (let i = 0; i < 2; i++) {
+      await assert.rejects(jobs.generate('file', 'v', 1, coverInput, available), { status: 503, code: 'thumbnail-core-unavailable' });
+    }
+  } finally {
+    await jobs.close();
+    await rm(empty, { recursive: true, force: true });
+  }
+});
+
+function controlledJobs() {
+  const workers: ControlledThumbnailWorker[] = [], writes: [string, unknown][] = [];
+  const jobs = new ThumbnailJobs('', {
+    put(id, _version, _recipe, epoch) { writes.push([id, epoch]); return { ok: true }; },
+  }, () => {
+    const worker = new ControlledThumbnailWorker();
+    workers.push(worker);
+    return worker;
+  });
+  const generate = (id: string, signal = available, epoch = 1) => jobs.generate(id, 'v', epoch, coverInput, signal);
+  const close = async () => {
+    const pending = jobs.close();
+    for (const worker of workers) worker.exit();
+    await pending;
+  };
+  return { jobs, workers, writes, generate, close };
+}
+
+test('thumbnail readers leave independently, stale replies cannot commit another job and only decode failures cool down', async t => {
+  const { workers, generate, writes, close } = controlledJobs();
+  t.after(close);
+  const controller = new AbortController();
+  const a = generate('one', controller.signal), other = generate('one');
+  assert.equal(workers.length, 1);
+  const worker = workers[0];
+  assert.equal(worker.sent.length, 1);
+  controller.abort();
+  const first = worker.sent[0].serial;
+  worker.reply({ image });
+  await assert.rejects(a, { name: 'AbortError' });
+  assert.equal(await other, image);
+  const next = generate('two');
+  worker.reply({ image }, first);
+  worker.reply({ error: 'corrupt' });
+  await assert.rejects(next, { status: 422 });
+  await assert.rejects(generate('two'), { status: 422 });
+  const fresh = generate('two', available, 2);
+  worker.reply({ image });
+  assert.equal(await fresh, image);
+  assert.deepEqual(writes, [['one', 1], ['two', 2]]);
+});
+
+test('thumbnail queue bounds, cancellation, timeouts and shutdown retain slots until worker exit', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { jobs, workers, generate, writes, close } = controlledJobs();
+  t.after(close);
+  const active = Array.from({ length: jobs.concurrency }, (_, i) => assert.rejects(generate('active' + i), { status: 504 }));
+  const controller = new AbortController();
+  const waiting = Array.from({ length: 48 }, (_, i) =>
+    assert.rejects(generate('waiting' + i, controller.signal), { name: 'AbortError' }));
+  await assert.rejects(generate('full'), { status: 503 });
+  const shared = generate('waiting0');
+  controller.abort();
+  await Promise.all(waiting);
+  t.mock.timers.tick(10000);
+  await Promise.all(active);
+  assert.equal(workers.length, jobs.concurrency);
+  assert.equal(workers[0].stops, 1);
+  workers[0].reply({ image });
+  assert.deepEqual(writes, []);
+  workers[0].exit();
+  assert.equal(workers.length, jobs.concurrency + 1);
+  workers.at(-1)!.reply({ image });
+  assert.equal(await shared, image);
+  assert.deepEqual(writes, [['waiting0', 1]]);
+  await assert.rejects(generate('active0'), { status: 422 });
+  let closed = false;
+  const pending = jobs.close().then(() => { closed = true; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(closed, false);
+  for (const worker of workers.slice(1)) worker.exit();
+  await pending;
+  await assert.rejects(generate('after close'), { status: 503 });
+});
 
 test('owned moves retain ready thumbnails; pending, changed and cache-cleared files do not inherit them', async () => {
   const root=await mkdtemp(path.join(os.tmpdir(),'vp-move-thumbs-'));
