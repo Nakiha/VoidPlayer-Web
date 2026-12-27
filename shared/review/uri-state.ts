@@ -1,3 +1,4 @@
+import { isRecord } from '../utils/values.ts';
 import { Viewport, parsePanBasis } from '../presentation/viewport.ts';
 import { parseWorkspace } from './workspace-file.ts';
 import type { WorkspaceFile, WorkspaceLayout, ComparisonConditions } from './workspace-file.ts';
@@ -23,30 +24,43 @@ export function emptyUriState(): UriState { return { abi: 1, tracks: [], positio
 function originValue(value: unknown): string | undefined {
   if (value === undefined || value === '') return undefined;
   if (typeof value !== 'string' || value.length > 2048) throw new Error('片源服务地址无效。');
-  const url = new URL(value);
+  let url: URL;
+  try { url = new URL(value); } catch { throw new Error('片源服务地址无效。'); }
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.href !== url.origin + '/')
     throw new Error('片源服务地址必须是 HTTP(S) Origin。');
   return url.origin;
 }
-export function parseUriState(value: unknown): UriState {
-  const input = value as UriState;
-  if (!input || input.abi !== 1) throw new Error('不支持此 URI ABI。');
-  if (JSON.stringify(input).length > URI_MAX_BYTES || !Array.isArray(input.tracks) || input.tracks.length > 8)
+function localReference(value: unknown): UriTrack['local'] {
+  if (value === undefined) return;
+  if (!isRecord(value) || typeof value.name !== 'string' || !value.name || value.name.length > 2000 ||
+      typeof value.size !== 'number' || !Number.isSafeInteger(value.size) || value.size < 0 ||
+      typeof value.lastModified !== 'number' || !Number.isSafeInteger(value.lastModified) || value.lastModified < 0)
+    throw new Error('本地片源引用无效。');
+  return { name: value.name, size: value.size, lastModified: value.lastModified };
+}
+export function parseUriState(input: unknown): UriState {
+  if (!isRecord(input) || input.abi !== 1) throw new Error('不支持此 URI ABI。');
+  if (!Array.isArray(input.tracks) || input.tracks.length > 8 || JSON.stringify(input).length > URI_MAX_BYTES)
     throw new Error('URI 状态过大或轨道无效。');
   const slots = new Set<string>();
-  const tracks = input.tracks.map(track => {
-    const slot = slotValue(track.slot);
-    if (slots.has(slot) || (track.local ? typeof track.id !== 'string' || !/^[a-zA-Z0-9_-]{1,200}$/.test(track.id) || track.version !== '' : !hex.test(track.id) || !hex.test(track.version)) || !Number.isSafeInteger(track.offsetUs) ||
-      typeof track.visible !== 'boolean') throw new Error('URI 片源引用无效。');
+  const tracks = Array.from(input.tracks, (track: unknown): UriTrack => {
+    if (!isRecord(track)) throw new Error('URI 片源引用无效。');
+    const slot = slotValue(track.slot), local = localReference(track.local);
+    const { id, version, offsetUs, visible } = track;
+    if (slots.has(slot) || typeof id !== 'string' || typeof version !== 'string' ||
+        (local ? !/^[a-zA-Z0-9_-]{1,200}$/.test(id) || version !== '' : !hex.test(id) || !hex.test(version)) ||
+        typeof offsetUs !== 'number' || !Number.isSafeInteger(offsetUs) || typeof visible !== 'boolean')
+      throw new Error('URI 片源引用无效。');
     slots.add(slot);
-    if (track.local && (typeof track.local.name !== 'string' || !track.local.name || track.local.name.length > 2000 || !Number.isSafeInteger(track.local.size) || track.local.size < 0 || !Number.isSafeInteger(track.local.lastModified) || track.local.lastModified < 0 || track.origin)) throw new Error('本地片源引用无效。');
+    if (local && track.origin) throw new Error('本地片源引用无效。');
     const origin = originValue(track.origin);
-    return { slot, id: track.id, version: track.version, ...(origin ? { origin } : {}), ...(track.local ? { local: { name: track.local.name, size: track.local.size, lastModified: track.local.lastModified } } : {}), offsetUs: track.offsetUs, visible: track.visible };
+    return { slot, id, version, ...(origin ? { origin } : {}), ...(local ? { local } : {}), offsetUs, visible };
   });
   const raw = input.viewport;
-  if (!raw || !Object.keys(defaults).every(key => key in raw) ||
-    ![raw.splitPos, raw.zoom, raw.offsetX, raw.offsetY].every(Number.isFinite) ||
-    raw.splitPos < 0 || raw.splitPos > 1 || raw.zoom < 1 || raw.zoom > 500) throw new Error('URI 视口无效。');
+  if (!isRecord(raw) || !Object.keys(defaults).every(key => Object.hasOwn(raw, key)) ||
+      ![raw.splitPos, raw.zoom, raw.offsetX, raw.offsetY].every(Number.isFinite) ||
+      typeof raw.splitPos !== 'number' || raw.splitPos < 0 || raw.splitPos > 1 ||
+      typeof raw.zoom !== 'number' || raw.zoom < 1 || raw.zoom > 500) throw new Error('URI 视口无效。');
   const viewport = new Viewport(); viewport.apply(raw);
   const panBasis = parsePanBasis(input.panBasis);
   // Reuse host-independent validators for the actual comparison and panel contracts.

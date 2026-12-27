@@ -26,6 +26,9 @@ test('shared commands use explicit anchors and do not mutate the caller or requi
   assert.equal(result.mark.author?.id, actor.id);
   assert.equal(result.mark.slot, 'H');
   assert.equal(result.mark.frame.sourcePtsUs, -40000);
+  for (const client of [{ kind: 'http', extra: 'untrusted' }, Object.assign([], { kind: 'agent' })]) {
+    assert.throws(() => parseAnnotationOperation({ ...operation, client }), { status: 400, code: 'invalid-client' });
+  }
   for (const bad of [null, {}, { ...operation, revision: -1 }, { ...operation, client: { kind: 'root' } }, { ...operation, client: { kind: 'agent', id: 'bad\nlabel' } }]) {
     assert.throws(() => parseAnnotationOperation(bad), { status: 400 });
   }

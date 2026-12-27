@@ -129,6 +129,18 @@ test('binary codecs preserve complete layouts, comparison deltas, pan basis and 
   await assert.rejects(decodeUriState('2.b.' + brotliCompressSync(Buffer.alloc(65537)).toString('base64url')));
   for (const basis of [{width:0,height:10},{width:100,height:Infinity}]) assert.throws(() => parseUriState({...value,panBasis:basis}));
 });
+test('invalid URI shapes fail with domain errors before reading fields or coercing strings', () => {
+  const valid = state(), track = valid.tracks[0];
+  for (const bad of [null, true, 1, 'string', []]) {
+    assert.throws(() => parseUriState({ ...valid, tracks: [bad] }), /URI 片源引用无效/);
+    assert.throws(() => parseUriState({ ...valid, viewport: bad }), /URI 视口无效/);
+  }
+  for (const bad of [{ id: [track.id] }, { version: [track.version] }, { local: false }]) {
+    assert.throws(() => parseUriState({ ...valid, tracks: [{ ...track, ...bad }] }), /片源引用无效/);
+  }
+  assert.throws(() => parseUriState({ ...valid, tracks: [{ ...track, origin: 'malformed' }] }), /片源服务地址无效/);
+});
+
 test('URI rejects unknown ABIs, codecs, duplicate/invalid references, noncanonical encodings, bad numbers and decompression bombs', async () => {
   for (const value of [{ ...state(), abi: 2 }, { ...state(), positionUs: -1 },
     { ...state(), tracks: [...state().tracks, state().tracks[0]] },

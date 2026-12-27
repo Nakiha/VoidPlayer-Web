@@ -1,5 +1,6 @@
 import { annotationAnchor, parseAnnotationDocument } from './annotation-record.ts';
 import type { AnnotationOperation, AnnotationRecord } from './annotation-record.ts';
+import { isRecord } from '../utils/values.ts';
 import type { Mark } from './model.ts';
 
 export class AnnotationCommandError extends Error {
@@ -12,10 +13,11 @@ const validId = (value: unknown): value is string => typeof value === 'string' &
 /** Host-neutral command envelope; IDs/revisions do not refer to a loaded track. */
 export function parseAnnotationOperation(value: unknown): AnnotationOperation {
   const op = value as AnnotationOperation | null;
-  if (!op || !validId(op.id) || !validId(op.operationId) || !Number.isSafeInteger(op.revision) || op.revision < 0 || !['put', 'delete', 'restore'].includes(op.action)) {
+  if (!isRecord(op) || !validId(op.id) || !validId(op.operationId) || !Number.isSafeInteger(op.revision) || op.revision < 0 || !['put', 'delete', 'restore'].includes(op.action)) {
     throw new AnnotationCommandError(400, 'invalid-annotation-command', '标注操作无效。');
   }
-  if (op.client !== undefined && (!op.client || !['gui', 'agent', 'http'].includes(op.client.kind) || (op.client.id !== undefined && !validId(op.client.id)))) {
+  if (op.client !== undefined && (!isRecord(op.client) || !['gui', 'agent', 'http'].includes(op.client.kind) ||
+      (op.client.id !== undefined && !validId(op.client.id)) || Object.keys(op.client).some(key => key !== 'kind' && key !== 'id'))) {
     throw new AnnotationCommandError(400, 'invalid-client', '操作客户端标识无效。');
   }
   if (Object.keys(op).some(key => !['operationId', 'id', 'revision', 'action', 'document', 'client'].includes(key))) {

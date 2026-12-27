@@ -11,6 +11,12 @@ test('annotation workspace geometry is finite and copied before entering the ses
   source[0].points[0].x = 1;
   assert.equal(result[0].points[0].x, 0);
   assert.equal(result[1].text, '边缘');
+  for (const color of [['#ff0000'], { toString: () => '#ff0000' }, null]) {
+    assert.throws(() => drawingsValue([{ ...source[0], color }]), /画笔样式无效/);
+  }
+  assert.equal(drawingsValue([{ ...source[0], color: '#a1B2c3' }])[0].color, '#a1B2c3');
+  assert.throws(() => drawingsValue([Object.assign([], source[0])]), /画笔内容无效/);
+  assert.throws(() => drawingsValue([{ ...source[0], points: [Object.assign([], { x: 1, y: 2 })] }]), /画笔内容无效/);
   for (const bad of [NaN, Infinity, -10001, 10001, '0']) assert.throws(() => drawingsValue([{ tool: 'pen', points: [{ x: bad, y: 0 }] }]));
   assert.throws(() => drawingsValue([{ tool: 'line', points: [{ x: 0, y: 0 }] }]));
   assert.throws(() => drawingsValue([{ tool: 'text', points: [{ x: 0, y: 0 }], text: ' ' }]));
