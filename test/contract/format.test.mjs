@@ -54,6 +54,9 @@ test('a small committed/staged/working change never requires migrating untouched
       'Use LF line endings', 'Use spaces for indentation', 'Remove trailing whitespace',
     ]);
     await assert.rejects(checkFiles({ root, base: 'missing-base' }));
+    const firstPush = await checkFiles({ root, base: '0'.repeat(40) });
+    assert.equal(firstPush.files, 2);
+    assert.equal(firstPush.failures.length, 5, 'initial push checks tracked and untracked source lines');
     assert.equal(await readFile(file, 'utf8'), '// Working-tree insertion\n\tconst legacy=1;  \nconst value = 4;\n');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
