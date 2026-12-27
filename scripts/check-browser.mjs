@@ -2030,18 +2030,26 @@ try {
       blocks.forEach((block, i) => { block.mode = ['intra', 'inter', 'skip'][i % 3]; });
       const canvas = stage.querySelector('.analysis-picture-overlay'), ctx = canvas.getContext('2d');
       let paints = 0;
+      const paintOrder = [];
       for (const method of ['fill', 'fillRect']) {
         const paint = ctx[method].bind(ctx);
-        ctx[method] = (...args) => { paints++; return paint(...args); };
+        ctx[method] = (...args) => { paints++; paintOrder.push(method); return paint(...args); };
       }
-      for (const offset of [0, .25]) {
+      // The first 16x16 blocks align at 5/16 scale, the following 4x4 blocks
+      // do not. Also model roundoff from normalizing a 1920-wide picture.
+      const drift = Math.abs(1920 * (496 / 1920) - 496);
+      for (const [offset, scale] of [[0, 1], [.25, 1], [0, 5 / 16], [drift, 1], [0, 1100 / 1920]]) {
+        const left = 136 - 128 * scale + offset, top = 72 - 64 * scale + offset;
         setPresentationGeometry(source, {
-          width: 272, height: 144, imageWidth: 256, imageHeight: 128, zoom: 1, offsetX: offset, offsetY: offset, dpr: 1,
+          width: 272, height: 144, imageWidth: 256 * scale, imageHeight: 128 * scale, zoom: 1, offsetX: offset, offsetY: offset, dpr: 1,
         });
-        paints = 0;
+        paints = 0; paintOrder.length = 0;
         overlay.setDisplay({ fill: 'modes', boundaries: false, labels: false });
         const actual = ctx.getImageData(0, 0, 272, 144).data;
-        if (!offset && paints !== 3) throw Error('Expected one aligned paint per color, received ' + paints);
+        if (scale === 5 / 16 && paintOrder.slice(0, 4).join() !== 'fill,fill,fill,fillRect') {
+          throw Error('A fractional fill overtook queued aligned blocks: ' + paintOrder.slice(0, 4));
+        }
+        if (offset < .001 && scale === 1 && paints !== 3) throw Error('Expected one aligned paint per color, received ' + paints);
         // Use the same canvas. GPU and software-backed contexts can round
         // antialiased colors differently even with identical draw commands.
         const expected = ctx;
@@ -2049,16 +2057,16 @@ try {
         expected.setTransform(1, 0, 0, 1, 0, 0);
         expected.clearRect(0, 0, 272, 144);
         expected.beginPath();
-        expected.rect(8 + offset, 8 + offset, 256, 128);
+        expected.rect(left, top, 256 * scale, 128 * scale);
         expected.clip();
         for (const block of blocks) {
           expected.fillStyle = swatches[block.mode];
-          expected.fillRect(8 + offset + block.x, 8 + offset + block.y, block.width, block.height);
+          expected.fillRect(left + block.x * scale, top + block.y * scale, block.width * scale, block.height * scale);
         }
         expected.restore();
         const oracle = expected.getImageData(0, 0, 272, 144).data;
         const diff = oracle.findIndex((v, i) => actual[i] !== v);
-        if (diff !== -1) throw Error('Batched fills changed edge pixels ' + JSON.stringify({ diff, actual: actual[diff], expected: oracle[diff], offset, paints }));
+        if (diff !== -1) throw Error('Batched fills changed edge pixels ' + JSON.stringify({ diff, actual: actual[diff], expected: oracle[diff], offset, scale, paints }));
         overlay.setDisplay({ fill: 'none', boundaries: true, labels: false });
       }
       overlay.dispose();setPresentationGeometry(source,null);disposePresentation();stage.remove();

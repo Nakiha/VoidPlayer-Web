@@ -38,8 +38,15 @@ function blockPaint(ctx: CanvasRenderingContext2D, dpr: number) {
     paths.clear();
     pending = 0;
   }
+  // Projection through normalized coordinates can move a device pixel edge
+  // by a few ulps. Only remove numerical noise, never round a subpixel block.
+  function aligned(pixel: number) {
+    return Math.abs(pixel - Math.round(pixel)) < 1e-7;
+  }
   function fill(value: string, x: number, y: number, w: number, h: number) {
-    if (!Number.isInteger(x * dpr) || !Number.isInteger(y * dpr) || !Number.isInteger(w * dpr) || !Number.isInteger(h * dpr)) {
+    const left = x * dpr, top = y * dpr, right = (x + w) * dpr, bottom = (y + h) * dpr;
+    if (!aligned(left) || !aligned(top) || !aligned(right) || !aligned(bottom)) {
+      if (pending) flush();
       color(value);
       ctx.fillRect(x, y, w, h);
       return;
@@ -49,7 +56,8 @@ function blockPaint(ctx: CanvasRenderingContext2D, dpr: number) {
       path = new Path2D();
       paths.set(value, path);
     }
-    path.rect(x, y, w, h);
+    const x0 = Math.round(left), y0 = Math.round(top);
+    path.rect(x0 / dpr, y0 / dpr, (Math.round(right) - x0) / dpr, (Math.round(bottom) - y0) / dpr);
     // Bound path tessellation work and memory even on a dense 4K picture.
     if (++pending === 2048) flush();
   }
