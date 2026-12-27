@@ -2609,6 +2609,7 @@ try {
     await page.setViewportSize({width:320, height:786});
     await page.locator('#toggle-analysis-overlay').click();
     const badges = page.locator('#bitstream-tracks > button');
+    await badges.first().waitFor({ state: 'visible' });
     assert.equal(await badges.count(), 8);
     await badges.last().focus();
     const tops = await badges.evaluateAll(items => items.map(el => el.getBoundingClientRect().top));
