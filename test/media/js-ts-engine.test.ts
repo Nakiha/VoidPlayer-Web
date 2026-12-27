@@ -17,6 +17,32 @@ import { openJsTsAnalysisInput } from '../../shared/analysis/bitstream/js-ts-inp
 import { analyzePicture } from '../../shared/analysis/bitstream/runner.ts';
 import { JsContainerEngine } from '../../src/media/decoding/js-container-engine.ts';
 
+test('closing before completeIndex observes cancellation and a real resumed scan error still propagates', async () => {
+  const bytes = await readFile('fixtures/video/mpeg2_10s_1280x720.ts');
+  let fail = false;
+  class FaultyBlob extends Blob {
+    override slice(start = 0, end = this.size) {
+      const part = super.slice(start, end);
+      if (fail) part.arrayBuffer = async () => { throw Error('injected TS input failure'); };
+      return part;
+    }
+  }
+  for (const resume of [false, true]) {
+    const engine = new JsContainerEngine({ file: new FaultyBlob([bytes]) }, 'test-early-close', { persistent: true });
+    try {
+      await engine.preparePlayback();
+      assert.equal(engine.indexComplete, false);
+      if (resume) {
+        fail = true;
+        await assert.rejects(engine.completeIndex(), /injected TS input failure/);
+      }
+    } finally { engine.close(); }
+    // Let a rejection from the suspended scanner reach node:test if no one observed it.
+    await new Promise<void>(resolve => setImmediate(resolve));
+    await assert.rejects(engine.completeIndex(), { name: 'MediaOpenError', stage: 'input' });
+  }
+});
+
 test('progressive local TS pauses before the next GOP, resumes in place and prefetches after scanning', { timeout: 60000 }, async t => {
   const bytes = execFileSync('ffmpeg', ['-v','error','-f','lavfi','-i','testsrc2=size=640x360:rate=25','-t','4',
     '-c:v','libx264','-preset','ultrafast','-g','12','-bf','0','-b:v','32M','-minrate','32M','-maxrate','32M','-bufsize','32M',

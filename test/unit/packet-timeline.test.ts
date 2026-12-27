@@ -164,10 +164,11 @@ test('uncompleted FLV identity cannot escape as an already presented exact token
   timeline.close();
 });
 
-test('MPEG-2 preroll discard keeps actual floor/EOF when an indexed picture produces no output',async()=>{
+for (const codec of ['mpeg2video', 'h264', 'hevc', 'vvc', 'av1', 'vp9', 'ffv1'] as const)
+test(`${codec} preroll discard keeps actual floor/EOF when an indexed picture produces no output`, async () => {
  for(const omitted of [undefined,80,120]){
   const packets=[0,40,80,120].map((pts,offset)=>({pts,dts:pts,offset,size:1,key:offset===0,identityKnown:true}));
-  const index:PacketDecodeIndex={...buildFlvIndex('h264',new Uint8Array([0]),packets),codec:'mpeg2video',packets};
+  const index:PacketDecodeIndex={...buildFlvIndex('h264',new Uint8Array([0]),packets),codec,packets};
   let ready:number[]=[],resets=0;const minimums:number[]=[],copied:number[]=[];
   const decoder:PacketDecoder={kind:'ffmpeg-wasm',reset(){ready=[];resets++;},close(){ready=[];},async drain(){},async send(_bytes,p){if(p.pts!==omitted)ready.push(p.pts);},receive(minimum){minimums.push(minimum);while(ready.length&&ready[0]<minimum)ready.shift();const pts=ready.shift();if(pts===undefined)return null;copied.push(pts);return{pts,width:2,height:2,description:rgbaDescription(2,2),pixels:new ArrayBuffer(16)};}};
   const timeline=new PacketTimeline(index,decoder,async()=>new Uint8Array(1));
@@ -178,6 +179,36 @@ test('MPEG-2 preroll discard keeps actual floor/EOF when an indexed picture prod
    else assert.ok(resets>=3,'a missing indexed floor performs a complete output-led retry');
   }finally{timeline.close();}
  }
+});
+
+test('uncertain packet identity uses actual output clocks and reuses discarded storage without overwriting returned frames', async () => {
+  const packets = Array.from({ length: 32 }, (_, i) => ({ pts: i * 40, dts: i * 40, offset: i, size: 1, key: !i, identityKnown: false }));
+  const index = buildFlvIndex('h264', new Uint8Array([0]), packets);
+  const buffers = new Set<ArrayBuffer>();
+  let next: number | undefined;
+  const decoder: PacketDecoder = {
+    kind: 'ffmpeg-wasm', reset() { next = undefined; }, close() {}, async drain() {},
+    async send(_bytes, p) { next = p.pts - 2; },
+    receive(minimum, recycle) {
+      assert.equal(minimum, Number.MIN_SAFE_INTEGER);
+      if (next === undefined) return null;
+      const pts = next, pixels = recycle ?? new ArrayBuffer(16);
+      next = undefined;
+      buffers.add(pixels);
+      new Int32Array(pixels)[0] = pts;
+      return { pts, width: 2, height: 2, pixels, description: rgbaDescription(2, 2) };
+    },
+  };
+  const timeline = new PacketTimeline(index, decoder, async () => new Uint8Array(1));
+  try {
+    const floor = await timeline.at(1100);
+    const following = await timeline.next(floor.pts);
+    assert.equal(floor.pts, 1078);
+    assert.equal(following?.pts, 1118);
+    assert.equal(new Int32Array(floor.pixels!)[0], floor.pts);
+    assert.notEqual(floor.pixels, following?.pixels);
+    assert.equal(buffers.size, 2, 'only the floor and its successor need separate storage');
+  } finally { timeline.close(); }
 });
 
 test('non-monotonic decoder output fails on clean indexes and skips safely on colliding-PTS indexes', async () => {

@@ -67,7 +67,11 @@ export class PacketTimeline {
     const config=packets[this.cursor].configuration??0;
     while(this.cursor>0&&!packets[this.cursor].discontinuity&&(packets[this.cursor-1].configuration??0)===config&&(!packets[this.cursor].key||packets[this.cursor].pts>target))this.cursor--;
     this.segmentStart=this.cursor;
-    await this.configure(config);this.started=true;this.lastPts=-Infinity;
+    await this.configure(config);
+    this.started = true;
+    this.anchor = this.cursor;
+    this.lastPts = -Infinity;
+    return packets[order[position]];
   }
   private async pull(recycle?:ArrayBuffer,minimum=Number.MIN_SAFE_INTEGER,waitForGrowth=true):Promise<PacketFrame|null>{
     if(this.pending){const f=this.pending;this.pending=null;if(f.packetPicture&&!this.validPicture(f.pts,f.packetPicture))f.packetPicture=undefined;return f;}
@@ -77,9 +81,18 @@ export class PacketTimeline {
       const frame = this.decoder.receive(blocked ? Number.MIN_SAFE_INTEGER : minimum, recycle);
       if(frame){
         if (blocked) blocked.received = true;
-        if (frame.pts < minimum) { frame.frame?.close(); continue; }
+        if (frame.pts < minimum) {
+          frame.frame?.close();
+          recycle = frame.pixels ?? recycle;
+          this.pictures.delete(frame.pts);
+          continue;
+        }
         if(!Number.isSafeInteger(frame.pts)||(!this.index.displayOrder&&frame.pts<this.lastPts)){frame.frame?.close();throw new MediaOpenError('decode',`解码输出显示顺序无效：${frame.pts} < ${this.lastPts}`);}
-        if(frame.pts<=this.lastPts){frame.frame?.close();continue;}
+        if (frame.pts <= this.lastPts) {
+          frame.frame?.close();
+          recycle = frame.pixels ?? recycle;
+          continue;
+        }
         this.lastPts=frame.pts;
         if (this.inputWaitMs) { frame.inputWaitMs = this.inputWaitMs; this.inputWaitMs = 0; }
         const picture=this.pictures.get(frame.pts);frame.packetPicture=picture&&this.validPicture(frame.pts,picture)?picture:undefined;this.pictures.delete(frame.pts);return frame;
@@ -120,7 +133,7 @@ export class PacketTimeline {
         this.decoder.recordInputWait?.(waited);
       }
       let inputPicture: {au:number;configuration:number;singlePicture:boolean}|undefined;
-      if (this.identifyPictures && this.pictures.size < 512) {
+      if (this.identifyPictures && this.pictures.size < 512 && (packet.pts >= minimum || this.cursor === 0 && !this.firstPacket)) {
         const observeVcl = this.cursor === 0 && !this.firstPacket ? (vclNalUnits: number) => {
           this.firstPacket = { sourcePtsUs: packet.pts, configuration: this.configuration, vclNalUnits };
         } : undefined;
@@ -129,7 +142,7 @@ export class PacketTimeline {
         while(lo<hi){const m=(lo+hi)>>>1;if(this.index.packets[this.index.order[m]].pts<packet.pts)lo=m+1;else hi=m;}const position=lo;
         const unique=position>=0 && (position===0||this.index.packets[this.index.order[position-1]].pts!==packet.pts) && (position+1===this.index.order.length||this.index.packets[this.index.order[position+1]].pts!==packet.pts);
         inputPicture={au:packet.sequenceNumber??this.cursor,configuration:this.configuration,singlePicture:evidence.singlePicture&&unique};
-        if(evidence.singlePicture&&unique&&packet.identityKnown!==false)this.pictures.set(packet.pts,{au:packet.sequenceNumber??this.cursor,configuration:this.configuration,stream:this.pictureStream});
+        if(packet.pts >= minimum && evidence.singlePicture && unique && packet.identityKnown !== false)this.pictures.set(packet.pts,{au:packet.sequenceNumber??this.cursor,configuration:this.configuration,stream:this.pictureStream});
       }
       if (await this.decoder.send(bytes, packet, inputPicture) === false) {
         this.blocked = { retry: () => this.decoder.send(bytes, packet, inputPicture), draining: false, received: false };
@@ -140,31 +153,32 @@ export class PacketTimeline {
   private anchorIndex(){return this.anchor;}
   async at(target:number,recycle?:ArrayBuffer,waitForGrowth=true):Promise<PacketFrame>{
     return this.run(target,async()=>{
-      await this.start(target);this.anchor=this.cursor;
-      // The finite MPEG-2 adapter proves one frame picture per PES with known
-      // source PTS. Let the existing WASM receive ABI discard earlier decoded
-      // outputs before conversion/copy. Other layouts retain output-led seeks.
-      let minimum=Number.MIN_SAFE_INTEGER;
-      if(this.index.codec==='mpeg2video'&&this.decoder.kind==='ffmpeg-wasm'){
-        const {packets,order}=this.index;let lo=0,hi=order.length;
-        while(lo<hi){const m=(lo+hi)>>>1;if(packets[order[m]].pts<=target)lo=m+1;else hi=m;}
-        const floor=packets[order[Math.max(0,lo-1)]];
-        if(floor&&floor.identityKnown!==false)minimum=floor.pts;
-      }
-      let previous:PacketFrame|null=null;
+      const floor = await this.start(target);
+      // Use an unambiguous, known PTS only as a lower bound for copying.
+      // Output timestamps remain authoritative, including multi-picture packets.
+      let minimum = this.decoder.kind === 'ffmpeg-wasm' && !this.index.displayOrder && floor.identityKnown !== false
+        && Number.isSafeInteger(floor.pts) && floor.pts <= target ? floor.pts : Number.MIN_SAFE_INTEGER;
+      let previous: PacketFrame | null = null;
       try{
         for(;;){
-          const f=await this.pull(recycle,minimum,waitForGrowth);recycle=undefined;
+          const f = await this.pull(recycle, minimum, waitForGrowth);
           if(minimum!==Number.MIN_SAFE_INTEGER&&!previous&&(!f||f.pts>target)){
             // A decoder may omit an indexed picture. Re-decode without any
             // discard threshold to retain the actual preceding output, or the
             // first actual frame when the target precedes all outputs.
-            f?.frame?.close();minimum=Number.MIN_SAFE_INTEGER;
-            await this.start(target);this.anchor=this.cursor;continue;
+            f?.frame?.close();
+            recycle = f?.pixels ?? recycle;
+            minimum = Number.MIN_SAFE_INTEGER;
+            await this.start(target);
+            continue;
           }
           if(!f){if(previous){this.deliveredPts=previous.pts;return previous;}throw new MediaOpenError('decode','解码器没有输出可显示帧。');}
           if(f.pts>=target){if(f.pts===target||!previous){previous?.frame?.close();this.deliveredPts=f.pts;return f;}this.pending=f;this.deliveredPts=previous.pts;return previous;}
-          previous?.frame?.close();previous=f;
+          // Only the old predecessor can be reused. The current floor and
+          // lookahead may both outlive this call and must not alias.
+          previous?.frame?.close();
+          recycle = previous?.pixels;
+          previous = f;
         }
       } catch (error) {
         previous?.frame?.close();
@@ -179,11 +193,20 @@ export class PacketTimeline {
   async next(after:number,recycle?:ArrayBuffer):Promise<PacketFrame|null>{
     return this.run(after,async()=>{
       if(!this.started||this.deliveredPts!==after){
-        const f=await this.at(after);
+        const f = await this.at(after, recycle);
         if(f.pts>after)return f;
         f.frame?.close();
+        recycle = f.pixels;
       }
-      for(;;){const f=await this.pull(recycle);recycle=undefined;if(!f||f.pts>after){if(f)this.deliveredPts=f.pts;return f;}f.frame?.close();}
+      for (;;) {
+        const frame = await this.pull(recycle);
+        if (!frame || frame.pts > after) {
+          if (frame) this.deliveredPts = frame.pts;
+          return frame;
+        }
+        frame.frame?.close();
+        recycle = frame.pixels;
+      }
     });
   }
   private async run<T>(target:number,work:()=>Promise<T>):Promise<T>{

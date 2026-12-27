@@ -85,8 +85,13 @@ export async function nativeFlvDecoder(index: PacketDecodeIndex, initialConfig?:
   const hasOutput = () => frames.length > (drained ? 0 : reorderFrames);
   let largestFrameBytes = 0, peakFrames = 0, peakBytes = 0;
   const budgetBytes = () => Math.max(128 * 1024 * 1024, (reorderFrames + inputWindow()) * largestFrameBytes);
-  const queuedBytes = () => frames.reduce((n, f) => n + f.description.byteLength, 0);
-  const clearFrames = () => frames.splice(0).forEach(f => f.frame.close());
+  let queuedBytes = 0;
+  const takeFrame = () => {
+    const output = frames.shift()!;
+    queuedBytes -= output.description.byteLength;
+    return output;
+  };
+  const clearFrames = () => { while (frames.length) takeFrame().frame.close(); };
   let needsKey = true;
   let error: Error | null = null, outstanding = 0, minimum = -Infinity;
   let notify: (() => void) | undefined;
@@ -106,13 +111,16 @@ export async function nativeFlvDecoder(index: PacketDecodeIndex, initialConfig?:
         try {
           const description = videoFrameDescription(frame);
           largestFrameBytes = Math.max(largestFrameBytes, description.byteLength);
-          frames.push({ frame, pts, description });
+          let position = frames.length;
+          while (position && frames[position - 1].pts > pts) position--;
+          frames.splice(position, 0, { frame, pts, description });
+          queuedBytes += description.byteLength;
         } catch (e) { frame.close(); error = packetDecodeError(e, '浏览器输出描述'); notify?.(); return; }
       }
-      peakFrames = Math.max(peakFrames, frames.length); peakBytes = Math.max(peakBytes, queuedBytes());
+      peakFrames = Math.max(peakFrames, frames.length); peakBytes = Math.max(peakBytes, queuedBytes);
       // Reserve room for a complete accepted input batch. Output cannot block
       // inside the browser callback; backpressure belongs before decode().
-      if (frames.length > maxFrames() || queuedBytes() > budgetBytes()) {
+      if (frames.length > maxFrames() || queuedBytes > budgetBytes()) {
         error = new MediaOpenError('resource', `浏览器解码输出超过队列上限：${JSON.stringify(snapshot())}`);
         clearFrames();
       }
@@ -121,7 +129,7 @@ export async function nativeFlvDecoder(index: PacketDecodeIndex, initialConfig?:
     error(e) { error = e; notify?.(); },
   });
   try { decoder.configure(config); } catch (error) { decoder.close(); throw error; }
-  const snapshot = () => ({ queuedFrames: frames.length, queuedBytes: queuedBytes(), outstanding, decodeQueueSize: decoder.decodeQueueSize, reorderFrames, inputWindow: inputWindow(), maxFrames: maxFrames(), budgetBytes: budgetBytes(), largestFrameBytes, peakFrames, peakBytes });
+  const snapshot = () => ({ queuedFrames: frames.length, queuedBytes, outstanding, decodeQueueSize: decoder.decodeQueueSize, reorderFrames, inputWindow: inputWindow(), maxFrames: maxFrames(), budgetBytes: budgetBytes(), largestFrameBytes, peakFrames, peakBytes });
   const check = () => { if (error) throw packetDecodeError(error, `浏览器 ${index.codec} 解码器，队列 ${JSON.stringify(snapshot())}`); };
   const waitForOutput = () => new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => { notify = undefined; reject(new MediaOpenError('decode', `浏览器解码输出超时：${JSON.stringify(snapshot())}`)); }, 5000);
@@ -145,7 +153,9 @@ export async function nativeFlvDecoder(index: PacketDecodeIndex, initialConfig?:
     async send(bytes, packet) {
       check();
       if (hasOutput()) return false;
-      if (outstanding >= inputWindow()) {
+      // The callback releases a bounded input slot. Wait only under pressure,
+      // keeping the accepted reorder window intact even when inputs are cached.
+      while (outstanding >= inputWindow()) {
         await waitForOutput(); check();
         if (hasOutput()) return false;
       }
@@ -177,18 +187,13 @@ export async function nativeFlvDecoder(index: PacketDecodeIndex, initialConfig?:
       outstanding++;
       decoder.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: packet.pts - timestampOrigin, data: bytes as Uint8Array<ArrayBuffer> }));
       needsKey = false;
-      // Give hardware output a chance to run without accumulating an entire GOP.
-      await new Promise<void>(resolve => setTimeout(resolve, 0));
       check();
     },
     receive(target) {
       minimum = target; check();
-      frames.sort((a, b) => a.pts - b.pts);
-      while (frames.length && frames[0].pts < target) frames.shift()!.frame.close();
+      while (frames.length && frames[0].pts < target) takeFrame().frame.close();
       if (!hasOutput()) return null;
-      const output = frames.shift();
-      if (!output) return null;
-      const { frame, pts, description } = output;
+      const { frame, pts, description } = takeFrame();
       return {pts,width:frame.displayWidth,height:frame.displayHeight,frame,description};
     },
     async drain() { await decoder.flush(); check(); drained = true; },

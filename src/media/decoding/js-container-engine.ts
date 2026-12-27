@@ -145,6 +145,8 @@ export class JsContainerEngine {
         return paused;
       }
     });
+    // race observes both outcomes even after the prefix wins. Keep the original
+    // promise for completeTsIndex so a late read failure is still reported.
     const document = await Promise.race([this.tsScan, first]);
     this.check();
     if (document) {

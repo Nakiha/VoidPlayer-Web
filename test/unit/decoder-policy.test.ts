@@ -81,6 +81,7 @@ test('4K opaque batches drain with backpressure and no skipped packet after defe
   const { nativeFlvDecoder } = await import('../../src/media/decoding/flv-decoder.ts');
   const { PacketTimeline } = await import('../../src/media/decoding/packet-timeline.ts');
   let closeCount = 0, submitted = 0;
+  const timers = t.mock.method(globalThis, 'setTimeout');
   class Chunk { timestamp: number; constructor(init: EncodedVideoChunkInit) { this.timestamp = init.timestamp; } }
   class Decoder {
     state = 'configured'; decodeQueueSize = 0; pending: Chunk[] = [];
@@ -120,6 +121,8 @@ test('4K opaque batches drain with backpressure and no skipped packet after defe
     assert.equal(await timeline.next(1580000), null);
     assert.equal(submitted, 80); assert.equal(decoder.snapshot!().peakFrames, 8);
     assert.equal(closeCount, 80);
+    assert.equal(timers.mock.calls.filter(call => call.arguments[1] === 0).length, 0,
+      'a decoder accepting each bounded batch should not require a timer tick for every packet');
   } finally { timeline.close(); }
 });
 

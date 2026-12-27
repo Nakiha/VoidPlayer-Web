@@ -13,6 +13,11 @@ uses at most two decoder threads. Both CPU budget recovery and VVC live tuning r
 Progressive FLV/TS opens can establish cadence when their index finishes. Manual VVC settings keep their
 independent thread and frame-context counts.
 
+During a random-access seek, WASM may skip conversion before a known, non-colliding packet PTS.
+If that floor is missing from actual output, seek retries from the same anchor without the threshold.
+Unknown identities and colliding clocks use the output-led path. Only discarded buffers can be recycled.
+WebCodecs waits at the bounded input window and wakes on output or failure, with no per-packet timer.
+
 ## Admitted combinations
 
 | Container | Video | Playback and analysis boundary |
