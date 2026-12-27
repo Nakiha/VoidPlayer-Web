@@ -26,8 +26,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.15.0'
           cache: npm
@@ -48,14 +48,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.15.0'
           cache: npm
       - run: npm ci
       - run: node scripts/run-tests.mjs source
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: source-logic-reports
@@ -72,19 +72,19 @@ jobs:
       matrix:
         engine: [chromium, webkit]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Use primary Ubuntu package archive
         if: runner.os == 'Linux'
         run: bash scripts/testing/prepare-ci-apt.sh
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.15.0'
           cache: npm
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-core
           path: public/vendor/voidplayer-core
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-analysis-core
           path: public/vendor/voidplayer-analysis
@@ -105,7 +105,7 @@ jobs:
         run: node scripts/run-tests.mjs ci-analysis-ui --engine ${{ matrix.engine }} --prepared
       - name: Verify block geometry and prediction tools
         run: node scripts/run-tests.mjs --case browser-bitstream-geometry-${{ matrix.engine }} --prepared
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: analysis-browser-reports-${{ matrix.engine }}
@@ -131,19 +131,19 @@ jobs:
         engine: [chromium, webkit]
         part: [mp4, flv-legacy, flv-enhanced, fmp4, ts, js-containers]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Use primary Ubuntu package archive
         if: runner.os == 'Linux'
         run: bash scripts/testing/prepare-ci-apt.sh
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.15.0'
           cache: npm
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-core
           path: public/vendor/voidplayer-core
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-analysis-core
           path: public/vendor/voidplayer-analysis
@@ -162,7 +162,7 @@ jobs:
       - run: node scripts/run-tests.mjs --prepare
       - name: Verify ${{ matrix.part }} analysis matrix on ${{ matrix.engine }}
         run: node scripts/run-tests.mjs ci-analysis-matrix-${{ matrix.part }} --engine ${{ matrix.engine }} --prepared
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: analysis-matrix-reports-${{ matrix.engine }}-${{ matrix.part }}
@@ -186,19 +186,19 @@ jobs:
       matrix:
         part: [playback, containers, analysis]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Use primary Ubuntu package archive
         if: runner.os == 'Linux'
         run: bash scripts/testing/prepare-ci-apt.sh
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.15.0'
           cache: npm
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-core
           path: public/vendor/voidplayer-core
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-analysis-core
           path: public/vendor/voidplayer-analysis
@@ -212,7 +212,7 @@ jobs:
           VOIDPLAYER_FFMPEG_ORACLE: ${{ github.workspace }}/.run/native-oracle/ffmpeg
       - name: Preserve complete unit outcomes and failures
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: media-node-reports-${{ matrix.part }}
           path: |
@@ -229,19 +229,19 @@ jobs:
     # browser/FATE case deadlines and this job budget.
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Use primary Ubuntu package archive
         if: runner.os == 'Linux'
         run: bash scripts/testing/prepare-ci-apt.sh
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.15.0'
           cache: npm
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-core
           path: public/vendor/voidplayer-core
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-analysis-core
           path: public/vendor/voidplayer-analysis
@@ -263,7 +263,7 @@ jobs:
         run: node scripts/run-tests.mjs ci-audio --prepared
       - name: Preserve audio navigation and output evidence
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: opportunistic-audio-reports
           path: |
@@ -296,7 +296,7 @@ jobs:
         run: |
           node scripts/make-timestamp-fixtures.mjs
           node scripts/check-timestamp-corpus.mjs --report-only
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: playback-browser-reports
@@ -314,18 +314,18 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Use primary Ubuntu package archive
         run: bash scripts/testing/prepare-ci-apt.sh
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.15.0'
           cache: npm
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-core
           path: public/vendor/voidplayer-core
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-analysis-core
           path: public/vendor/voidplayer-analysis
@@ -343,7 +343,7 @@ jobs:
         run: node scripts/run-tests.mjs ci-https --prepared
         env:
           VOIDPLAYER_HTTPS_TEST: '1'
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: https-playback-reports
@@ -359,19 +359,19 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Use primary Ubuntu package archive
         if: runner.os == 'Linux'
         run: bash scripts/testing/prepare-ci-apt.sh
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.15.0'
           cache: npm
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-core
           path: public/vendor/voidplayer-core
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-analysis-core
           path: public/vendor/voidplayer-analysis
@@ -395,7 +395,7 @@ jobs:
           DEBUG: pw:browser
         if: ${{ !cancelled() && steps.browser-inputs.outcome == 'success' }}
         run: node scripts/run-tests.mjs ci-cache --prepared
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: annotation-cache-screenshots
@@ -418,19 +418,19 @@ jobs:
       matrix:
         engine: [chromium, webkit]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Use primary Ubuntu package archive
         if: runner.os == 'Linux'
         run: bash scripts/testing/prepare-ci-apt.sh
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.15.0'
           cache: npm
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-core
           path: public/vendor/voidplayer-core
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-analysis-core
           path: public/vendor/voidplayer-analysis
@@ -456,7 +456,7 @@ jobs:
         run: node scripts/run-tests.mjs uncovered --prepared --engine ${{ matrix.engine }}
       - name: Verify language switching and expanded layouts
         run: node scripts/run-tests.mjs ci-i18n --prepared --engine ${{ matrix.engine }}
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: uncovered-browser-reports-${{ matrix.engine }}
@@ -481,19 +481,19 @@ jobs:
         engine: [chromium, webkit]
         input: [local, remote]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Use primary Ubuntu package archive
         if: runner.os == 'Linux'
         run: bash scripts/testing/prepare-ci-apt.sh
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.15.0'
           cache: npm
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-core
           path: public/vendor/voidplayer-core
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-analysis-core
           path: public/vendor/voidplayer-analysis
@@ -503,7 +503,7 @@ jobs:
       - uses: ./.github/actions/browser-display
       # Preserve all eight full 600-frame sweeps (two reopen rounds per cell).
       - run: node scripts/run-tests.mjs --case hevc-timeline-${{ matrix.engine }}-${{ matrix.input }}
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: hevc-timeline-${{ matrix.engine }}-${{ matrix.input }}
@@ -524,22 +524,22 @@ jobs:
         runtime: [node, bun]
         os: [ubuntu-24.04, windows-2022, macos-15]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Use primary Ubuntu package archive
         if: runner.os == 'Linux'
         run: bash scripts/testing/prepare-ci-apt.sh
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.15.0'
           cache: npm
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-core
           path: public/vendor/voidplayer-core
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-analysis-core
           path: public/vendor/voidplayer-analysis
@@ -553,7 +553,7 @@ jobs:
       - name: Verify Bun configuration, storage contracts
         if: matrix.runtime == 'bun'
         run: node scripts/run-tests.mjs ci-native-bun
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: native-runtime-reports-${{ matrix.os }}-${{ matrix.runtime }}
@@ -573,22 +573,22 @@ jobs:
           - { os: macos-15, platform: darwin-arm64 }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Use primary Ubuntu package archive
         if: runner.os == 'Linux'
         run: bash scripts/testing/prepare-ci-apt.sh
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.15.0'
           cache: npm
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-core
           path: public/vendor/voidplayer-core
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-analysis-core
           path: public/vendor/voidplayer-analysis
@@ -622,13 +622,13 @@ jobs:
       - name: Verify Windows console shutdown
         if: runner.os == 'Windows'
         run: node scripts/run-tests.mjs ci-native-console
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: voidplayer-${{ matrix.platform }}
           path: artifacts/*.tar.gz*
           if-no-files-found: error
           retention-days: 30
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: native-test-reports-${{ matrix.platform }}
@@ -651,16 +651,16 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.15.0'
           cache: npm
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-core
           path: public/vendor/voidplayer-core
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-analysis-core
           path: public/vendor/voidplayer-analysis
@@ -670,13 +670,13 @@ jobs:
       - uses: ./.github/actions/browser-display
       - run: node scripts/run-tests.mjs --case browser-sites-webkit,browser-sites-chromium
       - run: npm run package:sites
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: voidplayer-sites
           path: artifacts/*-sites.tar.gz*
           if-no-files-found: error
           retention-days: 30
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: sites-verification-reports
@@ -693,8 +693,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.15.0'
       - name: Require every verification job to succeed
@@ -709,13 +709,13 @@ jobs:
             process.exit(1);
           }
           JS
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: voidplayer-*
           merge-multiple: true
           path: artifacts/release-set
       - run: node scripts/run-tests.mjs --case release-set
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verified-release-set
           path: artifacts/release-set/
@@ -731,11 +731,13 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.15.0'
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: verified-release-set
           path: artifacts/release-set

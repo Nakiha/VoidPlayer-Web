@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm, chmod, stat } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, chmod, stat } from 'node:fs/promises';
 import { execFileSync, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,6 +10,27 @@ import { verifyReleaseSet, sha256, releasePlatforms } from '../../scripts/check-
 import { stageRelease, verifyDraftReleaseSet } from '../../scripts/stage-release.mjs';
 import { normalizeReleasePermissions, verifyReleaseArchivePermissions, verifyReleaseExecutablePermissions } from '../../scripts/tools/release/permissions.mjs';
 import { selectCases } from '../../scripts/testing/manifest.mjs';
+
+test('workflow dependencies use immutable actions and versioned analysis tools', async () => {
+  const github = new URL('../../.github/', import.meta.url);
+  for (const file of await readdir(github, { recursive: true })) {
+    if (!/\.ya?ml$/.test(file)) continue;
+    const source = await readFile(path.join(fileURLToPath(github), file), 'utf8');
+    for (const [, action] of source.matchAll(/^\s*(?:-\s*)?uses:\s*(\S+)/gm)) {
+      if (!action.startsWith('./')) assert.match(action, /^[\w./-]+@[a-f0-9]{40}$/, file + ': ' + action);
+    }
+  }
+  const bots = await readFile(new URL('dependabot.yml', github), 'utf8');
+  for (const ecosystem of ['npm', 'github-actions']) assert.ok(bots.includes('package-ecosystem: ' + ecosystem));
+  const lock = JSON.parse(await readFile(new URL('../../scripts/release-analysis.json', import.meta.url), 'utf8'));
+  const { body } = workflowJobs(await readFile(new URL('workflows/prepare-cores.yml', github), 'utf8'))['analysis-core'];
+  for (const tool of ['meson', 'ninja']) {
+    assert.match(lock[tool], /^\d+\.\d+\.\d+$/);
+    assert.ok(body.includes('steps.analysis-lock.outputs.' + tool));
+    assert.ok(body.includes(tool + '==$' + tool.toUpperCase() + '_VERSION'));
+  }
+});
+
 // These structural contracts run in the identity job before npm ci. Keep them
 // dependency-free and fail closed if the workflow's job/needs syntax changes.
 function workflowJobs(source) {
@@ -170,7 +191,7 @@ test('release workflow gates verified artifacts and draft staging on every verif
   assert.ok(gate, 'required result guard exists');
   assert.match(gate, /VERIFICATION_RESULTS: \$\{\{ toJSON\(needs\) \}\}/);
   assert.doesNotMatch(gate, /if:|continue-on-error:/);
-  assert.ok(jobs['release-set'].body.indexOf(gate) < jobs['release-set'].body.indexOf('uses: actions/download-artifact@v8'));
+  assert.ok(jobs['release-set'].body.indexOf(gate) < jobs['release-set'].body.indexOf('uses: actions/download-artifact@'));
   const guard = /^          node --input-type=module <<'JS'\n([\s\S]*?)^          JS$/m.exec(gate)?.[1];
   assert.ok(guard, 'result guard uses the checked inline Node script');
   const verifyResults = results => spawnSync(process.execPath, ['--input-type=module', '-e', guard.replace(/^          /gm, '')], {
@@ -206,7 +227,7 @@ test('all platform/runtime suites run independently of the compiled package jobs
   assert.match(runtimeJob.body, /fail-fast: false\n      matrix:\n        runtime: \[node, bun\]\n        os: \[ubuntu-24\.04, windows-2022, macos-15\]/);
   assert.deepEqual([...packaged.body.matchAll(/platform: ([\w-]+)/g)].map(match => match[1]).sort(), ['darwin-arm64', 'linux-x64', 'windows-x64']);
   for (const body of [runtimeJob.body, packaged.body]) {
-    assert.match(body, /uses: actions\/checkout@v7/);
+    assert.match(body, /uses: actions\/checkout@[a-f0-9]{40}/);
     assert.match(body, /node-version: '24\.15\.0'/);
     assert.match(body, /bun-version-file: \.bun-version/);
     assert.match(body, /name: release-core\n          path: public\/vendor\/voidplayer-core/);
@@ -670,22 +691,22 @@ test('every FATE consumer restores an exact manifest cache and verifies before s
   for (const id of ['unit', 'cache-browser', 'playback']) assert.match(jobs[id].body, /uses: \.\/\.github\/actions\/media-fixtures/);
   const action = await readFile(new URL('../../.github/actions/fate-fixtures/action.yml',import.meta.url),'utf8');
   assert.match(action,/node scripts\/sync-fate-samples\.mjs --cache-key/);
-  assert.match(action,/uses: actions\/cache\/restore@v6/);
+  assert.match(action,/uses: actions\/cache\/restore@[a-f0-9]{40}/);
   assert.doesNotMatch(action,/restore-keys:|continue-on-error:|always\(\)/);
   assert.equal((action.match(/key: \$\{\{ steps\.manifest\.outputs\.key \}\}/g) ?? []).length,2);
   assert.equal((action.match(/path: fixtures\/fate/g) ?? []).length,2);
   assert.match(action,/id: verify\n      shell: bash\n      run: node scripts\/sync-fate-samples\.mjs\n/,'cache hits must still be verified');
-  assert.match(action,/if: success\(\) && steps\.verify\.outcome == 'success' && steps\.restore\.outputs\.cache-hit != 'true'\n      uses: actions\/cache\/save@v6/);
-  assert.ok(action.indexOf('id: verify')>action.indexOf('uses: actions/cache/restore@v6'));
-  assert.ok(action.indexOf('uses: actions/cache/save@v6')>action.indexOf('id: verify'));
+  assert.match(action,/if: success\(\) && steps\.verify\.outcome == 'success' && steps\.restore\.outputs\.cache-hit != 'true'\n      uses: actions\/cache\/save@[a-f0-9]{40}/);
+  assert.ok(action.indexOf('id: verify')>action.indexOf('uses: actions/cache/restore@'));
+  assert.ok(action.indexOf('uses: actions/cache/save@')>action.indexOf('id: verify'));
 });
 
 test('daily and release sample consumers share one verified QA media artifact', async () => {
   const read = name => readFile(new URL(`../../.github/workflows/${name}.yml`, import.meta.url), 'utf8');
   const prepare = await read('prepare-qa-media');
-  assert.match(prepare, /run: bash scripts\/fetch-qa-media\.sh[\s\S]*uses: actions\/cache\/save@v6[\s\S]*name: qa-media/);
+  assert.match(prepare, /run: bash scripts\/fetch-qa-media\.sh[\s\S]*uses: actions\/cache\/save@[a-f0-9]{40}[\s\S]*name: qa-media/);
   const action = await readFile(new URL('../../.github/actions/qa-media/action.yml', import.meta.url), 'utf8');
-  assert.match(action, /uses: actions\/download-artifact@v8[\s\S]*name: qa-media\n\s+path: fixtures\/video/);
+  assert.match(action, /uses: actions\/download-artifact@[a-f0-9]{40}[\s\S]*name: qa-media\n\s+path: fixtures\/video/);
   const mediaFixtures = await readFile(new URL('../../.github/actions/media-fixtures/action.yml', import.meta.url), 'utf8');
   assert.match(mediaFixtures, /uses: \.\/\.github\/actions\/qa-media/);
   assert.doesNotMatch(mediaFixtures, /lfs: true|sync-samples/);

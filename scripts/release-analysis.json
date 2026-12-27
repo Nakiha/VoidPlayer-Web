@@ -4,6 +4,8 @@
   "ffmpegRepository": "Nakiha/FFmpeg",
   "ffmpegRevision": "0c84cc08ea8a0a5d936e174c81dc6541e707cafd",
   "emscripten": "6.0.9",
+  "meson": "1.11.2",
+  "ninja": "1.13.0",
   "optimization": { "compile": "3", "link": "3", "lto": true, "simd": true },
   "abi": 1,
   "semanticVersion": "0.1.0",

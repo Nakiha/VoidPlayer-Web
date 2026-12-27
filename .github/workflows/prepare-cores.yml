@@ -17,8 +17,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.15.0'
       - name: Read analysis lock
@@ -30,37 +30,43 @@ jobs:
           const lock={...source,optLevel:optimization.compile,lto:Number(optimization.lto)};
           for(const [key,value]of Object.entries(lock))appendFileSync(process.env.GITHUB_OUTPUT,`${key}=${value}\n`);
           '
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: analysis-cache
         with:
           path: public/vendor/voidplayer-analysis
           key: release-analysis-v1-${{ hashFiles('scripts/release-analysis.json', 'scripts/prepare-analysis-core.mjs', 'scripts/core-capabilities.mjs', 'scripts/core-artifacts.mjs') }}
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.analysis-cache.outputs.cache-hit != 'true'
         with:
           repository: ${{ steps.analysis-lock.outputs.repository }}
           ref: ${{ steps.analysis-lock.outputs.revision }}
           path: .run/analysis-source
-      - uses: emscripten-core/setup-emsdk@v16
+      - uses: emscripten-core/setup-emsdk@4528d102f7230f0e7b276855c01ea1159be0e984 # v16
         if: steps.analysis-cache.outputs.cache-hit != 'true'
         with:
           version: ${{ steps.analysis-lock.outputs.emscripten }}
           actions-cache-folder: .run/emsdk-analysis-cache
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: steps.analysis-cache.outputs.cache-hit != 'true'
+        with:
+          python-version: '3.12'
       - name: Build independent analysis core
         env:
+          MESON_VERSION: ${{ steps.analysis-lock.outputs.meson }}
+          NINJA_VERSION: ${{ steps.analysis-lock.outputs.ninja }}
           ANALYSIS_OPT_LEVEL: ${{ steps.analysis-lock.outputs.optLevel }}
           ANALYSIS_LTO: ${{ steps.analysis-lock.outputs.lto }}
         if: steps.analysis-cache.outputs.cache-hit != 'true'
         run: |
           mkdir -p .run/analysis-source/.build
           printf '{"type":"commonjs"}\n' > .run/analysis-source/.build/package.json
-          python -m pip install meson==1.11.2 ninja==1.13.0
+          python -m pip install "meson==$MESON_VERSION" "ninja==$NINJA_VERSION"
           bash .run/analysis-source/scripts/build-analysis.sh
           bash .run/analysis-source/scripts/build-analysis.sh --mt
           node scripts/prepare-analysis-core.mjs .run/analysis-source/dist/voidplayer-analysis
       - name: Verify analysis reference ABI including restored caches
         run: node scripts/prepare-analysis-core.mjs public/vendor/voidplayer-analysis
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-analysis-core
           path: public/vendor/voidplayer-analysis/
@@ -75,8 +81,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.15.0'
       - name: Read decoder lock
@@ -89,38 +95,38 @@ jobs:
           '
       - name: Restore exact decoder build
         id: cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: public/vendor/voidplayer-core
           key: release-core-v1-${{ runner.os }}-${{ hashFiles('scripts/release-core.json', 'scripts/prepare-release-core.mjs', 'scripts/core-capabilities.mjs', 'scripts/core-artifacts.mjs') }}
       - name: Checkout decoder build source
         if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ steps.core.outputs.repository }}
           ref: ${{ steps.core.outputs.revision }}
           path: .run/core-source
       - name: Checkout FFmpeg source
         if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ steps.core.outputs.ffmpegRepository }}
           ref: ${{ steps.core.outputs.ffmpegRevision }}
           path: .run/core-source/.build/sources/ffmpeg-wasm
       - name: Checkout dav1d source
         if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ steps.core.outputs.dav1dRepository }}
           ref: ${{ steps.core.outputs.dav1dRevision }}
           path: .run/core-source/.build/sources/dav1d-wasm
       - name: Setup Emscripten
         if: steps.cache.outputs.cache-hit != 'true'
-        uses: emscripten-core/setup-emsdk@v16
+        uses: emscripten-core/setup-emsdk@4528d102f7230f0e7b276855c01ea1159be0e984 # v16
         with:
           version: ${{ steps.core.outputs.emscripten }}
           actions-cache-folder: .run/emsdk-cache
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         if: steps.cache.outputs.cache-hit != 'true'
         with:
           python-version: '3.12'
@@ -149,7 +155,7 @@ jobs:
           node scripts/prepare-release-core.mjs .run/core-source
       - name: Verify decoder provenance and required interfaces
         run: node scripts/run-tests.mjs --case release-core
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-core
           path: public/vendor/voidplayer-core/
