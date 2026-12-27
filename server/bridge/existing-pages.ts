@@ -27,7 +27,8 @@ export class ExistingPageRequests{
       const target=new URL(origin);
       if(!['127.0.0.1','localhost','[::1]'].includes(target.hostname)||!localRequest(req)||req.url?.includes('?')||req.headers.origin&&req.headers.origin!==origin||req.headers['sec-fetch-site']&&req.headers['sec-fetch-site']!=='same-origin')throw Error('origin-host-denied');
       const browser=req.headers['sec-fetch-site']==='same-origin'&&(!req.headers.origin||req.headers.origin===origin);
-      if(!pathname.startsWith(EXISTING_PATH+'/')){
+      const retire = pathname === BRIDGE_PATH + '/retire';
+      if (!retire && !pathname.startsWith(EXISTING_PATH + '/')) {
         if(!browser)throw Error('origin-host-denied');
         const entry=this.entries.get(String(req.headers['x-voidplayer-bridge-request']??''));
         if(!entry||!entry.document||Date.now()>entry.expires)throw Error('authorization-revoked');
@@ -39,6 +40,27 @@ export class ExistingPageRequests{
       try{for await(const chunk of req){size+=chunk.length;if(size>L.requestBytes)throw Error('message-budget');chunks.push(chunk);}}finally{clearTimeout(timeout);}
       const body=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));
       if(!body||typeof body!=='object'||Array.isArray(body))throw Error('invalid-request');
+      if (retire) {
+        if (!browser || req.headers.origin !== origin || req.headers['x-voidplayer-bridge'] !== '1' || Object.keys(body).length) {
+          throw Error('origin-host-denied');
+        }
+        // The browser may disappear before it receives the request ID. Only
+        // the owning document can release its pending or just-paired token.
+        const token = /^Bearer ([a-f0-9]{64})$/.exec(req.headers.authorization ?? '')?.[1];
+        if (!token) throw Error('document-credential-required');
+        const request = req.headers['x-voidplayer-bridge-request'];
+        if (request === undefined && this.documents.get(token)?.origin === origin) this.documents.delete(token);
+        else {
+          const entry = [...this.entries.values()].find(e => e.document && equal(token, e.document));
+          if (!entry || entry.channel.origin !== origin || (request !== undefined && request !== entry.id)) {
+            throw Error('document-credential-required');
+          }
+          entry.channel.retireDocument(token);
+          entry.document = undefined;
+        }
+        json(res, 200, { retired: true });
+        return true;
+      }
       const route=pathname.slice(EXISTING_PATH.length+1);
       if(route==='request'){
         if(browser||req.headers.origin||req.headers['sec-fetch-site']||Object.keys(body).length)throw Error('origin-host-denied');

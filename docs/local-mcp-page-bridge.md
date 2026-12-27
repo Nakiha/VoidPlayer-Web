@@ -191,7 +191,10 @@ facade operations; annotation creation requires an already paused drawn frame.
   Do not disable browser/Origin protections, add a proxy or change certificate trust.
 - document-credential-required / document-budget: reload for a fresh document;
   inactive document credentials expire after five minutes (8 documents maximum).
-  A restored back/forward document is retired and needs a reload, not silent reuse.
+  Going back or forward retires the old document credential, including a token
+  still awaiting its pairing response. A restored ordinary page keeps its files
+  and allows a new explicit pairing with all scopes cleared. A restored temporary
+  host needs a reload for a fresh credential. Neither mode reconnects automatically.
 
 The ordinary-page client lease is five seconds and its authorization deadline is never extended by heartbeat. The page poll is bounded to 1 second, its lease to 4 seconds and command lifetime
 to 15 seconds. Messages are at most 64 KiB inbound, results 48 KiB, stdout frames

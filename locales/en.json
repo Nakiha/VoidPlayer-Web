@@ -6119,6 +6119,14 @@
     "source": "读取此页面会话、已有标注与 ROI（不含媒体或日志字节）",
     "translation": "Read this page session, existing annotations and ROIs (no media or log bytes)"
   },
+  "pageBridge.resumeHost": {
+    "source": "临时页面已从历史记录恢复，请刷新页面后重新确认授权",
+    "translation": "This temporary page was restored from history. Reload the page and confirm access again."
+  },
+  "pageBridge.resumePair": {
+    "source": "页面已从历史记录恢复，请重新配对并确认权限",
+    "translation": "Page restored from history. Pair again and confirm permissions."
+  },
   "pageBridge.revoke": {
     "source": "撤销连接",
     "translation": "Revoke connection"

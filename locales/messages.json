@@ -6550,6 +6550,14 @@
     "source": "读取此页面会话、已有标注与 ROI（不含媒体或日志字节）",
     "params": {}
   },
+  "pageBridge.resumeHost": {
+    "source": "临时页面已从历史记录恢复，请刷新页面后重新确认授权",
+    "params": {}
+  },
+  "pageBridge.resumePair": {
+    "source": "页面已从历史记录恢复，请重新配对并确认权限",
+    "params": {}
+  },
   "pageBridge.revoke": {
     "source": "撤销连接",
     "params": {}

@@ -122,6 +122,26 @@ try{
   check('EOF preserves File and page',await b.locator('#name-A').textContent()===beforeB);check('EOF preserves original normal service',(await fetch(origin+'/api/agent')).ok);
   phase='fresh-client-same-loaded-page';await start();await b.locator('#page-bridge-reset').click();await b.locator('#page-bridge-code').fill(client.pairingCode);await b.locator('#page-bridge-pair').click();status=await connect(b);epoch=status.epoch;
   check('fresh client pairs same loaded page without reload or file reselection',(await call('get_review_session')).tracks[0].name===beforeB);
+  phase = 'history-restore';
+  const beforeRestore = retireResponses.length;
+  // Inject the browser lifecycle events independently of the host BFCache
+  // eligibility of a tab with active GPU and File resources.
+  await b.evaluate(() => {
+    window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+  });
+  await eventually(() => retireResponses.length > beforeRestore);
+  assert.deepEqual(retireResponses.slice(beforeRestore), [200]);
+  await eventually(async () => !(await client.call('get_bridge_status')).connected);
+  check('history restoration preserves the source and clears the grant and scopes',
+    await b.locator('#name-A').textContent() === beforeB && await b.locator('#page-bridge-start').isVisible()
+    && !await b.locator('#page-bridge-read').isChecked() && await b.locator('#page-bridge-connect').isDisabled());
+  await client.close();
+  await start();
+  await pair(b);
+  status = await connect(b);
+  epoch = status.epoch;
+  check('history restoration permits a new explicitly paired client', (await call('get_review_session')).tracks[0].name === beforeB);
   const retireCount=retireResponses.length;
   await b.close();await eventually(async()=>!(await client.call('get_bridge_status')).connected);check('closing selected existing page revokes');
   await eventually(()=>retireResponses.length>retireCount);

@@ -1511,6 +1511,8 @@ export interface Sources {
   "pageBridge.pasteCode": "粘贴客户端提供的配对码";
   "pageBridge.purpose": "让电脑上的 AI 助手读取视频标注，跳到你想复查的那一帧。";
   "pageBridge.read": "读取此页面会话、已有标注与 ROI（不含媒体或日志字节）";
+  "pageBridge.resumeHost": "临时页面已从历史记录恢复，请刷新页面后重新确认授权";
+  "pageBridge.resumePair": "页面已从历史记录恢复，请重新配对并确认权限";
   "pageBridge.revoke": "撤销连接";
   "pageBridge.revoked": "已撤销；已开始的操作可能仍会完成，重新连接必须再次确认";
   "pageBridge.scopes": "授权范围";
@@ -3476,6 +3478,8 @@ export interface MessageParameters {
   "pageBridge.pasteCode": {  };
   "pageBridge.purpose": {  };
   "pageBridge.read": {  };
+  "pageBridge.resumeHost": {  };
+  "pageBridge.resumePair": {  };
   "pageBridge.revoke": {  };
   "pageBridge.revoked": {  };
   "pageBridge.scopes": {  };

@@ -8,7 +8,7 @@ import type {reviewTools} from '../agent.ts';
 
 /** Owned hosts use a document credential. Ordinary loopback pages require explicit pairing. */
 export function installPageBridge(session:ReviewSession,tools:ReturnType<typeof reviewTools>,signal:AbortSignal){
-  if(window.top!==window)return;
+  if (window.top !== window || signal.aborted) return;
   const meta=document.querySelector<HTMLMetaElement>('meta[name="voidplayer-page-bridge"]');
   const existing=!meta;
   if(existing&&!['localhost','127.0.0.1','[::1]'].includes(location.hostname))return;
@@ -21,7 +21,7 @@ export function installPageBridge(session:ReviewSession,tools:ReturnType<typeof 
   document.getElementById('settings-tab-experimental')!.hidden = false;
   $('command').textContent = `node scripts/mcp-page-bridge.ts --existing-origin ${location.origin}`;
   const codeInput = $<HTMLInputElement>('code');
-  let pairingOpen = false, closed = false;
+  let pairingOpen = false, closed = false, suspended = false;
   const read=$<HTMLInputElement>('read');
   read.checked=read.disabled=!existing;
   let grant:{token:string;epoch:string;scopes:PageScope[];binding:string;clientClaim:unknown}|undefined;
@@ -60,21 +60,29 @@ export function installPageBridge(session:ReviewSession,tools:ReturnType<typeof 
     for(const id of (existing?['read','view','annotate']:['view','annotate']))$(id).toggleAttribute('disabled',!!grant||connecting);
     pane.dataset.connected=String(!!grant);
   };
-  async function post(route:string,body:unknown,token:string,abort?:AbortSignal,keepalive=false){
-    const response=await fetch(BRIDGE_PATH+'/'+route,{method:'POST',headers:{'content-type':'application/json','x-voidplayer-bridge':'1',authorization:'Bearer '+token,...(requestId?{'x-voidplayer-bridge-request':requestId}:{})},body:JSON.stringify(body),cache:'no-store',signal:abort,keepalive});
+  async function post(route: string, body: unknown, token: string, abort?: AbortSignal, keepalive = false, request = requestId) {
+    const response=await fetch(BRIDGE_PATH+'/'+route,{method:'POST',headers:{'content-type':'application/json','x-voidplayer-bridge':'1',authorization:'Bearer '+token,...(request?{'x-voidplayer-bridge-request':request}:{})},body:JSON.stringify(body),cache:'no-store',signal:abort,keepalive});
     const reader=response.body!.getReader(),chunks:Uint8Array[]=[];let size=0;
     try{for(;;){const {value,done}=await reader.read();if(done)break;size+=value.byteLength;if(size>L.stdioBytes){await reader.cancel();throw Error('channel-response-budget');}chunks.push(value);}}finally{reader.releaseLock();}
     const bytes=new Uint8Array(size);let offset=0;for(const part of chunks){bytes.set(part,offset);offset+=part.byteLength;}
     const value=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));if(!response.ok)throw Error(value.code??'channel-disconnected');return value;
   }
+  function retire(token: string, request: string) {
+    void post('retire', {}, token, undefined, true, request).catch(() => {});
+  }
   function retireDocument() {
     if (!documentToken) return;
     const token = documentToken;
     documentToken = '';
-    void post('retire', {}, token, undefined, true).catch(() => {});
+    retire(token, requestId);
   }
   function revoke(message:string,retire=false){
-    const old=grant;++generation;grant=undefined;controller.abort();controller=new AbortController();
+    const old = grant;
+    ++generation;
+    grant = undefined;
+    connecting = false;
+    controller.abort();
+    controller = new AbortController();
     // Retiring the owning document revokes its grant in the same action.
     if (retire && documentToken) retireDocument();
     else if (old) void post('revoke', { epoch: old.epoch }, old.token, undefined, true).catch(() => {});
@@ -111,6 +119,7 @@ export function installPageBridge(session:ReviewSession,tools:ReturnType<typeof 
     }}catch{if(epoch===generation)revoke(t(msg('pageBridge.lost','通道已断开；已派发写入的结果可能未知，不会自动重放')));}
   }
   async function refresh(){
+    if (stopped || signal.aborted) return null;
     if(existing&&!requestId){reviewedReady=false;render();return null;}
     const seq=++refreshSequence,owner=generation;
     try{const r=await fetch(BRIDGE_PATH+'/descriptor',{cache:'no-store',headers:existing?{authorization:'Bearer '+documentToken,'x-voidplayer-bridge-request':requestId}:{},signal:AbortSignal.timeout(3000)});if(!r.ok)throw Error('host-unavailable');const d=await r.json();if(seq!==refreshSequence||owner!==generation||signal.aborted)return null;reviewedRevision=d.clientRevision;reviewedReady=d.ready;descriptor=d.clientClaim??t(msg('pageBridge.noClient','MCP 客户端尚未初始化'));render();return d;}
@@ -126,26 +135,56 @@ export function installPageBridge(session:ReviewSession,tools:ReturnType<typeof 
     $('help').setAttribute('aria-expanded', String(!$('guide').hidden));
   };
   codeInput.oninput = render;
-  if(existing)$('pair').onclick=async event=>{
-    if(!event.isTrusted||!navigator.userActivation.isActive||grant||connecting||inFlight||stopped||requestId)return;
-    connecting=true;render();const code=$<HTMLInputElement>('code').value;$<HTMLInputElement>('code').value='';
-    try{
-      const document=await post('existing/document',{},'');
-      if(signal.aborted||stopped)return;
-      const paired=await post('existing/pair',{code},document.documentToken);
-      documentToken=document.documentToken;requestId=paired.id;expiresAt=paired.expiresAt;
-      if(signal.aborted||stopped){retireDocument();return;}
-      $('pair').toggleAttribute('disabled',true);$('code').toggleAttribute('disabled',true);
-      await refresh();note(t(msg('pageBridge.pairReviewTarget','请核对此页面：{page}；配对信息已单次消费，临时授权最晚于 {expiry} 到期'),{page:`${location.origin}${location.pathname} · ${pageId}`,expiry:new Date(expiresAt).toLocaleTimeString()}));
-    }catch{note(t(msg('pageBridge.pairUnavailable','配对不可用：信息不符、已到期、已消费或客户端尚未就绪，请发起新请求，页面数据尚未分享')));}
-    finally{connecting=false;render();}
+  function clearPairing() {
+    ++refreshSequence;
+    requestId = '';
+    expiresAt = 0;
+    reviewedReady = false;
+    reviewedRevision = undefined;
+    descriptor = undefined;
+    connecting = pairingOpen = false;
+    codeInput.value = '';
+    codeInput.toggleAttribute('disabled', false);
+    for (const id of ['read', 'view', 'annotate']) $<HTMLInputElement>(id).checked = false;
+  }
+  if (existing) $('pair').onclick = async event => {
+    if (!event.isTrusted || !navigator.userActivation.isActive || grant || connecting || inFlight || stopped || requestId) return;
+    connecting = true;
+    const current = ++generation, code = codeInput.value;
+    codeInput.value = '';
+    render();
+    try {
+      const issued = await post('existing/document', {}, '', AbortSignal.timeout(4000));
+      if (current !== generation || stopped || signal.aborted) {
+        retire(issued.documentToken, '');
+        return;
+      }
+      // Track ownership before pairing. Retirement also covers a lost pair
+      // response, when the service knows the request ID but the page does not.
+      documentToken = issued.documentToken;
+      const paired = await post('existing/pair', { code }, documentToken, AbortSignal.timeout(4000));
+      if (current !== generation || stopped || signal.aborted) return;
+      requestId = paired.id;
+      expiresAt = paired.expiresAt;
+      codeInput.toggleAttribute('disabled', true);
+      await refresh();
+      if (current !== generation || stopped || signal.aborted) return;
+      note(t(msg('pageBridge.pairReviewTarget','请核对此页面：{page}；配对信息已单次消费，临时授权最晚于 {expiry} 到期'),
+        { page: location.origin + location.pathname + ' · ' + pageId, expiry: new Date(expiresAt).toLocaleTimeString() }));
+    } catch {
+      if (current === generation && !stopped) {
+        retireDocument();
+        note(t(msg('pageBridge.pairUnavailable','配对不可用：信息不符、已到期、已消费或客户端尚未就绪，请发起新请求，页面数据尚未分享')));
+      }
+    } finally {
+      if (current === generation) { connecting = false; render(); }
+    }
   };
   if(existing)$('reset').onclick=event=>{
     if(!event.isTrusted||!navigator.userActivation.isActive||inFlight||connecting||signal.aborted||closed)return;
     revoke(t(msg('pageBridge.pairCleared','已清除配对，请输入新的一次性信息，并重新选择权限')),true);
-    ++refreshSequence;requestId='';documentToken='';expiresAt=0;reviewedReady=false;descriptor=undefined;stopped=false;
-    $('pair').toggleAttribute('disabled',false);$('code').toggleAttribute('disabled',false);
-    for(const id of ['read','view','annotate'])$<HTMLInputElement>(id).checked=false;
+    clearPairing();
+    stopped = false;
     pairingOpen = true; render(); codeInput.focus();
   };
   settings.addEventListener('settings-pane-change',event=>{
@@ -157,16 +196,23 @@ export function installPageBridge(session:ReviewSession,tools:ReturnType<typeof 
   $('connect').onclick=async event=>{
     if(!event.isTrusted||!navigator.userActivation.isActive||grant||inFlight||connecting||stopped)return;
     connecting=true;render();
-    const current=++generation,original=binding(),clientClaim=descriptor;
+    const current=++generation,original=binding(),clientClaim=descriptor,request=requestId;
     try{
       if(!reviewedReady)throw Error('client-not-ready');
       const scopes:PageScope[]=[];if($<HTMLInputElement>('read').checked)scopes.push('read');if($<HTMLInputElement>('view').checked)scopes.push('view');if($<HTMLInputElement>('annotate').checked)scopes.push('annotate');
       const accepted=await post('connect',{context:pageId,workspace:workspace(),scopes,clientRevision:reviewedRevision},documentToken,AbortSignal.timeout(4000));
-      if(current!==generation||original!==binding()||signal.aborted){void post('revoke',{epoch:accepted.epoch},accepted.token).catch(()=>{});return;}
+      if (current !== generation || original !== binding() || signal.aborted) {
+        void post('revoke', { epoch: accepted.epoch }, accepted.token, undefined, true, request).catch(() => {});
+        return;
+      }
       grant={token:accepted.token,epoch:accepted.epoch,scopes,binding:original,clientClaim};
       note(t(msg('pageBridge.connected','已连接此页面，关闭设置后授权仍有效，可在此撤销')));void poll(grant,current);
-    }catch{if(current===generation){await refresh();note(t(msg('pageBridge.connectFailed','未能确认连接，请检查客户端及目标页面；不会自动重连或跟随其他标签')));}}
-    finally{connecting=false;render();}
+    } catch {
+      if (current !== generation) return;
+      await refresh();
+      if (current === generation) note(t(msg('pageBridge.connectFailed','未能确认连接，请检查客户端及目标页面；不会自动重连或跟随其他标签')));
+    }
+    finally { if (current === generation) { connecting = false; render(); } }
   };
   render();
   const expiry=setInterval(()=>{if(existing&&expiresAt&&Date.now()>=expiresAt){expiresAt=0;stopped=true;revoke(t(msg('pageBridge.pairExpired','临时授权已到期')),true);}},500);
@@ -180,6 +226,24 @@ export function installPageBridge(session:ReviewSession,tools:ReturnType<typeof 
     unsubscribe();
     revoke('', true);
   }
-  window.addEventListener('pagehide', closeDocument, { signal, once: true });
+  window.addEventListener('pagehide', event => {
+    if (!event.persisted || !existing) { closeDocument(); return; }
+    if (closed || suspended) return;
+    suspended = stopped = true;
+    revoke('', true);
+    clearPairing();
+    render();
+  }, { signal });
+  window.addEventListener('pageshow', event => {
+    if (!event.persisted || signal.aborted) return;
+    if (!existing) {
+      note(t(msg('pageBridge.resumeHost', '临时页面已从历史记录恢复，请刷新页面后重新确认授权')));
+      return;
+    }
+    if (closed || !suspended) return;
+    suspended = stopped = false;
+    note(t(msg('pageBridge.resumePair', '页面已从历史记录恢复，请重新配对并确认权限')));
+    render();
+  }, { signal });
   signal.addEventListener('abort', closeDocument, { once: true });
 }

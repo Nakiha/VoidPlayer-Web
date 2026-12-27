@@ -1513,6 +1513,8 @@ export default {
   "pageBridge.pasteCode": () => "Paste the pairing code from your client",
   "pageBridge.purpose": () => "Let an AI assistant on your computer read video annotations and jump to the frame you want to review.",
   "pageBridge.read": () => "Read this page session, existing annotations and ROIs (no media or log bytes)",
+  "pageBridge.resumeHost": () => "This temporary page was restored from history. Reload the page and confirm access again.",
+  "pageBridge.resumePair": () => "Page restored from history. Pair again and confirm permissions.",
   "pageBridge.revoke": () => "Revoke connection",
   "pageBridge.revoked": () => "Revoked. Started operations may still complete. Reconnection requires explicit consent again.",
   "pageBridge.scopes": () => "Permissions",

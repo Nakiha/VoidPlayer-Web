@@ -1,3 +1,5 @@
+import { deferred } from '../helpers/deferred.ts';
+import { installPageBridge } from '../../src/agent/page-bridge.ts';
 import {createMediaServer} from '../../server/app.ts';
 import {MediaLibraryIndex} from '../../server/library.ts';
 import test from 'node:test';
@@ -103,3 +105,119 @@ test('a dead CLI lease retires pending requests and all process capabilities',()
   try{await new Promise(resolve=>setTimeout(resolve,600));}finally{Date.now=clock;}
   assert.equal((await post(origin,P+'/status',{}, {'x-voidplayer-bridge-request':entry.id,authorization:'Bearer '+entry.secret})).status,403);
 }));
+
+test('a document can retire before pairing or while its accepted response is in transit', () => fixture(async origin => {
+  const headers = { origin, 'sec-fetch-site': 'same-origin', 'x-voidplayer-bridge': '1' };
+  const retire = '/api/page-bridge/retire';
+  async function issue() {
+    const response = await post(origin, P + '/document', {}, headers);
+    assert.equal(response.status, 200);
+    return { ...headers, authorization: 'Bearer ' + (await response.json()).documentToken };
+  }
+  for (let i = 0; i < 9; i++) {
+    const document = await issue();
+    if (!i) {
+      assert.equal((await post(origin, retire, {}, { ...document, origin: 'https://other.invalid' })).status, 403);
+      assert.equal((await post(origin, retire, {}, { ...document, 'x-voidplayer-bridge': '0' })).status, 403);
+      assert.equal((await post(origin, retire, {}, { ...document, 'x-voidplayer-bridge-request': 'wrong' })).status, 403);
+    }
+    assert.equal((await post(origin, retire, {}, document)).status, 200);
+    assert.equal((await post(origin, retire, {}, document)).status, 403);
+  }
+  const e = await (await post(origin, P + '/request', {})).json();
+  const cli = { 'x-voidplayer-bridge-request': e.id, authorization: 'Bearer ' + e.secret };
+  await post(origin, P + '/sync', { client: { name: 'test', version: '1' }, revision: 1, ready: true }, cli);
+  const document = await issue();
+  assert.equal((await post(origin, P + '/pair', { code: e.pairingCode }, document)).status, 200);
+  assert.equal((await post(origin, retire, {}, document)).status, 200, 'the request ID may not have reached the page yet');
+  const retired = { ...document, 'x-voidplayer-bridge-request': e.id };
+  assert.equal((await fetch(origin + '/api/page-bridge/descriptor', { headers: retired })).status, 403);
+  assert.equal((await post(origin, '/api/page-bridge/connect', {
+    context: 'page', workspace: 'A', clientRevision: 1, scopes: ['read'],
+  }, retired)).status, 403);
+  assert.equal((await post(origin, P + '/status', {}, cli)).status, 200, 'retirement preserves the CLI receipt channel');
+}));
+
+test('a restored page discards late credentials, clears scopes and permits only a new explicit pairing', async t => {
+  const life = new AbortController(), window = new EventTarget(), settings = new EventTarget();
+  Object.assign(window, { top: window });
+  const control = () => ({
+    checked: false, disabled: false, hidden: false, value: '', textContent: '', dataset: { connected: '' }, focus() {}, setAttribute() {},
+    onclick: undefined as undefined | ((event: { isTrusted: boolean }) => Promise<void>),
+    toggleAttribute(key: string, state: boolean) { if (key === 'disabled') this.disabled = state; },
+  });
+  const elements = new Map<string, ReturnType<typeof control>>();
+  function node(id: string) {
+    if (!elements.has(id)) elements.set(id, control());
+    return elements.get(id)!;
+  }
+  const pane = Object.assign(control(), { querySelector: (id: string) => node(id.replace('#page-bridge-', '')) });
+  const document = {
+    querySelector: (id: string) => id === '#settings' ? settings : null,
+    getElementById: (id: string) => id === 'page-bridge-settings' ? pane : node(id),
+  };
+  const pending = deferred<Response>(), paired = deferred<Response>();
+  const calls: { route: string; token: string }[] = [];
+  let issued = 0, pairs = 0, subscribed = 0;
+  const fetch = async (url: string, options: RequestInit) => {
+    const route = url.split('/').at(-1)!;
+    calls.push({ route, token: new Headers(options.headers).get('authorization') ?? '' });
+    if (route === 'document') return ++issued === 1 ? pending.promise : Response.json({ documentToken: 'd' + issued });
+    if (route === 'pair') return ++pairs === 1 ? paired.promise : Response.json({ id: 'next', expiresAt: Date.now() + 60_000 });
+    if (route === 'descriptor') return Response.json({ ready: true, clientRevision: 1, clientClaim: { name: 'current' } });
+    if (route === 'retire') return Response.json({ retired: true });
+    throw Error('Unexpected page request');
+  };
+  for (const [key, value] of Object.entries({ window, document, fetch, location: new URL('http://localhost/'),
+    navigator: { userActivation: { isActive: true } } })) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+    t.after(() => {
+      life.abort();
+      if (previous) Object.defineProperty(globalThis, key, previous); else Reflect.deleteProperty(globalThis, key);
+    });
+  }
+  const session = {
+    getViewState: () => ({ tracks: [] }),
+    subscribe() { subscribed++; return () => { subscribed--; }; },
+  };
+  installPageBridge(session as unknown as Parameters<typeof installPageBridge>[0], [], life.signal);
+  const pair = (trusted = true) => {
+    node('code').value = 'one-time';
+    return node('pair').onclick!({ isTrusted: trusted });
+  };
+  const restore = () => {
+    for (const name of ['pagehide', 'pageshow']) window.dispatchEvent(Object.assign(new Event(name), { persisted: true }));
+  };
+  await pair(false);
+  assert.equal(calls.length, 0);
+  const early = pair();
+  restore();
+  pending.resolve(Response.json({ documentToken: 'd1' }));
+  await early;
+  assert.deepEqual(calls.filter(c => c.route === 'retire').map(c => c.token), ['Bearer d1']);
+  assert.equal(pairs, 0);
+  assert.equal(subscribed, 1);
+  const late = pair();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(pairs, 1);
+  restore();
+  await pair();
+  node('read').checked = true;
+  paired.resolve(Response.json({ id: 'old', expiresAt: Date.now() + 60_000 }));
+  await late;
+  assert.equal(node('client').textContent, 'current');
+  assert.deepEqual(calls.filter(c => c.route === 'descriptor').map(c => c.token), ['Bearer d3']);
+  restore();
+  assert.equal(node('read').checked, false);
+  assert.equal(node('code').value, '');
+  assert.equal(node('start').hidden, false);
+  assert.equal(node('connect').disabled, true);
+  assert.equal(pane.dataset.connected, 'false');
+  assert.equal(calls.some(c => c.route === 'connect'), false);
+  assert.deepEqual(calls.filter(c => c.route === 'retire').map(c => c.token), ['Bearer d1', 'Bearer d2', 'Bearer d3']);
+  life.abort(); restore();
+  await pair();
+  assert.equal(issued, 3);
+  assert.equal(subscribed, 0);
+});

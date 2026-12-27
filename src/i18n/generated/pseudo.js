@@ -1513,6 +1513,8 @@ export default {
   "pageBridge.pasteCode": () => "［P~a~s~t~e~ t~h~e~ p~a~i~r~i~n~g~ c~o~d~e~ f~r~o~m~ y~o~u~r~ c~l~i~e~n~t~ ········］",
   "pageBridge.purpose": () => "［L~e~t~ a~n~ A~I~ a~s~s~i~s~t~a~n~t~ o~n~ y~o~u~r~ c~o~m~p~u~t~e~r~ r~e~a~d~ v~i~d~e~o~ a~n~n~o~t~a~t~i~o~n~s~ a~n~d~ j~u~m~p~ t~o~ t~h~e~ f~r~a~m~e~ y~o~u~ w~a~n~t~ t~o~ r~e~v~i~e~w~. ········］",
   "pageBridge.read": () => "［R~e~a~d~ t~h~i~s~ p~a~g~e~ s~e~s~s~i~o~n~, e~x~i~s~t~i~n~g~ a~n~n~o~t~a~t~i~o~n~s~ a~n~d~ R~O~I~s~ (n~o~ m~e~d~i~a~ o~r~ l~o~g~ b~y~t~e~s~) ········］",
+  "pageBridge.resumeHost": () => "［T~h~i~s~ t~e~m~p~o~r~a~r~y~ p~a~g~e~ w~a~s~ r~e~s~t~o~r~e~d~ f~r~o~m~ h~i~s~t~o~r~y~. R~e~l~o~a~d~ t~h~e~ p~a~g~e~ a~n~d~ c~o~n~f~i~r~m~ a~c~c~e~s~s~ a~g~a~i~n~. ········］",
+  "pageBridge.resumePair": () => "［P~a~g~e~ r~e~s~t~o~r~e~d~ f~r~o~m~ h~i~s~t~o~r~y~. P~a~i~r~ a~g~a~i~n~ a~n~d~ c~o~n~f~i~r~m~ p~e~r~m~i~s~s~i~o~n~s~. ········］",
   "pageBridge.revoke": () => "［R~e~v~o~k~e~ c~o~n~n~e~c~t~i~o~n~ ········］",
   "pageBridge.revoked": () => "［R~e~v~o~k~e~d~. S~t~a~r~t~e~d~ o~p~e~r~a~t~i~o~n~s~ m~a~y~ s~t~i~l~l~ c~o~m~p~l~e~t~e~. R~e~c~o~n~n~e~c~t~i~o~n~ r~e~q~u~i~r~e~s~ e~x~p~l~i~c~i~t~ c~o~n~s~e~n~t~ a~g~a~i~n~. ········］",
   "pageBridge.scopes": () => "［P~e~r~m~i~s~s~i~o~n~s~ ········］",
