@@ -22,92 +22,137 @@ function showCount(node: HTMLElement, count: number | undefined) {
 /** Visible detail rows across list, columns and recents share a batch. The
  * count slot itself disappears in compact mode, including on loaded rows. */
 export function installLibraryAnnotationCounts(lists: HTMLElement[], signal: AbortSignal) {
+  if (signal.aborted) return;
+  const interval = 10_000, maximum = 60_000;
   const visible = new Set<HTMLElement>();
-  const recent = new Map<string, { count: number; at: number }>();
+  const recent = new Map<string, { count: number; due: number; interval: number }>();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let running = false, pending = false, revision = 0;
-  function schedule(delay = 50) {
+  let scheduledAt = Infinity, blockedUntil = 0, retry = interval;
+  let active: AbortController | undefined;
+  const keys = () => new Set([...visible].map(node => node.dataset.annotationSource!));
+
+  function cancel() {
     clearTimeout(timer);
-    if (document.hidden || !visible.size || signal.aborted) return;
-    if (running) { pending = true; return; }
-    timer = setTimeout(refresh, delay);
+    scheduledAt = Infinity;
+    active?.abort();
+    active = undefined;
+  }
+  function schedule() {
+    if (document.hidden || !visible.size || signal.aborted) { cancel(); return; }
+    if (active) return;
+    let due = Infinity;
+    for (const key of keys()) due = Math.min(due, recent.get(key)?.due ?? 0);
+    const now = performance.now();
+    // Keep the first deadline during continuous scrolling. Batch new rows for 50 ms.
+    const at = Math.max(blockedUntil, due <= now ? now + 50 : due);
+    if (scheduledAt <= at) return;
+    clearTimeout(timer);
+    scheduledAt = at;
+    timer = setTimeout(refresh, Math.ceil(at - now));
+  }
+  function trim() {
+    if (recent.size <= 256) return;
+    const live = keys();
+    for (const key of recent.keys()) {
+      if (!live.has(key)) recent.delete(key);
+      if (recent.size <= 256) break;
+    }
   }
   async function refresh() {
-    if (document.hidden || !visible.size || signal.aborted) return;
-    running = true;
-    pending = false;
-    const current = revision;
-    const sources = [...new Set([...visible].map(row => row.dataset.annotationSource!))].sort();
+    scheduledAt = Infinity;
+    if (document.hidden || !visible.size || signal.aborted || active) return;
+    const now = performance.now();
+    const sources = [...keys()].filter(key => (recent.get(key)?.due ?? 0) <= now).sort();
+    const request = active = new AbortController();
     try {
       for (let i = 0; i < sources.length; i += ANNOTATION_COUNT_LIMIT) {
-        if (signal.aborted || document.hidden || current !== revision || !visible.size) break;
-        const batch = sources.slice(i, i + ANNOTATION_COUNT_LIMIT);
+        const live = keys();
+        const batch = sources.slice(i, i + ANNOTATION_COUNT_LIMIT).filter(key => live.has(key));
+        if (!batch.length) continue;
         const params = new URLSearchParams();
         for (const key of batch) params.append('source', key);
-        let counts: Record<string, number> = {};
-        try {
-          const response = await fetch('/api/annotations/counts?' + params, {
-            cache: 'no-cache', signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
-          });
-          if (response.ok) counts = (await response.json()).counts ?? {};
-        } catch { /* A missing or unavailable annotation service is not a zero count. */ }
-        if (signal.aborted || current !== revision) break;
+        const response = await fetch('/api/annotations/counts?' + params, {
+          cache: 'no-cache', signal: AbortSignal.any([request.signal, AbortSignal.timeout(5000)]),
+        });
+        if (!response.ok) throw new Error('Annotation counts HTTP ' + response.status);
+        const { counts } = await response.json() as { counts: Record<string, number> };
+        if (request.signal.aborted) return;
+        if (!counts || batch.some(key => !Number.isSafeInteger(counts[key]) || counts[key] < 0)) throw new Error('Invalid annotation counts');
+        for (const key of batch) {
+          const previous = recent.get(key), count = counts[key];
+          const delay = previous?.count === count && previous.due ? Math.min(maximum, previous.interval * 2) : interval;
+          recent.delete(key);
+          recent.set(key, { count, due: performance.now() + delay, interval: delay });
+        }
         const requested = new Set(batch);
         for (const row of visible) {
           const key = row.dataset.annotationSource!;
-          if (!requested.has(key)) continue;
-          const count = counts[key];
-          recent.delete(key);
-          if (Number.isSafeInteger(count) && count >= 0) {
-            recent.set(key, { count, at: performance.now() });
-            if (recent.size > 256) recent.delete(recent.keys().next().value!);
-            showCount(row, count);
-          } else showCount(row, undefined);
+          if (requested.has(key)) showCount(row, counts[key]);
         }
+        trim();
       }
+      retry = interval;
+      blockedUntil = 0;
+    } catch {
+      if (request.signal.aborted) return;
+      // A transient failure never turns a known count into zero or a blank.
+      retry = Math.min(maximum, retry * 2);
+      blockedUntil = performance.now() + retry;
     } finally {
-      running = false;
-      schedule(pending ? 50 : 10000);
+      if (active === request) { active = undefined; schedule(); }
     }
   }
   const observer = new IntersectionObserver(entries => {
+    if (signal.aborted) return;
     for (const entry of entries) {
       const node = entry.target as HTMLElement;
       if (entry.isIntersecting && node.isConnected) {
         visible.add(node);
-        const cached = recent.get(node.dataset.annotationSource!);
-        if (cached && performance.now() - cached.at < 10000) showCount(node, cached.count);
+        showCount(node, recent.get(node.dataset.annotationSource!)?.count);
+      } else {
+        visible.delete(node);
+        showCount(node, undefined);
       }
-      else { visible.delete(node); showCount(node, undefined); }
     }
+    trim();
     schedule();
   });
   const selector = '[data-annotation-source]';
+  function observeTree(node: Node, added: boolean) {
+    if (!(node instanceof HTMLElement)) return;
+    const visit = (item: HTMLElement) => {
+      if (added) observer.observe(item);
+      else { observer.unobserve(item); visible.delete(item); }
+    };
+    if (node.matches(selector)) visit(node);
+    node.querySelectorAll<HTMLElement>(selector).forEach(visit);
+  }
   const changes = new MutationObserver(records => {
     for (const record of records) {
-      for (const node of record.removedNodes) if (node instanceof HTMLElement) {
-        for (const item of node.querySelectorAll<HTMLElement>(selector)) {
-          observer.unobserve(item);
-          visible.delete(item);
-        }
-      }
-      for (const node of record.addedNodes) if (node instanceof HTMLElement) {
-        for (const item of node.querySelectorAll(selector)) observer.observe(item);
-      }
+      for (const node of record.removedNodes) observeTree(node, false);
+      for (const node of record.addedNodes) observeTree(node, true);
     }
-    if (!visible.size) clearTimeout(timer);
+    if (!visible.size) cancel();
   });
   for (const list of lists) {
     changes.observe(list, { childList: true, subtree: true });
-    for (const item of list.querySelectorAll(selector)) observer.observe(item);
+    list.querySelectorAll<HTMLElement>(selector).forEach(item => observer.observe(item));
   }
-  window.addEventListener('voidplayer:annotation-committed', () => { revision++; recent.clear(); schedule(); }, { signal });
-  document.addEventListener('visibilitychange', () => schedule(), { signal });
+  function invalidate(source?: string) {
+    for (const [key, cached] of recent) if (!source || source === key) cached.due = 0;
+    if (source && !keys().has(source)) return;
+    cancel();
+    blockedUntil = 0;
+    retry = interval;
+    schedule();
+  }
+  window.addEventListener('voidplayer:annotation-committed', event => invalidate((event as CustomEvent<string>).detail), { signal });
+  document.addEventListener('visibilitychange', () => document.hidden ? cancel() : invalidate(), { signal });
   onLanguageChange(() => {
     for (const row of visible) if (row.dataset.count) showCount(row, Number(row.dataset.count));
   }, signal);
   signal.addEventListener('abort', () => {
-    clearTimeout(timer);
+    cancel();
     observer.disconnect();
     changes.disconnect();
     visible.clear();

@@ -4,6 +4,7 @@ import { registerHooks } from 'node:module';
 import { setImmediate } from 'node:timers/promises';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { installLibraryAnnotationCounts } from '../../src/ui/library-annotation-counts.ts';
 import type { ReviewSession } from '../../src/session.ts';
 import type { AnnotationDocument } from '../../shared/review/annotation-record.ts';
 
@@ -83,4 +84,133 @@ test('shared annotation polling backs off, caps idle delay, and wakes for edits,
   count = reads().length; await advance(3000); assert.equal(reads().length, count + 2, 'identity changes resume fast polling');
   controller.dispose(); count = requests.length; await advance(30000);
   assert.equal(requests.length, count, 'disposal stops polling');
+});
+
+function countList(t: import('node:test').TestContext) {
+  class Row {
+    dataset: Record<string, string> = {};
+    isConnected = true;
+    lastElementChild = { textContent: '' };
+    children: Row[] = [];
+    constructor(key?: string) { if (key) this.dataset.annotationSource = key; }
+    closest() { return null; }
+    matches() { return !!this.dataset.annotationSource; }
+    querySelectorAll() { return this.children; }
+  }
+  const list = new Row(), a = new Row('a'), b = new Row('b'), observed = new Set<Row>();
+  list.children.push(a, b);
+  type Entries = { target: Row; isIntersecting: boolean }[];
+  type Records = { addedNodes: Row[]; removedNodes: Row[] }[];
+  let intersect!: (entries: Entries) => void, mutate!: (records: Records) => void;
+  class IntersectionObserver {
+    constructor(callback: typeof intersect) { intersect = callback; }
+    observe(row: Row) { observed.add(row); }
+    unobserve(row: Row) { observed.delete(row); }
+    disconnect() { observed.clear(); }
+  }
+  class MutationObserver {
+    constructor(callback: typeof mutate) { mutate = callback; }
+    observe() {}
+    disconnect() {}
+  }
+  const window = new EventTarget(), document = Object.assign(new EventTarget(), { hidden: false });
+  const requests: { sources: string[]; signal: AbortSignal; finish: (response: Response) => void }[] = [];
+  const fetch = (url: string, init: { signal: AbortSignal }) => new Promise<Response>(finish => {
+    requests.push({ sources: new URL(url, 'http://localhost').searchParams.getAll('source'), signal: init.signal, finish });
+  });
+  const life = new AbortController();
+  for (const [key, value] of Object.entries({ window, document, HTMLElement: Row, fetch, IntersectionObserver, MutationObserver })) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+    t.after(() => {
+      life.abort();
+      if (previous) Object.defineProperty(globalThis, key, previous);
+      else Reflect.deleteProperty(globalThis, key);
+    });
+  }
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  installLibraryAnnotationCounts([list as unknown as HTMLElement], life.signal);
+  const tick = async (ms: number) => { now += ms; t.mock.timers.tick(ms); await setImmediate(); };
+  const show = (target: Row, isIntersecting = true) => intersect([{ target, isIntersecting }]);
+  const reply = async (counts: Record<string, number>, status = 200, index = requests.length - 1) => {
+    requests[index].finish(Response.json({ counts }, { status }));
+    await setImmediate();
+  };
+  return { window, document, a, b, requests, show, tick, reply, mutate, observed, Row, life };
+}
+
+test('detail rows share fresh counts across scrolls, observe a matching root and only fetch new versions', async t => {
+  const { a, b, show, tick, reply, requests, mutate, observed, Row } = countList(t);
+  show(a); show(b); await tick(50);
+  assert.deepEqual(requests[0].sources, ['a', 'b']);
+  await reply({ a: 4, b: 0 });
+  show(a, false); await tick(100);
+  show(a); await tick(100);
+  assert.equal(requests.length, 1);
+  assert.equal(a.dataset.count, '4');
+  const c = new Row('c'), another = new Row('a');
+  mutate([{ addedNodes: [c, another], removedNodes: [a] }]);
+  assert.ok(observed.has(c) && !observed.has(a));
+  show(c); show(another); await tick(50);
+  assert.equal(another.dataset.count, '4');
+  assert.deepEqual(requests[1].sources, ['c']);
+  await reply({ c: 3 });
+  assert.equal(c.dataset.count, '3');
+});
+
+test('detail counts slow down while idle, keep prior values on failure and recover', async t => {
+  const { a, show, tick, reply, requests } = countList(t);
+  show(a); await tick(50); await reply({ a: 0 });
+  await tick(10_000); await reply({ a: 0 });
+  await tick(10_000); assert.equal(requests.length, 2);
+  await tick(10_000); await reply({}, 503);
+  assert.equal(a.dataset.count, '0');
+  await tick(10_000); assert.equal(requests.length, 3);
+  await tick(10_000); assert.equal(requests.length, 4);
+  await reply({}, 503);
+  await tick(39_999); assert.equal(requests.length, 4);
+  await tick(1); assert.equal(requests.length, 5);
+  await reply({}, 503);
+  await tick(60_000); assert.equal(requests.length, 6);
+  await reply({ a: 2 });
+  assert.equal(a.dataset.count, '2');
+  await tick(10_000); assert.equal(requests.length, 7);
+});
+
+test('a local commit and hiding the page abort stale count reads even if fetch ignores cancellation', async t => {
+  const { window, document, a, show, tick, reply, requests, life } = countList(t);
+  show(a); await tick(50);
+  window.dispatchEvent(new Event('voidplayer:annotation-committed'));
+  assert.equal(requests[0].signal.aborted, true);
+  await tick(50); await reply({ a: 6 });
+  await reply({ a: 1 }, 200, 0);
+  assert.equal(a.dataset.count, '6');
+  await tick(10_000);
+  document.hidden = true; document.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(requests[2].signal.aborted, true);
+  await tick(120_000); assert.equal(requests.length, 3);
+  document.hidden = false; document.dispatchEvent(new Event('visibilitychange'));
+  await tick(50); assert.equal(requests.length, 4);
+  life.abort(); assert.equal(requests[3].signal.aborted, true);
+  await reply({ a: 10 });
+  assert.equal(a.dataset.count, '6');
+});
+
+test('a commit to one source only refreshes that version and large visible sets use bounded batches', async t => {
+  const { window, Row, show, tick, reply, requests } = countList(t);
+  const rows = Array.from({ length: 105 }, (_, i) => new Row('key' + i));
+  for (const row of rows) show(row);
+  await tick(50);
+  assert.equal(requests[0].sources.length, 100);
+  await reply(Object.fromEntries(requests[0].sources.map(key => [key, 1])));
+  assert.equal(requests[1].sources.length, 5);
+  await reply(Object.fromEntries(requests[1].sources.map(key => [key, 1])));
+  window.dispatchEvent(new CustomEvent('voidplayer:annotation-committed', { detail: 'key2' }));
+  await tick(50);
+  assert.deepEqual(requests[2].sources, ['key2']);
+  await reply({ key2: 7 });
+  assert.equal(rows[2].dataset.count, '7');
+  assert.equal(rows[3].dataset.count, '1');
 });
