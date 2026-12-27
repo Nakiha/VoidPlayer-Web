@@ -1,11 +1,18 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, open, readdir, rename, stat, unlink, utimes, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, rename, unlink, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { FileAccess, retryBusyFile } from '../../file-access.ts';
 import { AnalysisFailure } from '../../../shared/analysis/bitstream/failure.ts';
 import { PRODUCT_LIMIT } from '../../../shared/analysis/bitstream/products.ts';
 
 const cachedName = /^[a-f0-9]{64}\.json(?:\.manifest|\.page|\.product|\.quality)?$/;
+const temporaryId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+function scratchFile(name: string) {
+  if (!name.endsWith('.tmp')) return false;
+  const stem = name.slice(0, -4), dot = stem.lastIndexOf('.');
+  return temporaryId.test(stem) || cachedName.test(stem) ||
+    (dot > 0 && temporaryId.test(stem.slice(dot + 1)) && cachedName.test(stem.slice(0, dot)));
+}
 const missing = (error: unknown) => (error as NodeJS.ErrnoException)?.code === 'ENOENT';
 type Entry = { bytes: number; touched: number };
 
@@ -66,13 +73,19 @@ export class AnalysisCacheFiles {
   private async load() {
     if (this.indexed) return;
     await mkdir(this.directory, { recursive: true });
-    const names = (await readdir(this.directory)).filter(name => cachedName.test(name));
+    const names = (await readdir(this.directory)).filter(name => cachedName.test(name) || scratchFile(name));
+    const stale = Date.now() - 24 * 60 * 60 * 1000;
     const files: [string, Entry][] = [];
     for (let i = 0; i < names.length; i += 16) {
       await Promise.all(names.slice(i, i + 16).map(async name => {
         const file = path.join(this.directory, name);
         try {
-          const info = await stat(file);
+          const info = await lstat(file);
+          if (!info.isFile()) return;
+          if (name.endsWith('.tmp')) {
+            if (info.mtimeMs < stale && !this.protectedFiles().has(file)) await unlink(file).catch(() => {});
+            return;
+          }
           files.push([file, { bytes: info.size, touched: info.mtimeMs }]);
         } catch (error) { if (!missing(error)) throw error; }
       }));

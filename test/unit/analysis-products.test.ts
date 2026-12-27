@@ -202,6 +202,28 @@ test('bounded response rejects lying content length without allocating beyond th
   await assert.rejects(readBoundedResponse(response),/Oversized/);
   await assert.rejects(readBoundedResponse(new Response('x',{headers:{'content-length':String(PRODUCT_LIMIT.frame+1)}})),/budget/);
 });
+test('analysis startup removes only stale owned scratch files', async t => {
+  const { AnalysisStore } = await import('../../server/analysis/bitstream/store.ts');
+  const fs = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os'), { join } = await import('node:path');
+  const { randomUUID } = await import('node:crypto');
+  const folder = await fs.mkdtemp(join(tmpdir(), 'vp-cache-interrupted-'));
+  t.after(() => fs.rm(folder, { recursive: true, force: true }));
+  const id = 'a'.repeat(64), owned = randomUUID() + '.tmp', active = randomUUID() + '.tmp';
+  const fresh = randomUUID() + '.tmp', directory = randomUUID() + '.tmp';
+  const stale = [owned, id + '.json.page.tmp', id + '.json.product.tmp', id + '.json.quality.' + randomUUID() + '.tmp'];
+  for (const name of [...stale, active, fresh, 'unrelated.tmp']) {
+    const file = join(folder, name);
+    await fs.writeFile(file, 'incomplete');
+    if (name !== fresh) await fs.utimes(file, 1, 1);
+  }
+  await fs.mkdir(join(folder, directory));
+  await fs.utimes(join(folder, directory), 1, 1);
+  const store = new AnalysisStore(folder, undefined, () => new Set([join(folder, active)]));
+  await store.putQualityReport(id, { ok: true });
+  assert.deepEqual((await fs.readdir(folder)).sort(), [active, fresh, directory, 'unrelated.tmp', id + '.json.quality'].sort());
+});
+
 test('cache quota scans once, and transient read/write failures cannot discard prior commits', async t => {
   const { AnalysisStore } = await import('../../server/analysis/bitstream/store.ts');
   const { default: fs } = await import('node:fs/promises');
