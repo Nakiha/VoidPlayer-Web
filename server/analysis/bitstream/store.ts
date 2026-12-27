@@ -1,9 +1,11 @@
-import {parseBudgetedJson,admitJson} from '../../../shared/analysis/bitstream/json-budget.ts';
+import { admitJson } from '../../../shared/analysis/bitstream/json-budget.ts';
 import { encodeProduct, decodeProduct, metadataBudgetBytes, productKey, isProduct, validateProduct, PRODUCT_LIMIT } from '../../../shared/analysis/bitstream/products.ts';
 import type { AnalysisOutput, AnalysisSummary } from '../../../shared/analysis/bitstream/products.ts';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { AnalysisCacheFiles } from './cache-files.ts';
+import { appendPage, installPage, readPage, rememberPage } from './cache-page.ts';
+import type { PageHead } from './cache-page.ts';
 import { BUDGET, validateResult } from '../../../shared/analysis/bitstream/contract.ts';
 import type { AnalysisGop, AnalysisResult } from '../../../shared/analysis/bitstream/contract.ts';
 import { AnalysisFailure } from '../../../shared/analysis/bitstream/failure.ts';
@@ -24,9 +26,7 @@ function pageKey(member: AnalysisSummary) {
 }
 
 function decodePage(id: string, bytes: Uint8Array): AnalysisSummary[] {
-  const envelope = parseBudgetedJson(text(bytes)) as { payload: string; checksum: string };
-  if (typeof envelope?.payload !== 'string' || digest(envelope.payload) !== envelope.checksum) throw Error('Summary page checksum');
-  const page = parseBudgetedJson(envelope.payload, 'page') as { pageSchema: number; page: number; members: AnalysisSummary[] };
+  const page = readPage(bytes, 'summary') as { pageSchema: number; page: number; members: AnalysisSummary[] };
   if (page.pageSchema !== 1 || !Number.isSafeInteger(page.page)) throw Error('Unknown summary page version');
   const members = page.members;
   if (!Array.isArray(members) || !members.length || members.length > PRODUCT_LIMIT.pageItems) throw Error('Summary page members');
@@ -40,8 +40,6 @@ function decodePage(id: string, bytes: Uint8Array): AnalysisSummary[] {
   return members;
 }
 
-// Keep only private strings from the last few page commits. Reuse requires a
-// byte-for-byte match with the current file, including its envelope checksum.
 function encodeMember(member: AnalysisSummary) {
   const json = JSON.stringify(member);
   return {
@@ -49,7 +47,9 @@ function encodeMember(member: AnalysisSummary) {
     budget: Math.max(metadataBudgetBytes(member) + 1, Buffer.byteLength(json) + 1), json,
   };
 }
-type EncodedPage = { bytes: Buffer; members: ReturnType<typeof encodeMember>[] };
+type SummaryHead = { head: PageHead; aus: Set<number>; budget: number; nodes: number };
+type StreamHead = { head: PageHead; payload: string };
+const STREAM_PAGE_LIMIT = 65536;
 
 const QUALITY_REPORT_MAX_BYTES = 16 * 1024 * 1024;
 /** Each picture is one independently committed chunk. No incomplete chunk is visible. */
@@ -59,7 +59,8 @@ export class AnalysisStore {
   readonly quota: number;
   private writes: Promise<unknown> = Promise.resolve();
   private files: AnalysisCacheFiles;
-  private pages = new Map<string, EncodedPage>();
+  private pages = new Map<string, SummaryHead>();
+  private streams = new Map<string, StreamHead>();
   private write<T>(action: () => Promise<T>): Promise<T> {
     const result = this.writes.then(action); this.writes = result.catch(() => {}); return result;
   }
@@ -134,34 +135,36 @@ export class AnalysisStore {
         return;
       }
       if (pageKey(value) !== id) throw Error('Summary page key mismatch');
-      // A transient IO failure must fail the merge, never replace the page by
-      // just its newest member. Only missing or proven-invalid data starts empty.
-      const previous = await this.files.read(target, PRODUCT_LIMIT.page);
-      let members: EncodedPage['members'] = [];
-      if (previous) {
-        const cached = this.pages.get(id);
-        if (cached?.bytes.equals(previous)) members = cached.members.slice();
-        else {
-          try { members = decodePage(id, previous).map(encodeMember); }
-          catch { members = []; }
+      const member = encodeMember(value), cached = this.pages.get(id);
+      if (cached && !cached.aus.has(member.au) && (cached.budget + member.budget) * 2 + 256 <= PRODUCT_LIMIT.page) {
+        const nodes = admitJson(member.json, 'page', cached.nodes);
+        const head = await appendPage(this.files, target, cached.head, member.json, PRODUCT_LIMIT.page, protectedFiles);
+        if (head) {
+          cached.aus.add(member.au);
+          rememberPage(this.pages, id, { head, aus: cached.aus, budget: cached.budget + member.budget, nodes });
+          return;
         }
       }
-      const member = encodeMember(value);
+      // Replacements, evictions and externally changed pages start a new
+      // compact snapshot. IO errors cannot be mistaken for an absent page.
+      const previous = await this.files.read(target, PRODUCT_LIMIT.page);
+      let members: ReturnType<typeof encodeMember>[] = [];
+      if (previous) {
+        try { members = decodePage(id, previous).map(encodeMember); }
+        catch { members = []; }
+      }
       const old = members.findIndex(v => v.au === member.au);
       if (old >= 0) {
         if (members[old].identity !== member.identity) throw Error('Summary member replacement identity mismatch');
         members[old] = member;
       } else members.push(member);
-      if (members.length > PRODUCT_LIMIT.pageItems || members.reduce((sum, item) => sum + item.budget, 2) * 2 + 256 > PRODUCT_LIMIT.page)
+      const budget = members.reduce((sum, item) => sum + item.budget, 2);
+      if (members.length > PRODUCT_LIMIT.pageItems || budget * 2 + 256 > PRODUCT_LIMIT.page)
         throw new AnalysisFailure('resource-limit', 'Summary page allocation budget exceeded');
       const payload = '{"pageSchema":1,"page":' + pageOf(member.au) + ',"members":[' + members.map(v => v.json).join(',') + ']}';
-      admitJson(payload, 'page');
-      const bytes = Buffer.from(JSON.stringify({ payload, checksum: digest(payload) }));
-      if (bytes.length > PRODUCT_LIMIT.page) throw new AnalysisFailure('resource-limit', 'Summary page budget exceeded');
-      await this.files.replace(target, bytes, protectedFiles);
-      this.pages.delete(id);
-      if (this.pages.size >= 4) this.pages.delete(this.pages.keys().next().value!);
-      this.pages.set(id, { bytes, members });
+      const nodes = admitJson(payload, 'page');
+      const head = await installPage(this.files, target, payload, PRODUCT_LIMIT.page, protectedFiles);
+      rememberPage(this.pages, id, head && { head, aus: new Set(members.map(v => v.au)), budget, nodes });
     });
   }
   async manifest(id: string): Promise<string[] | null> {
@@ -193,9 +196,9 @@ export class AnalysisStore {
   }
   async streamPage(id: string, page: number): Promise<StreamChunkRef[]> {
     const file = this.streamPageFile(id, page);
-    const bytes = await this.files.read(file, 65536);
+    const bytes = await this.files.read(file, STREAM_PAGE_LIMIT);
     if (!bytes) throw new AnalysisFailure('resource-limit', 'Analysis stream page evicted');
-    const refs: StreamChunkRef[] = readEnvelope(bytes);
+    const refs = readPage(bytes, 'stream') as StreamChunkRef[];
     if (!Array.isArray(refs) || !refs.length || refs.length > 32 || refs.some((ref, i) =>
         !ref || !/^[a-f0-9]{64}$/.test(ref.id) || ref.cursor !== page * 32 + i + 1 || !ref.gop))
       throw new Error('Invalid stream page');
@@ -205,9 +208,14 @@ export class AnalysisStore {
   putStreamPage(id: string, page: number, refs: StreamChunkRef[], protectedFiles: Set<string>) {
     return this.write(async () => {
       if (!refs.length || refs.length > 32) throw Error('Invalid stream page size');
-      const payload = JSON.stringify(refs), bytes = JSON.stringify({ payload, checksum: digest(payload) });
-      if (Buffer.byteLength(bytes) > 65536) throw Error('Stream page size budget exceeded');
-      await this.files.replace(this.streamPageFile(id, page), bytes, protectedFiles);
+      const file = this.streamPageFile(id, page), cached = this.streams.get(file);
+      const payload = JSON.stringify(refs), last = JSON.stringify(refs.at(-1));
+      let head: PageHead | undefined;
+      if (cached && payload === cached.payload.slice(0, -1) + ',' + last + ']') {
+        head = await appendPage(this.files, file, cached.head, last, STREAM_PAGE_LIMIT, protectedFiles);
+      }
+      head ??= await installPage(this.files, file, payload, STREAM_PAGE_LIMIT, protectedFiles);
+      rememberPage(this.streams, file, head && { head, payload });
     });
   }
   chunkFile(id: string) { return this.filename(id); }

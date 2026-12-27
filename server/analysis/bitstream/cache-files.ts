@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { BigIntStats } from 'node:fs';
 import { lstat, mkdir, open, readdir, rename, unlink, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { FileAccess, retryBusyFile } from '../../file-access.ts';
@@ -15,6 +16,11 @@ function scratchFile(name: string) {
 }
 const missing = (error: unknown) => (error as NodeJS.ErrnoException)?.code === 'ENOENT';
 type Entry = { bytes: number; touched: number };
+export type PageRevision = { bytes: number; stamp: string };
+function revision(info: BigIntStats): PageRevision | undefined {
+  if (!info.isFile() || info.nlink !== 1n) return;
+  return { bytes: Number(info.size), stamp: [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':') };
+}
 
 /** Only a complete read can establish corruption. A read never removes a
  * pathname: a concurrent rename may already have installed a different file.
@@ -107,8 +113,7 @@ export class AnalysisCacheFiles {
     await this.access.run(file, () => utimes(file, new Date(now), new Date(now))).catch(() => {});
   }
 
-  async replace(target: string, data: string | Uint8Array, protectedFiles = new Set<string>()) {
-    const bytes = Buffer.byteLength(data);
+  private async reserve(target: string, bytes: number, protectedFiles: Set<string>) {
     if (bytes > this.quota) throw new AnalysisFailure('resource-limit', 'Analysis cache quota exceeded');
     await this.load();
     const prior = this.entries.get(target)?.bytes ?? 0;
@@ -125,17 +130,56 @@ export class AnalysisCacheFiles {
       this.total -= this.entries.get(victim)!.bytes;
       this.entries.delete(victim);
     }
+  }
+
+  private commit(target: string, bytes: number) {
+    this.total += bytes - (this.entries.get(target)?.bytes ?? 0);
+    this.entries.delete(target);
+    this.entries.set(target, { bytes, touched: Date.now() });
+  }
+
+  async replace(target: string, data: string | Uint8Array, protectedFiles = new Set<string>(), trackPage = false) {
+    const bytes = Buffer.byteLength(data);
+    await this.reserve(target, bytes, protectedFiles);
     const temp = path.join(this.directory, randomUUID() + '.tmp');
     try {
       await writeFile(temp, data, { flag: 'wx' });
-      await this.access.run(target, () => retryBusyFile(() => rename(temp, target)));
+      return await this.access.run(target, async () => {
+        await retryBusyFile(() => rename(temp, target));
+        this.commit(target, bytes);
+        if (trackPage) return revision(await lstat(target, { bigint: true }));
+      });
     } catch (error) {
       if (missing(error)) this.indexed = false;
       await unlink(temp).catch(() => {});
       throw error;
     }
-    this.total += bytes - prior;
-    this.entries.delete(target);
-    this.entries.set(target, { bytes, touched: Date.now() });
+  }
+
+  /** A stale revision means re-read and replace. IO errors propagate: never
+   * retry an append that might already have reached disk. */
+  async append(target: string, previous: PageRevision, data: Buffer, protectedFiles: Set<string>) {
+    const size = previous.bytes + data.length;
+    if (!this.indexed || this.entries.get(target)?.bytes !== previous.bytes || size > this.quota) return;
+    return this.access.run(target, async () => {
+      const handle = await retryBusyFile(() => open(target, 'r+')).catch(error => {
+        if (!missing(error)) throw error;
+      });
+      if (!handle) return;
+      try {
+        if (revision(await handle.stat({ bigint: true }))?.stamp !== previous.stamp) return;
+        await this.reserve(target, size, protectedFiles);
+        try {
+          const { bytesWritten } = await handle.write(data, 0, data.length, previous.bytes);
+          if (bytesWritten !== data.length) throw Error('Short analysis page write');
+        } catch (error) {
+          await handle.truncate(previous.bytes).catch(() => { this.indexed = false; });
+          throw error;
+        }
+        this.commit(target, size);
+      } finally { await handle.close(); }
+      // On Windows write times can change when the last writer closes.
+      return revision(await lstat(target, { bigint: true }));
+    });
   }
 }

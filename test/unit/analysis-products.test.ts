@@ -251,9 +251,23 @@ test('cache quota scans once, and transient read/write failures cannot discard p
     assert.equal(await store.get(id), null);
     await assert.rejects(store.putOutput(id, next), { code: 'EBUSY' });
     restore();
+    const open = fs.open;
+    t.mock.method(fs, 'open', async (...args: Parameters<typeof open>) => {
+      const handle = await open(...args);
+      if (args[1] === 'r+') {
+        const write = handle.write.bind(handle);
+        t.mock.method(handle, 'write', (bytes: Buffer, offset: number, length: number, pos: number) =>
+          write(bytes, offset, Math.floor(length / 2), pos));
+      }
+      return handle;
+    });
+    syncBuiltinESMExports();
+    await assert.rejects(store.putOutput(id, next), /Short analysis page write/);
+    restore();
     t.mock.method(fs, 'rename', busy);
     syncBuiltinESMExports();
-    await assert.rejects(store.putOutput(id, next), { code: 'EBUSY' });
+    // Replacing a member compacts the current journal by atomic rename.
+    await assert.rejects(store.putOutput(id, summary), { code: 'EBUSY' });
     restore();
     assert.deepEqual(await store.getOutput(id, 3), summary);
     assert.equal(await store.getOutput(id, 4), null);
@@ -266,13 +280,74 @@ test('cache quota scans once, and transient read/write failures cannot discard p
   } finally { restore(); await fs.rm(folder, { recursive: true, force: true }); }
 });
 
+test('sequential summary and stream commits append only new records and survive a torn final write', async t => {
+  const { AnalysisStore } = await import('../../server/analysis/bitstream/store.ts');
+  const { default: fs } = await import('node:fs/promises');
+  const { syncBuiltinESMExports } = await import('node:module');
+  const { tmpdir } = await import('node:os'), { join } = await import('node:path');
+  const { createHash } = await import('node:crypto'), { productKey } = await import('../../shared/analysis/bitstream/products.ts');
+  const folder = await fs.mkdtemp(join(tmpdir(), 'vp-append-'));
+  const store = new AnalysisStore(folder), base = summaryOf(result());
+  const id = createHash('sha256').update(productKey({ ...base.picture, au: 0 }, base.buildId, null, 'summary')).digest('hex');
+  const summary = (au: number) => ({ ...base, picture: { ...base.picture, au } });
+  const refs: import('../../server/analysis/bitstream/store.ts').StreamChunkRef[] = [];
+  const restore = () => { t.mock.restoreAll(); syncBuiltinESMExports(); };
+  try {
+    const swaps = t.mock.method(fs, 'rename'), opens = t.mock.method(fs, 'open');
+    syncBuiltinESMExports();
+    for (let au = 0; au < 32; au++) {
+      await store.putOutput(id, summary(au));
+      refs.push({ id, cursor: au + 1, au, gop: { startAu: 0, endAu: 32, configuration: 0, anchor: 'closed' } });
+      await store.putStreamPage(id, 0, refs, new Set());
+    }
+    assert.ok(swaps.mock.callCount() <= 4, 'two 32-member pages need at most two installs each, got ' + swaps.mock.callCount());
+    const loads = opens.mock.calls.filter(({ arguments: args }) => args[1] === 'r');
+    assert.ok(loads.length <= 2, 'a sequential page does not reread each committed prefix');
+    t.diagnostic('32 summary and 32 progress records. Full replacements ' + swaps.mock.callCount() + ', page reads ' + loads.length);
+    restore();
+    const restarted = new AnalysisStore(folder);
+    for (const au of [0, 1, 16, 31]) assert.deepEqual(await restarted.getOutput(id, au), summary(au));
+    assert.deepEqual(await restarted.streamPage(id, 0), refs);
+    for (const file of [store.productFile(id), store.streamPageFile(id, 0)]) {
+      const bytes = await fs.readFile(file);
+      await fs.truncate(file, bytes.length - 8);
+    }
+    assert.deepEqual(await restarted.getOutput(id, 30), summary(30));
+    assert.equal(await restarted.getOutput(id, 31), null, 'an incomplete append never publishes its member');
+    assert.deepEqual(await restarted.streamPage(id, 0), refs.slice(0, -1));
+    await restarted.putOutput(id, summary(31));
+    assert.deepEqual(await restarted.getOutput(id, 0), summary(0));
+    assert.deepEqual(await restarted.getOutput(id, 31), summary(31));
+    // A previous process may have compacted, replaced, or evicted a hot page.
+    await fs.unlink(store.productFile(id));
+    const other = new AnalysisStore(folder);
+    await other.putOutput(id, summary(1));
+    await restarted.putOutput(id, summary(2));
+    assert.deepEqual(await restarted.getOutput(id, 1), summary(1));
+    assert.deepEqual(await restarted.getOutput(id, 2), summary(2));
+    assert.equal(await restarted.getOutput(id, 0), null, 'a stale writer cannot resurrect evicted members');
+    const file = store.streamPageFile(id, 0), bytes = await fs.readFile(file);
+    bytes[bytes.indexOf(10) + 1] ^= 1;
+    await fs.writeFile(file, bytes);
+    await assert.rejects(restarted.streamPage(id, 0), /checksum/i, 'a bad committed link invalidates the page');
+  } finally { restore(); await fs.rm(folder, { recursive: true, force: true }); }
+});
+
 test('summary pages enforce complete namespace and checksum; block magic is unambiguous', async () => {
   const {AnalysisStore}=await import('../../server/analysis/bitstream/store.ts');const {mkdtemp,rm,readFile,writeFile}=await import('node:fs/promises');const {tmpdir}=await import('node:os');const {join}=await import('node:path');const {createHash}=await import('node:crypto');const {productKey}=await import('../../shared/analysis/bitstream/products.ts');
   const folder=await mkdtemp(join(tmpdir(),'analysis-products-'));try{
     const store=new AnalysisStore(folder),r=result(),summary=summaryOf(r),id=createHash('sha256').update(productKey({...r.picture,au:0},r.buildId,null,'summary')).digest('hex');
     await store.putOutput(id,summary);assert.deepEqual(await store.getOutput(id,3),summary);
     await store.putOutput(id,{...summary,picture:{...summary.picture,au:4}});
-    const original=JSON.parse(await readFile(store.productFile(id),'utf8')),page=JSON.parse(original.payload),members=page.members;members[1].buildId='wrong';original.payload=JSON.stringify(page);original.checksum=createHash('sha256').update(original.payload).digest('hex');await writeFile(store.productFile(id),JSON.stringify(original));
+    await store.putOutput(id, summary);
+    const original = JSON.parse(await readFile(store.productFile(id), 'utf8')), page = JSON.parse(original.payload);
+    assert.deepEqual(page.members.map((member: ReturnType<typeof summaryOf>) => member.picture.au), [3, 4], 'compaction preserves both members');
+    await writeFile(store.productFile(id), JSON.stringify(original));
+    assert.deepEqual(await store.getOutput(id, 3), summary, 'legacy compact envelopes without LF remain readable');
+    page.members[1].buildId = 'wrong';
+    original.payload = JSON.stringify(page);
+    original.checksum = createHash('sha256').update(original.payload).digest('hex');
+    await writeFile(store.productFile(id), JSON.stringify(original));
     assert.equal(await store.getOutput(id,3),null,'mixed page rejected even with valid checksum');
     const packed=packLegacy(r),blockId='c'.repeat(64);await store.putOutput(blockId,packed);const bytes=await readFile(store.productFile(blockId));assert.equal(bytes.readUInt32LE(0),0x31504156);assert.deepEqual(await store.getOutput(blockId),packed);
   }finally{await rm(folder,{recursive:true,force:true});}
