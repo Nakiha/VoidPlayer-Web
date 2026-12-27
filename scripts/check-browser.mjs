@@ -141,6 +141,7 @@ try {
       const prefix = await page.locator('.start-identity-prefix').isVisible();
       assert.equal(prefix, (await page.locator('#start-panel').boundingBox()).width > 420, 'prefix responds to the width available to the recent panel');
       await page.locator('#start-identity').click();
+      await page.locator('#identity-save').waitFor();
       const combo = await page.locator('.identity-combo').boundingBox();
       const save = await page.locator('#identity-save').boundingBox();
       assert.ok(save.x >= combo.x + combo.width, 'confirmation stays to the right of the username field');
@@ -1365,7 +1366,18 @@ try {
     };
     await triggerWarning();
     await page.locator('#settings-open').click();
-    await assertTop();
+    await page.locator('#settings .toast-warning').waitFor();
+    await warning.locator('.toast-message').evaluate(el => { el.textContent = 'Long playback warning. '.repeat(8); });
+    const originalSize = page.viewportSize();
+    for (const width of [1280, 620, 390]) {
+      await page.setViewportSize({ width, height: 720 });
+      await assertTop();
+      assert.equal(await warning.evaluate(toast => {
+        const message = toast.getBoundingClientRect(), tabs = document.querySelector('.settings-navigation').getBoundingClientRect();
+        return message.top >= tabs.bottom || message.bottom <= tabs.top || message.left >= tabs.right;
+      }), true, `persistent warning leaves the settings tabs usable at ${width}px`);
+    }
+    await page.setViewportSize(originalSize);
     await warning.locator('.toast-close').click();
     await warning.waitFor({ state: 'detached' });
     assert.equal(await page.locator('#settings').evaluate(el => el.open), true);
