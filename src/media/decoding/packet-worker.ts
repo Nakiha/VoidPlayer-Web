@@ -1,3 +1,4 @@
+import { serveAudioCache } from '../audio/cache-port.ts';
 import { serializeFlvIndex } from '../../../shared/media/indexing/flv-index-cache.ts';
 import { workerReply } from '../workers/worker-protocol.ts';
 import type { IndexProgress, PacketCommands, WorkerRequest, WorkerMessage } from '../workers/worker-protocol.ts';
@@ -20,6 +21,7 @@ async function start() {
   let engine: FlvEngine | Mp4Engine | JsContainerEngine | undefined;
   let tsSession: string | undefined;
   let chain = Promise.resolve();
+  let audioPort: MessagePort | undefined;
   let audioTimer: ReturnType<typeof setTimeout> | undefined;
   let audioRequest: { pts: number; generation: number } | undefined;
   // 轴排序缓存：同一包表只付一次排序成本，hover/缩放只做区间二分与有界物化。
@@ -31,12 +33,20 @@ async function start() {
       try {
         const data = engine instanceof FlvEngine ? engine.reader.peek(message.offset, message.length)
           : engine?.peekCachedBytes(message.offset, message.length);
-        const windows = message.windows ? engine instanceof FlvEngine ? engine.reader.cachedWindows() : engine?.cachedWindows() : undefined;
+        const windows = message.windows ? engine instanceof FlvEngine ? engine.reader.cachedWindows() : engine instanceof JsContainerEngine ? engine.cachedWindows(message.ptsUs) : engine?.cachedWindows() : undefined;
         send({ id: message.id, type: 'cached-bytes', data, windows }, data ? [data.buffer as ArrayBuffer] : []);
       } catch { send({ id: message.id, type: 'cached-bytes' }); }
       return;
     }
     if (message.type === 'observe-audio') {
+      if (!message.enabled || message.port) {
+        audioPort?.close();
+        audioPort = undefined;
+      }
+      if (message.port && message.enabled && engine && !(engine instanceof FlvEngine)) {
+        audioPort = message.port;
+        serveAudioCache(audioPort, engine);
+      } else message.port?.close();
       if (engine instanceof FlvEngine) engine.reader.setAudioObservation(message.enabled);
       else engine?.setAudioObservation(message.enabled);
       return;

@@ -10,16 +10,31 @@ export class TsCachedAudio {
   private disabled = false;
   private cursor = 0;
   private peek: AudioPeek;
-  private windows: () => Promise<CachedWindow[]>;
-  constructor(peek: AudioPeek, windows: () => Promise<CachedWindow[]>) { this.peek = peek; this.windows = windows; }
+  private windows: (ptsUs: number) => Promise<CachedWindow[]>;
+  constructor(peek: AudioPeek, windows: (ptsUs: number) => Promise<CachedWindow[]>) { this.peek = peek; this.windows = windows; }
   async read(ptsUs: number): Promise<CachedAudioBatch> {
     if (this.disabled) return { packets: [] };
-    const ranges = await this.windows(), packets: CachedAudioBatch['packets'] = [];
+    const ranges = await this.windows(ptsUs), packets: CachedAudioBatch['packets'] = [];
     if (!ranges.length) return { packets };
-    // Revisit startup for PAT/PMT, then rotate through a fixed cache-only budget.
-    const chosen = [ranges[0]];
-    for (let n = 0; n < Math.min(7, ranges.length); n++) chosen.push(ranges[this.cursor++ % ranges.length]);
-    chosen.sort((a, b) => a.offset - b.offset);
+    // Keep the PAT/PMT prefix. Probe near the presentation packet first, even
+    // when read-ahead or a concurrent index scan is far ahead. Rotate remaining
+    // slots for other interleavings and readers without a video packet hint.
+    const chosen = new Map([[ranges[0].offset, ranges[0]]]);
+    const center = ranges.findIndex(range => range.playback);
+    if (center >= 0) {
+      for (const range of ranges.slice(Math.max(0, center - 1), center + 2)) chosen.set(range.offset, range);
+    }
+    for (const [i, range] of ranges.entries()) {
+      if (!range.upcoming || chosen.size >= 7) continue;
+      chosen.set(range.offset, range);
+      if (chosen.size < 7 && ranges[i + 1]) chosen.set(ranges[i + 1].offset, ranges[i + 1]);
+    }
+    for (let n = 0; n < ranges.length && chosen.size < 8; n++) {
+      const range = ranges[this.cursor++ % ranges.length];
+      chosen.set(range.offset, range);
+    }
+    const ordered = [...chosen.values()].sort((a, b) => a.offset - b.offset);
+    const buffers = await Promise.all(ordered.map(r => this.peek(r.offset, Math.min(r.length, 65536))));
     let parts: Uint8Array[] = [], pesTime: number | undefined, previousEnd = -1, continuity: number | undefined;
     const flush = () => {
       if (pesTime === undefined || !parts.length) { parts = []; return; }
@@ -44,8 +59,9 @@ export class TsCachedAudio {
       }
       parts = []; pesTime = undefined;
     };
-    for (const range of [...new Map(chosen.map(r => [r.offset, r])).values()]) {
-      const bytes = await this.peek(range.offset, Math.min(range.length, 65536)); if (!bytes) continue;
+    for (const [index, range] of ordered.entries()) {
+      const bytes = buffers[index];
+      if (!bytes) continue;
       if (range.offset !== previousEnd) { flush(); parts = []; pesTime = undefined; continuity = undefined; }
       previousEnd = range.offset + bytes.length;
       let sync = -1, stride = 188;

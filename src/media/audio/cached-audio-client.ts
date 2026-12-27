@@ -3,7 +3,8 @@ import type { CachedWindow } from '../../../shared/media/audio-types.ts';
 import type { AudioPeek } from '../../../shared/media/audio-types.ts';
 
 /** One parser worker only for the explicitly audible track; mute releases it. */
-export function attachCachedContainerAudio(source: MediaSource, peek: AudioPeek, observe?: (enabled: boolean) => void, windows: () => Promise<CachedWindow[]> = async () => []) {
+export function attachCachedContainerAudio(source: MediaSource, peek: AudioPeek, observe?: (enabled: boolean) => void,
+  windows: (ptsUs: number) => Promise<CachedWindow[]> = async () => [], connect?: () => MessagePort | undefined) {
   let worker: Worker | undefined;
   let failed = false;
   const stop = () => {
@@ -29,9 +30,9 @@ export function attachCachedContainerAudio(source: MediaSource, peek: AudioPeek,
     try { current.postMessage(message, transfer); }
     catch { fail(current); }
   };
-  const replyWindows = async (current: Worker, id: number) => {
+  const replyWindows = async (current: Worker, id: number, ptsUs: number) => {
     let ranges: CachedWindow[];
-    try { ranges = await windows(); }
+    try { ranges = await windows(ptsUs); }
     catch { ranges = []; }
     reply(current, { type: 'windows', id, ranges });
   };
@@ -51,13 +52,15 @@ export function attachCachedContainerAudio(source: MediaSource, peek: AudioPeek,
         current.onmessage = event => {
           if (worker !== current) return;
           const message = event.data;
-          if (message.type === 'windows') void replyWindows(current, message.id);
+          if (message.type === 'windows') void replyWindows(current, message.id, message.ptsUs);
           else if (message.type === 'audio') source.onCachedAudio?.(message.generation, message.batch);
           else if (message.type === 'peek') void replyBytes(current, message.id, message.offset, message.length);
         };
         current.onerror = () => fail(current);
         current.onmessageerror = () => fail(current);
-        current.postMessage({ type: 'init', size: source.info.size, container: source.info.container });
+        const port = connect?.();
+        try { current.postMessage({ type: 'init', size: source.info.size, container: source.info.container, port }, port ? [port] : []); }
+        catch (error) { port?.close(); throw error; }
       }
       worker.postMessage({ type: 'query', ptsUs: ptsUs + source.info.firstPtsUs, generation });
     } catch { if (worker) fail(worker); else { failed = true; stop(); } }

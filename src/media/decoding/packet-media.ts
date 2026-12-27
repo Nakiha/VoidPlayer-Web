@@ -527,7 +527,7 @@ export async function openPacketMedia(container: 'flv' | 'mp4' | JsPacketFormat,
     if (container === 'mp4'||container==='matroska'||container==='ts') stopAudio = attachCachedContainerAudio(source,
       (offset, length) => activeRpc.requestCachedBytes(offset, length),
       enabled => { if (!disposed) activeRpc.setCachedAudioObservation(0, enabled); },
-      () => activeRpc.requestCachedWindows());
+      ptsUs => activeRpc.requestCachedWindows(undefined, ptsUs), () => activeRpc.connectPacketAudio());
     return source;
   } catch (error) { releaseReservation(); rpc?.terminate(); throw error; }
 }

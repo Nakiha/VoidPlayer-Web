@@ -139,6 +139,19 @@ test('TS reuses cached PAT/PMT and original PES time; missing windows remain sil
   const audio = new TsCachedAudio(async (offset, length) => { reads++; return available ? bytes.subarray(offset, offset + length) : undefined; },
     async () => [{ offset: 0, length: bytes.length }]);
   const result = await audio.read(2000000);
+  const windows = Array.from({ length: 512 }, (_, i) => ({ offset: i * 65536, length: 65536, playback: i === 406 }));
+  const requests: number[] = [];
+  let observedPts: number | undefined;
+  const distant = new TsCachedAudio(async (offset, length) => {
+    requests.push(offset);
+    assert.ok(length <= 65536);
+    if (offset === 0) return Buffer.concat([pat, pmt, tsPacket(8191, [])]);
+    if (offset === windows[407].offset) return Buffer.concat([tsPacket(8191, []), tsPacket(257, pes(2000000)), tsPacket(257, pes(2100000), 1)]);
+  }, async pts => { observedPts = pts; return windows; });
+  assert.deepEqual((await distant.read(2000000)).packets.map(p => p.ptsUs), [2000000, 2100000]);
+  assert.equal(observedPts, 2000000);
+  assert.ok(requests.length <= 8 && new Set(requests).size === requests.length);
+  assert.ok(requests.includes(0) && requests.includes(windows[406].offset));
   assert.equal(result.config?.sampleRate, 48000); assert.equal(result.config?.numberOfChannels, 2);
   assert.deepEqual(result.packets.map(p => p.ptsUs), [2000000, 2100000]);
   assert.deepEqual(result.packets[0].data, Uint8Array.of(11, 22, 33)); assert.ok(reads <= 8);

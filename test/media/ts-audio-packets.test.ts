@@ -34,6 +34,18 @@ test('H264 TS with interleaved AAC keeps JS packet playback, independent exact a
   analysis=await openJsTsAnalysisInput(reader,version,new AbortController().signal);const core=await loadTsCore();core._vpd_open=()=>{throw new Error('Container analysis forbidden');};
   const packet=analysis.packets[560],picture=analysis.picture(packet,version);const result=await analyzePicture(reader,{sourceVersion:version,sourcePtsUs:packet.pts,normalizedMediaUs:packet.pts-index.packets[0].ptsUs,picture},core,'audio-test',new AbortController().signal,{input:analysis});
   assert.equal(result.confidence,'exact');assert.deepEqual(result.picture,picture);const again=await engine.at(packet.pts);assert.equal(again.packetPicture?.au,560);again.frame?.close();
-  const beforeAudio=mediaReads,audio=new CachedContainerAudio(bytes.length,async(at,n)=>engine.peekCachedBytes(at,n),async()=>engine.cachedWindows(),'mpegts');try{let batch;for(let i=0;i<4;i++){batch=await audio.read(index.packets[0].ptsUs);if(batch.packets.length)break;}assert.ok(batch!.packets.length>0);assert.ok(batch!.config?.codec.startsWith('mp4a'));assert.equal(mediaReads,beforeAudio,'optional audio cannot read missing media');}finally{audio.dispose();}
+  const beforeAudio = mediaReads;
+  const audio = new CachedContainerAudio(bytes.length, async (at, n) => engine.peekCachedBytes(at, n),
+    async ptsUs => engine.cachedWindows(ptsUs), 'mpegts');
+  try {
+    const far = index.packets[560];
+    assert.ok(engine.cachedWindows(far.ptsUs).some(w => w.playback && w.offset <= far.locator && far.locator < w.offset + w.length));
+    const afterSeek = await audio.read(far.ptsUs);
+    assert.ok(afterSeek.packets.length > 0, 'a distant cached PES is audible on the first poll');
+    const batch = await audio.read(index.packets[0].ptsUs);
+    assert.ok(batch.packets.length > 0);
+    assert.ok(batch.config?.codec.startsWith('mp4a'));
+    assert.equal(mediaReads, beforeAudio, 'optional audio cannot read missing media');
+  } finally { audio.dispose(); }
  }finally{analysis?.close();engine.close();}
 });

@@ -38,8 +38,8 @@ export class CachedContainerAudio {
   private retryAt = 0;
   private size: number;
   private peek: AudioPeek;
-  private windows: () => Promise<CachedWindow[]>;
-  constructor(size: number, peek: AudioPeek, windows: () => Promise<CachedWindow[]> = async () => [], container?: string) {
+  private windows: (ptsUs: number) => Promise<CachedWindow[]>;
+  constructor(size: number, peek: AudioPeek, windows: (ptsUs: number) => Promise<CachedWindow[]> = async () => [], container?: string) {
     this.size = size; this.peek = peek; this.windows = windows;
     if (container === 'mpegts') this.ts = new TsCachedAudio(peek, windows);
   }

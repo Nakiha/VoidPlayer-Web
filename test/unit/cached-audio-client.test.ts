@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { attachCachedContainerAudio } from '../../src/media/audio/cached-audio-client.ts';
+import { audioCacheClient, serveAudioCache } from '../../src/media/audio/cache-port.ts';
 import type { MediaSource } from '../../src/media/contract.ts';
 
 class FakeWorker {
@@ -89,4 +90,33 @@ test('disable and recovery discard old requests and old failure events without t
     current.onmessage!({data:{type:'audio',generation:2,batch:{packets:[]}}});assert.equal(delivered,1);
     current.onerror!();assert.equal(current.terminated,1);stop();assert.equal(current.terminated,1);
   }finally{stop();globalThis.Worker=original;}
+});
+
+test('a direct audio port transfers only bounded cache observations and tolerates missing or late replies', async () => {
+  const { port1, port2 } = new MessageChannel();
+  const bytes = Uint8Array.of(1, 2, 3);
+  let probes = 0;
+  try {
+    serveAudioCache(port1, {
+      cachedWindows(ptsUs) { return [{ offset: ptsUs, length: 3, playback: true }]; },
+      peekCachedBytes(offset) { probes++; return offset === 123 ? bytes : undefined; }
+    });
+    const client = audioCacheClient(message => port2.postMessage(message));
+    port2.onmessage = event => client.receive(event.data);
+    port2.postMessage({ type: 'at', id: 1, pts: 123 });
+    port2.postMessage({ type: 'peek', id: 2, offset: 123, length: 65537 });
+    const [ranges, packet, miss] = await Promise.all([client.windows(123), client.peek(123, 3), client.peek(4, 1)]);
+    assert.deepEqual(ranges, [{ offset: 123, length: 3, playback: true }]);
+    assert.deepEqual(packet, Uint8Array.of(1, 2, 3));
+    assert.equal(bytes.byteLength, 0);
+    assert.equal(miss, undefined);
+    assert.equal(probes, 2);
+    const broken = audioCacheClient(() => { throw Error('closed'); });
+    assert.equal(await broken.peek(1, 2), undefined);
+    broken.receive({ type: 'bytes', id: 1, bytes: packet });
+    assert.deepEqual(await broken.windows(42), []);
+  } finally {
+    port1.close();
+    port2.close();
+  }
 });

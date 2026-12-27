@@ -327,10 +327,22 @@ export class JsContainerEngine {
   setAudioObservation(enabled: boolean) {
     this.reader.setAudioObservation(enabled);
   }
-  cachedWindows() {
-    const windows=new Map(this.reader.cachedWindows().map(w=>[w.offset,w]));
-    for(let offset=0;offset<(this.prefix?.length??0);offset+=65536)windows.set(offset,{offset,length:Math.min(65536,this.prefix!.length-offset)});
-    return [...windows.values()].sort((a,b)=>a.offset-b.offset);
+  cachedWindows(ptsUs?: number) {
+    const windows = new Map(this.reader.cachedWindows().map(w => [w.offset, w]));
+    for (let offset = 0; offset < (this.prefix?.length ?? 0); offset += 65536) {
+      if (!windows.has(offset)) windows.set(offset, { offset, length: Math.min(65536, this.prefix!.length - offset) });
+    }
+    const sorted: import('../../../shared/media/audio-types.ts').CachedWindow[] = [...windows.values()].sort((a, b) => a.offset - b.offset);
+    if (this.format === 'ts' && ptsUs !== undefined && this.index?.order.length) {
+      // TS often muxes a complete audio PES only after several video packets.
+      // Cover the scheduling horizon without reading or indexing audio.
+      for (const delta of [0, 250_000, 400_000]) {
+        const offset = this.index.packets[this.index.order[this.positionAt(ptsUs + delta)]].offset;
+        const window = sorted.find(w => w.offset <= offset && offset < w.offset + w.length);
+        if (window) window[delta ? 'upcoming' : 'playback'] = true;
+      }
+    }
+    return sorted;
   }
   peekCachedBytes(offset: number, length: number) {
     return this.reader.peek(offset,length)??(Number.isSafeInteger(offset)&&Number.isSafeInteger(length)&&offset>=0&&length>=0
@@ -422,14 +434,17 @@ export class JsContainerEngine {
     return { codec: track.codec,demuxBackend:track.kind,indexBackend:`js-${this.format}-packet-index`, decoder: decoder.kind, hardwareAcceleration: decoder.hardwareAcceleration,
       width: this.outputSize!.width, height: this.outputSize!.height, ...decoder.metadata?.() };
   }
-  private timed(frame: PacketFrame): PacketFrame {
+  private positionAt(ptsUs: number) {
     const index = this.index!;
     let lo = 0, hi = index.order.length;
     while (lo < hi) {
       const mid = (lo + hi) >>> 1;
-      if (index.packets[index.order[mid]].pts <= frame.pts) lo = mid + 1; else hi = mid;
+      if (index.packets[index.order[mid]].pts <= ptsUs) lo = mid + 1; else hi = mid;
     }
-    frame.durationUs = index.durations[Math.max(0,lo-1)];
+    return Math.max(0, lo - 1);
+  }
+  private timed(frame: PacketFrame): PacketFrame {
+    frame.durationUs = this.index!.durations[this.positionAt(frame.pts)];
     return frame;
   }
   async at(pts: number, recycle?: ArrayBuffer) {

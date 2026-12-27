@@ -171,16 +171,28 @@ export class WorkerRpc<C extends CommandsShape<C> = FfmpegCommands> {
     catch (error) { this.reportIndexError(error instanceof Error ? error.message : String(error)); }
   }
   requestCachedBytes(offset: number, length: number, ctx?: number) { return this.requestAudioCache(offset, length, ctx).then(reply => reply?.data); }
-  requestCachedWindows(ctx?: number) { return this.requestAudioCache(0, 0, ctx, true).then(reply => reply?.windows ?? []); }
-  private requestAudioCache(offset: number, length: number, ctx?: number, windows = false): Promise<{ data?: Uint8Array; windows?: CachedWindow[] } | undefined> {
+  requestCachedWindows(ctx?: number, ptsUs?: number) { return this.requestAudioCache(0, 0, ctx, true, ptsUs).then(reply => reply?.windows ?? []); }
+  private requestAudioCache(offset: number, length: number, ctx?: number, windows = false, ptsUs?: number): Promise<{ data?: Uint8Array; windows?: CachedWindow[] } | undefined> {
     if (this.failure || this.byteRequests.size >= 8) return Promise.resolve(undefined);
     return new Promise(resolve => {
       const id = this.nextByteId--;
       const finish = (reply?: { data?: Uint8Array; windows?: CachedWindow[] }) => { clearTimeout(timer); this.byteRequests.delete(id); resolve(reply); };
       const timer = setTimeout(() => finish(), 1000);
       this.byteRequests.set(id, finish);
-      try { this.worker.postMessage({ id, type: 'peek-audio', offset, length, ctx, windows }); } catch { finish(); }
+      try { this.worker.postMessage({ id, type: 'peek-audio', offset, length, ctx, windows, ptsUs }); } catch { finish(); }
     });
+  }
+  connectPacketAudio() {
+    if (this.failure || typeof MessageChannel !== 'function') return;
+    const { port1, port2 } = new MessageChannel();
+    try {
+      this.worker.postMessage({ id: 0, type: 'observe-audio', enabled: true, port: port1 }, [port1]);
+      return port2;
+    } catch {
+      port1.close();
+      port2.close();
+      return;
+    }
   }
   setCachedAudioObservation(ctx: number, enabled: boolean) {
     if (!this.failure) try { this.worker.postMessage({ id: 0, type: 'observe-audio', ctx, enabled }); } catch {}
