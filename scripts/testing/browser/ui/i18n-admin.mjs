@@ -62,7 +62,12 @@ await withBrowserFixture({caseName:'i18n-admin',engine,pageOptions:{viewport:{wi
   await page.setViewportSize(size);
   assert.equal(await page.locator(pane + ' .admin-record-detail').isVisible(),true,'desktop retains the selected details');
  };
+ // A mark may finish saving in the player after the empty version menu first loads.
+ await page.route('**/api/annotations/media', route => route.fulfill({ json: [] }), { times: 1 });
  await page.locator('[data-pane=annotations]').click();
+ await page.locator('#admin-annotation-list[aria-busy=false] .admin-empty').waitFor();
+ await page.locator('#admin-annotations-refresh').click();
+ await page.locator('.admin-annotation-row').first().waitFor({ timeout: 5000 });
  await page.locator('.admin-annotation-prompt').waitFor();
  await page.locator('.admin-annotation-row').first().click();
  await page.locator('#admin-annotation-delete').click();

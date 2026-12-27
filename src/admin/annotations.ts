@@ -142,7 +142,14 @@ export function installAnnotationAdmin(signal: AbortSignal, notice: (message: Lo
   }
  }
  async function mutate(action:'delete'|'restore'){if(!selected)return;await client.mutate(space,{operationId:randomUUID(),id:selected.id,revision:selected.revision,action,client:{kind:'gui'}});await load();}
- $('s-refresh').onclick=()=>void act(()=>load());$('s-next').onclick=()=>void act(()=>load({}, true));
+ async function refresh() {
+  const spaces = await client.spaces();
+  if (signal.aborted) return;
+  const names = new Map(spaces.map(item => [item.id, item.name + (item.source ? ' · ' + item.source.version.slice(0, 8) : '')]));
+  await load({ space: names.has(space) ? space : spaces[0]?.id ?? '' }, false, names);
+ }
+ $('s-refresh').onclick = () => void act(refresh);
+ $('s-next').onclick=()=>void act(()=>load({}, true));
  $('-search-button').onclick = () => void act(() => load({ search: $<HTMLInputElement>('-search').value.trim() }));
  $('-search').onkeydown = event => { if (event.key === 'Enter') $('-search-button').click(); };
  $('s-active').onclick = () => void act(() => load({ deleted: false }));
@@ -150,10 +157,5 @@ export function installAnnotationAdmin(signal: AbortSignal, notice: (message: Lo
  $('-delete').onclick=()=>{$('-confirm').hidden=false;};$('-cancel').onclick=()=>{$('-confirm').hidden=true;};$('-confirm-delete').onclick=()=>void act(()=>mutate('delete'));$('-restore').onclick=()=>void act(()=>mutate('restore'));
  $('-export').onclick=()=>{if(!selected)return;const url=URL.createObjectURL(new Blob([JSON.stringify({schema:'voidplayer-annotation',abi:1,record:selected},null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=`VoidPlayer-annotation-${selected.id}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 
- return {activate(){void act(async()=>{
-  const spaces = await client.spaces();
-  if (signal.aborted) return;
-  const names = new Map(spaces.map(item => [item.id, item.name + (item.source ? ' · ' + item.source.version.slice(0, 8) : '')]));
-  await load({ space: names.has(space) ? space : spaces[0]?.id ?? '' }, false, names);
- });}};
+ return { activate() { void act(refresh); } };
 }
