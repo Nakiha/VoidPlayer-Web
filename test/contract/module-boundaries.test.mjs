@@ -20,7 +20,7 @@ test('the selected build profile removes server-only dependencies before emittin
   }
   const chunk = (name, renderedLength = 1) => ({ type: 'chunk', modules: { [path.join(root, name)]: { renderedLength } } });
   const local = chunk('src/ui/annotation-sync.ts');
-  for (const name of ['services/library', 'services/identity', 'review/annotation-client', 'agent/page-bridge', 'admin/main']) {
+  for (const name of ['media/indexing/media-index-client', 'services/library', 'services/identity', 'review/annotation-client', 'agent/page-bridge', 'admin/main']) {
     const file = 'src/' + name + '.ts';
     assert.throws(() => checkSitesBundle({ local, lazy: chunk(file) }, root), /Sites includes server clients/);
     checkSitesBundle({ local, removed: chunk(file, 0) }, root);

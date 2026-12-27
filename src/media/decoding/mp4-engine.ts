@@ -1,3 +1,5 @@
+import { checkPacketInput } from '../policy/input-profile.ts';
+import { localOnly } from '../../services/build-profile.ts';
 import { preparePacketThreads } from '../policy/packet-threads.ts';
 import type { DecodeThreads } from '../policy/wasm-threads.ts';
 import { inspectMp4Playback } from '../../../shared/media/containers/mp4-playback.ts';
@@ -34,6 +36,7 @@ export class Mp4Engine {
     return { ...frame,description:d, rotation: this.rotation, width: swap ? d.displayHeight : d.displayWidth, height: swap ? d.displayWidth : d.displayHeight };
   }
   constructor(source:RandomAccessInput){
+    checkPacketInput(source);
     this.reader=new RangeReader(source);
   }
   setAudioObservation(enabled: boolean) { this.reader.setAudioObservation(enabled); }
@@ -42,7 +45,7 @@ export class Mp4Engine {
   async open(glueURL:string,wasmBinary?:Uint8Array,forceWasm=true,threads:DecodeThreads=1,onProgress?:MediaOpenProgress){
     try{
       onProgress?.('inspect');
-      const playback = 'url' in this.reader.input && this.reader.input.library
+      const playback = !localOnly && 'url' in this.reader.input && this.reader.input.library
         ? await loadLibraryMp4Playback(this.reader.input, this.controller.signal, () => onProgress?.('index'))
         : await inspectMp4Playback(this.reader, () => onProgress?.('index'), (at, bytes) => this.audioMetadata.observe(at, bytes));
       this.audioMetadata.retainPrefix(this.reader.peek(0, Math.min(65536, this.reader.size)));

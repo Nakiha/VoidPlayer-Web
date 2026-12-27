@@ -1,3 +1,5 @@
+import { checkPacketInput, remoteInputError } from '../policy/input-profile.ts';
+import { localOnly } from '../../services/build-profile.ts';
 import { annexBTime } from '../../../shared/media/indexing/annex-b-index.ts';
 import type { ReadPacket } from '../policy/packet-threads.ts';
 import { hasLightPlaybackCadence, preparePacketThreads } from '../policy/packet-threads.ts';
@@ -85,6 +87,7 @@ export class JsContainerEngine {
   }
 
   private async prepareServerTsPlayback(input: Extract<RandomAccessInput, { url: string }>, progress?: (data: IndexProgress) => void) {
+    if (localOnly) throw remoteInputError();
     const source = new TsContainerPacketSource(this.reader, this.sourceVersion, this.controller.signal);
     this.source = source;
     this.indexOrigin = 'server';
@@ -319,6 +322,7 @@ export class JsContainerEngine {
 
   constructor(input: RandomAccessInput, sourceVersion: string,
     decoders: {native?:typeof nativePacketDecoder;software?:typeof wasmPacketDecoder;persistent?:boolean} = {}, format: JsPacketFormat = 'ts') {
+    checkPacketInput(input);
     this.format=format;this.reader = new RangeReader(input);
     this.input=input;this.sourceVersion=sourceVersion;this.persistent=!!decoders.persistent;
     this.createNative=decoders.native??nativePacketDecoder;
@@ -380,7 +384,7 @@ export class JsContainerEngine {
     }
     if (this.format === 'ts' && !libraryPlayback) await this.retainTsAudioPrefix();
     let cached:JsPacketIndex|undefined;
-    if ('url' in this.input && (this.persistent || libraryPlayback)) {
+    if (!localOnly && 'url' in this.input && (this.persistent || libraryPlayback)) {
       cached=await loadServerJsIndex(this.input.url,this.sourceVersion,this.reader.size,this.format,this.controller.signal,onIndexProgress,this.input.library);
       if(cached)this.indexOrigin='server';
     }

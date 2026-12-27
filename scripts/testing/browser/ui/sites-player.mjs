@@ -109,7 +109,12 @@ try {
     assert.equal(await page.locator('#source-list .source-row').count(), 0);
     await page.locator('#local-source-search').fill('ci_h264');
     assert.equal(await page.locator('#source-list .source-row').count(), 1);
-    assert.equal(await page.locator('#library-manage, #library-mounts').count(), 0);
+    assert.equal(await page.locator('#library-manage, #library-mounts, #library-file-menu').count(), 0);
+    await page.locator('#source-list .source-row').click({ button: 'right' });
+    await page.locator('#local-file-menu [data-action=copy-name]').waitFor({ state: 'visible' });
+    assert.deepEqual(await page.locator('#local-file-menu button').evaluateAll(items => items.map(item => item.dataset.action)),
+      ['remove-from-view', 'copy-name', 'copy-path', 'remove-file']);
+    await page.keyboard.press('Escape');
     assert.equal(await page.locator('#local-add').isVisible(), true);
     await page.locator('#settings-open').click();
     await page.locator('#settings-tab-caches').click();

@@ -1,3 +1,5 @@
+import { checkPacketInput } from '../policy/input-profile.ts';
+import { localOnly } from '../../services/build-profile.ts';
 import { hasLightPlaybackCadence, preparePacketThreads } from '../policy/packet-threads.ts';
 import type { DecodeThreads } from '../policy/wasm-threads.ts';
 import { FlvCachedAudio } from '../audio/flv-cached-audio.ts';
@@ -17,7 +19,7 @@ export class FlvEngine {
   nativeDiagnostics: Record<string, unknown>[] = [];
   readonly reader: FlvReader;
   readonly cachedAudio: FlvCachedAudio;
-  private cache: FlvIndexClient;
+  private cache?: FlvIndexClient;
   private scanReader?: FlvReader;
   private serverProgress?: (data: { durationUs: number; scannedBytes: number; totalBytes: number; packets: number }) => void;
   index!: FlvIndex;
@@ -65,10 +67,11 @@ export class FlvEngine {
   private readonly libraryPlayback: boolean;
   private libraryIndexProgress?: MediaOpenProgress;
   constructor(input: FlvInput, prepared?: PreparedFlv) {
+    checkPacketInput(input);
     this.reader = new FlvReader(input, prepared?.version);
     this.libraryPlayback = 'url' in input && !!input.library;
     this.cachedAudio = new FlvCachedAudio(this.reader);
-    this.cache = new FlvIndexClient('url' in input ? input.url : undefined, this.reader.size, progress => {
+    if (!localOnly && 'url' in input) this.cache = new FlvIndexClient(input.url, this.reader.size, progress => {
       this.libraryIndexProgress?.('index');
       if(this.index)this.serverProgress?.({...progress,durationUs:flvMediaTiming(this.index).durationUs});
     });
@@ -81,7 +84,7 @@ export class FlvEngine {
       try {
         if (this.libraryPlayback) {
           this.libraryIndexProgress = onProgress;
-          const index = await this.cache.read();
+          const index = await this.cache?.read();
           if (!index) throw new MediaOpenError('input', '服务端 FLV 播放索引不可用。');
           this.checkpoint = { index, nextOffset: index.truncatedAt ?? this.reader.size, complete: true };
         } else this.checkpoint = await scanFlv(this.reader, () => onProgress?.('index'), undefined, true);
@@ -111,8 +114,8 @@ export class FlvEngine {
     };
     this.serverProgress = data => { onProgress?.('index'); publish?.(data); };
     try {
-      cached ??= await this.cache.read(this.index) ?? undefined;
-      if(!cached && this.cache.serverIndexRequired)throw new MediaOpenError('container','服务端 FLV 索引与源文件首包不一致，请清理旧索引后重试。');
+      cached ??= await this.cache?.read(this.index) ?? undefined;
+      if(!cached && this.cache?.serverIndexRequired)throw new MediaOpenError('container','服务端 FLV 索引与源文件首包不一致，请清理旧索引后重试。');
       if (!this.checkpoint!.complete) {
         let completed: FlvCheckpoint;
         if(cached)completed={index:cached,nextOffset:cached.truncatedAt??this.reader.size,complete:true};
@@ -123,7 +126,7 @@ export class FlvEngine {
         if (completed.index.packets[0].pts !== this.index.packets[0].pts) throw new MediaOpenError('container', 'FLV 索引的起始包发生变化。');
         commit(completed);
       }
-      if (!cached) void this.cache.save(this.index).catch(() => {});
+      if (!cached) void this.cache?.save(this.index).catch(() => {});
       return { lightweight: this.singleSliceLayout && hasLightPlaybackCadence(this.index), indexWarning: flvIndexWarning(this.index), indexIntegrity:flvIndexIntegrity(this.index), indexTruncatedAt:this.index.truncatedAt, indexSource: cached ? 'server' as const : 'client' as const, ...flvMediaTiming(this.index) };
     } catch (error) {
       this.indexingFailure = error; this.wake(); throw error;
@@ -165,7 +168,7 @@ export class FlvEngine {
         indexWarning: flvIndexWarning(this.index),
         indexIntegrity: this.checkpoint!.complete ? flvIndexIntegrity(this.index) : undefined,
         indexTruncatedAt: this.index.truncatedAt,
-        indexSource: this.cache.serverIndexRequired ? 'server' as const : 'client' as const,
+        indexSource: this.cache?.serverIndexRequired ? 'server' as const : 'client' as const,
         indexState: this.checkpoint!.complete ? 'complete' as const : 'building' as const,
         ...flvMediaTiming(this.index) };
     } catch (error) { this.close(); throw error; }
@@ -251,7 +254,7 @@ export class FlvEngine {
     if(!Number.isInteger(position)||position<0||position>=(this.index.displayOrder ?? this.index.order).length)throw new MediaOpenError('input','FLV 帧位置越界。');
     return this.at(this.index.packets[(this.index.displayOrder ?? this.index.order)[position]].pts,recycle);
   }
-  close() { this.indexingFailure = new Error('媒体已释放。'); this.growing = false; this.wake(); this.scanReader?.close(); this.cache.close(); this.releaseStartup(); this.primed?.frame?.close(); this.primed = null; this.timeline?.close(); this.timeline=undefined; this.decoder = undefined!; this.reader.close(); }
+  close() { this.indexingFailure = new Error('媒体已释放。'); this.growing = false; this.wake(); this.scanReader?.close(); this.cache?.close(); this.releaseStartup(); this.primed?.frame?.close(); this.primed = null; this.timeline?.close(); this.timeline=undefined; this.decoder = undefined!; this.reader.close(); }
 }
 
 /** Worker responses transfer their resource, so never return the retained

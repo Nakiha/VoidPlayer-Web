@@ -1,3 +1,5 @@
+import { remoteInputError } from '../policy/input-profile.ts';
+import { localOnly } from '../../services/build-profile.ts';
 import { fillFrameTimes } from '../indexing/ffmpeg-timing.ts';
 import { decodeThreadsForCodec, wasmThreadMode } from '../policy/wasm-threads.ts';
 import { sharePixelFrame } from './pixel-frame.ts';
@@ -65,6 +67,7 @@ function ffmpegIndexMediaUrl(url: string): string | undefined {
 
 /** Raw container adapter; higher layers select it through the shared router. */
 export function openFFmpegContainerFromUrl(url: string, meta: MediaMeta, deps: FallbackDeps = {}): Promise<MediaSource> {
+  if (localOnly) return Promise.reject(remoteInputError());
   return openFallbackInput({ ...meta, url }, deps);
 }
 
@@ -540,7 +543,7 @@ async function openFFmpegMediaInner(file: FallbackInput, deps: FallbackDeps, ope
   activeRpc.setIndexProgressHandler(progress => {
     if (!disposed) updateMediaInfo(source, { indexProgress: progress }, 'index');
   });
-  if (init.indexPending && init.indexIdentity) {
+  if (!localOnly && init.indexPending && init.indexIdentity) {
     const sink: FfmpegIndexRecordSink = {
       manifest: (manifest, trace) => activeRpc.sendIndexManifest(init!.ctx, manifest, trace),
       batch: (batch, trace) => activeRpc.sendIndexBatch(init!.ctx, batch, trace),

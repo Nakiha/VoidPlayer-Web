@@ -3,6 +3,8 @@ import ts from 'typescript-ast';
 
 const profile = 'src/services/build-profile.ts';
 const fullOnly = new Set([
+  'media/indexing/media-index-client', 'media/indexing/index-stream-transport', 'media/indexing/library-index-reference',
+  'media/indexing/mp4-playback-client', 'media/indexing/js-packet-index-client', 'media/indexing/flv-index-client',
   'services/identity', 'services/library', 'services/library-files', 'services/connection', 'services/frame-index',
   'analysis/bitstream/remote-client', 'review/annotation-client', 'agent/page-bridge', 'ui/identity-settings', 'ui/identity-onboarding', 'ui/connection-guide',
   'ui/library-file-menu', 'ui/source-actions', 'ui/library-browser', 'ui/library-columns', 'ui/enhancement',

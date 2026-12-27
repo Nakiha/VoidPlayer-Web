@@ -1,3 +1,5 @@
+import { remoteInputError } from './policy/input-profile.ts';
+import { localOnly } from '../services/build-profile.ts';
 import { readCodingFeatures } from '../../shared/media/codecs/coding-features.ts';
 import { libraryIndexReferenceFromUrl, loadLibraryPlaybackContainer } from './indexing/library-index-reference.ts';
 import type { FrameDescription } from '../../shared/media/frame-description.ts';
@@ -55,7 +57,7 @@ export type { OpenStage } from '../../shared/media/io/media-errors.ts';
  * once, before the shared native/software/reference policy is applied. */
 async function openInput(input: RandomAccessInput, meta: MediaMeta, customSoftware?: () => Promise<MediaSource>, onProgress?: MediaOpenProgress, signal?: AbortSignal, configuration:DecodeConfiguration=captureDecodeConfiguration()): Promise<MediaSource> {
   const pipelineStartedAt = performance.now();
-  const container = 'url' in input && input.library
+  const container = !localOnly && 'url' in input && input.library
     ? await loadLibraryPlaybackContainer(input.url, input.size, input.library, signal)
     : await probeContainer(input, signal);
   const packetMp4 = container === 'isobmff';
@@ -140,6 +142,7 @@ export async function openMedia(file: File, openFallback: ((file: File) => Promi
 
 export async function openMediaFromUrl(url: string, meta: MediaMeta, openFallback: ((url: string, meta: MediaMeta) => Promise<MediaSource>) | undefined = undefined, onProgress?: MediaOpenProgress, signal?: AbortSignal, library?:import('../../shared/media/io/library-reference-types.ts').LibraryIndexReference, configuration:DecodeConfiguration=captureDecodeConfiguration()): Promise<MediaSource> {
   loadAborted(signal);
+  if (localOnly) throw remoteInputError();
   configuration = captureDecodeConfiguration(configuration);
   if (!meta.size) {
     const head = await fetch(url, { method: 'HEAD', signal });
