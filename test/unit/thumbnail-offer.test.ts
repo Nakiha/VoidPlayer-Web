@@ -409,6 +409,37 @@ test('pixel thumbnail task persists transferred JPEG bytes after worker terminat
   }finally{accepted.onExpire?.();accepted.release();settleOffer(accepted.context.cacheKey,false);}
 });
 
+test('thumbnail reads are readonly, misses do not write and recent hits share a bounded metadata update', async t => {
+  const { IDBDatabase, IDBFactory } = await import('fake-indexeddb');
+  const store = await import('../../src/thumbnails/local-store.ts');
+  const previous = globalThis.indexedDB;
+  store.closeThumbnailDatabase();
+  globalThis.indexedDB = new IDBFactory();
+  t.after(() => { store.closeThumbnailDatabase(); globalThis.indexedDB = previous; });
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 });
+  const tx = t.mock.method(IDBDatabase.prototype, 'transaction');
+  const writes = () => tx.mock.calls.filter(call => call.arguments[1] === 'readwrite').length;
+  assert.equal(await store.getLocalThumbnail('missing'), undefined);
+  assert.equal(writes(), 0);
+  const entry = { width: 1, height: 1, sourcePtsUs: 0, updatedAt: 0, bytes: new ArrayBuffer(5) };
+  for (const key of ['a', 'b']) assert.ok(await store.putLocalThumbnail({ ...entry, key }));
+  tx.mock.resetCalls();
+  t.mock.timers.tick(500);
+  await Promise.all(['a', 'b', 'a', 'missing'].map(store.getLocalThumbnail));
+  assert.equal(writes(), 0, 'a hit only queues an LRU update');
+  t.mock.timers.tick(500);
+  const entries = await store.localThumbnailCacheEntries();
+  assert.equal(writes(), 1);
+  assert.deepEqual(entries.map(e => [e.key, e.updatedAt]), [['a', 1500], ['b', 1500]]);
+  await store.getLocalThumbnail('a');
+  await store.deleteLocalThumbnail('a');
+  t.mock.timers.tick(500);
+  assert.deepEqual((await store.localThumbnailCacheEntries()).map(e => e.key), ['b'], 'late touches never recreate removed metadata');
+  await store.getLocalThumbnail('b');
+  store.closeThumbnailDatabase();
+  assert.equal((await store.localThumbnailCacheEntries())[0]?.updatedAt, 2500, 'close flushes pending touches without reopening');
+});
+
 test('a blocked thumbnail upgrade can be retried and late successes release the connection', async t => {
   const { IDBFactory } = await import('fake-indexeddb');
   const { closeThumbnailDatabase, localThumbnailCacheEntries } = await import('../../src/thumbnails/local-store.ts');

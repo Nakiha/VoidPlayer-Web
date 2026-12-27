@@ -13,6 +13,68 @@ try {
       await page.goto('http://127.0.0.1:' + web.httpServer.address().port + '/thumbnail-test');
       const ranges = [];
       page.on('request', request => { if (request.headers().range || /\/api\/media\//.test(request.url())) ranges.push(request.url()); });
+      const loading = await page.evaluate(async () => {
+        const { installLibraryThumbnails } = await import('/src/ui/library-thumbnails.ts');
+        const { localCacheKey } = await import('/shared/thumbnails/contract.ts');
+        const { putLocalThumbnail, localThumbnailCacheEntries } = await import('/src/thumbnails/local-store.ts');
+        const { getLiveObjectUrl } = await import('/src/thumbnails/client.ts');
+        const list = document.createElement('div'), controller = new AbortController();
+        list.style.marginTop = '4000px';
+        document.body.append(list);
+        const item = i => ({ name: i + '.mp4', size: 1, lastModified: 2 });
+        const key = localCacheKey(item(0).name, 1, 2);
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 4;
+        canvas.getContext('2d').fillRect(0, 0, 4, 4);
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg'));
+        if (!await putLocalThumbnail({ key, blob, width: 4, height: 4, sourcePtsUs: 0, updatedAt: 1 })) throw Error('missing seed');
+        const reads = [], active = new Set();
+        const { observe, disconnect } = MutationObserver.prototype, get = IDBObjectStore.prototype.get;
+        let global = false;
+        MutationObserver.prototype.observe = function(node, options) {
+          if (node === document.documentElement) global = true;
+          if (node === list) active.add(this);
+          return observe.call(this, node, options);
+        };
+        MutationObserver.prototype.disconnect = function() { active.delete(this); return disconnect.call(this); };
+        IDBObjectStore.prototype.get = function(k) {
+          if (this.name === 'thumbs') reads.push(k);
+          return get.call(this, k);
+        };
+        const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+        try {
+          const thumbs = installLibraryThumbnails([list], controller.signal);
+          for (let i = 0; i < 50; i++) {
+            const row = document.createElement('div');
+            row.style.height = '140px';
+            list.append(row);
+            thumbs.attach(row, item(i));
+          }
+          await frame();
+          await frame();
+          await localThumbnailCacheEntries();
+          const offscreen = { reads: reads.length, url: Boolean(getLiveObjectUrl(key)) };
+          list.firstChild.scrollIntoView();
+          const deadline = performance.now() + 5000;
+          while (!list.querySelector('img[data-thumb-decoded]') && performance.now() < deadline) await frame();
+          const img = list.querySelector('img[data-thumb-decoded]');
+          const decoded = !!img && img.dataset.thumbKey === key && img.naturalWidth === 4;
+          list.replaceChildren();
+          await frame();
+          await frame();
+          return { offscreen, global, decoded, visibleReads: reads.length, cleared: !img?.getAttribute('src'), active: active.size };
+        } finally {
+          controller.abort();
+          list.remove();
+          MutationObserver.prototype.observe = observe;
+          MutationObserver.prototype.disconnect = disconnect;
+          IDBObjectStore.prototype.get = get;
+        }
+      });
+      assert.deepEqual(loading.offscreen, { reads: 0, url: false }, JSON.stringify(loading));
+      assert.ok(loading.decoded && loading.visibleReads > 0 && loading.visibleReads < 20, JSON.stringify(loading));
+      assert.ok(!loading.global && loading.cleared && !loading.active, JSON.stringify(loading));
+      console.log('PASS', name, 'local thumbnail visibility', loading);
       const result = await page.evaluate(async () => {
         const { offerFirstFrameCandidate } = await import('/src/thumbnails/offer.ts');
         const { runThumbnailTask } = await import('/src/thumbnails/tasks.ts');

@@ -18,11 +18,11 @@ export class ThumbnailUrlCache {
     return url;
   }
   retain(url: string) { this.retained.set(url, (this.retained.get(url) ?? 0) + 1); }
-  release(url: string) {
+  release(url: string, trim = true) {
     const count = (this.retained.get(url) ?? 0) - 1;
     if (count > 0) this.retained.set(url, count);
     else { this.retained.delete(url); if (this.retired.delete(url)) this.revoke(url); }
-    this.trim();
+    if (trim) this.trim();
   }
   private retire(url: string) { if (this.retained.has(url)) this.retired.add(url); else this.revoke(url); }
   trim() {

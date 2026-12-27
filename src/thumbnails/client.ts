@@ -1,171 +1,148 @@
 import { ThumbnailUrlCache } from './url-cache.ts';
 import { getLocalThumbnail } from './local-store.ts';
 
-export type ThumbnailImageOptions = { visibilityTarget?: Element; retainWhileHidden?: boolean };
-
 const objectUrls = new ThumbnailUrlCache();
-const images = new Map<HTMLImageElement, { key: string; serverUrl?: string; url?: string; visible: boolean; target: Element; retainWhileHidden: boolean }>();
-const imageTargets = new Map<Element, HTMLImageElement>();
-let imageObserver: IntersectionObserver | undefined;
-let mutationObserver: MutationObserver | undefined;
-const preparedImages = new WeakSet<HTMLImageElement>();
-function concealImage(img: HTMLImageElement) {
-  img.style.visibility = 'hidden'; delete img.dataset.thumbDecoded;
-}
-function prepareImage(img: HTMLImageElement) {
-  if (preparedImages.has(img)) return;
-  preparedImages.add(img); concealImage(img);
-  img.addEventListener('error', () => { if (!img.naturalWidth) concealImage(img); });
-  img.addEventListener('load', () => {
-    const source = img.getAttribute('src');
-    if (!source) return;
-    void img.decode().then(() => {
-      if (!images.has(img) || img.getAttribute('src') !== source || !img.naturalWidth) return;
-      img.parentElement?.removeAttribute('data-thumb-pending'); img.dataset.thumbDecoded = 'true'; img.style.visibility = '';
-    }).catch(() => { if (img.getAttribute('src') === source) concealImage(img); });
-  });
-}
-function assignImageUrl(img: HTMLImageElement, url: string) {
-  if (img.getAttribute('src') === url) return;
-  concealImage(img); img.src = url;
-}
-function observeImage(img: HTMLImageElement, key: string, serverUrl?: string, options?: ThumbnailImageOptions) {
-  prepareImage(img);
-  const previous = images.get(img), target = options?.visibilityTarget ?? previous?.target ?? img;
-  const retainWhileHidden = options?.retainWhileHidden ?? previous?.retainWhileHidden ?? false;
-  if (previous && previous.key === key && previous.target === target) {
-    previous.serverUrl = serverUrl; previous.retainWhileHidden = retainWhileHidden; return;
-  }
-  if (previous) {
-    if (previous.url) objectUrls.release(previous.url);
-    imageObserver?.unobserve(previous.target);
-    imageTargets.delete(previous.target);
-  }
-  images.set(img, { key, serverUrl, visible: !serverUrl || typeof IntersectionObserver === 'undefined', target, retainWhileHidden });
-  imageTargets.set(target, img);
-  imageObserver ??= typeof IntersectionObserver === 'undefined' ? undefined : new IntersectionObserver(entries => {
-    for (const entry of entries) {
-      const image = imageTargets.get(entry.target);
-      if (!image) continue;
-      const record = images.get(image);
-      if (!record) continue;
-      record.visible = entry.isIntersecting;
-      if (record.visible) fillThumbnailImage(image, record.key, record.serverUrl);
-      else if (!record.retainWhileHidden) {
-        if (record.url) objectUrls.release(record.url);
-        record.url = undefined; concealImage(image); image.removeAttribute('src'); image.dataset.thumbSrc = '';
-      }
-    }
-  }, { rootMargin: '100px' });
-  imageObserver?.observe(target);
-  if (!mutationObserver && typeof MutationObserver !== 'undefined') {
-    mutationObserver = new MutationObserver(() => {
-      for (const [image, record] of images) if (!image.isConnected) {
-        if (record.url) objectUrls.release(record.url);
-        imageObserver?.unobserve(record.target);
-        imageTargets.delete(record.target);
-        images.delete(image);
-        concealImage(image); image.removeAttribute('src'); image.dataset.thumbSrc = '';
-      }
-      objectUrls.trim();
-    });
-    mutationObserver.observe(document.documentElement, { childList: true, subtree: true });
-  }
-}
-function showObjectUrl(img: HTMLImageElement, url: string) {
-  const record = images.get(img);
-  if (!record?.visible) return;
-  if (record.url !== url) {
-    objectUrls.retain(url);
-    if (record.url) objectUrls.release(record.url);
-    record.url = url;
-  }
-  img.dataset.thumbSrc = url; assignImageUrl(img, url);
-}
-
 const listeners = new Set<(key: string) => void>();
-
-/** Subscribe to per-key completion; only the matching row patches, no rerender. */
-export function onThumbnailReady(listener: (key: string) => void): () => void {
-  listeners.add(listener);
-  return () => { listeners.delete(listener); };
+let trimQueued = false;
+function scheduleTrim() {
+  if (trimQueued) return;
+  trimQueued = true;
+  queueMicrotask(() => { trimQueued = false; objectUrls.trim(); });
 }
 
-export function notifyThumbnailReady(key: string) {
-  for (const listener of [...listeners]) {
+export function getLiveObjectUrl(key: string): string | undefined { return objectUrls.get(key); }
+
+function trackObjectUrl(key: string, blob: Blob) {
+  const url = objectUrls.put(key, blob);
+  // Let synchronous consumers acquire the URL before checking unused capacity.
+  scheduleTrim();
+  return url;
+}
+
+export function publishLocalThumbnail(key: string, blob: Blob) {
+  const url = trackObjectUrl(key, blob);
+  for (const listener of listeners) {
     try { listener(key); } catch { /* A row patch must not break siblings. */ }
   }
-}
-
-export function getLiveObjectUrl(key: string): string | undefined {
-  return objectUrls.get(key);
-}
-
-function trackObjectUrl(key: string, blob: Blob): string {
-  const url = objectUrls.put(key, blob);
-  // Give synchronous row listeners a chance to acquire the newly published URL.
-  queueMicrotask(() => objectUrls.trim());
   return url;
 }
 
-/** Track an object URL without notifying: IDB-backed display for this page. */
-export function materializeThumbnailUrl(key: string, blob: Blob): string {
-  return trackObjectUrl(key, blob);
+type Cover = {
+  img: HTMLImageElement; box: HTMLElement; key: string; serverUrl?: string; url?: string;
+  visible: boolean; reading?: boolean; retried?: boolean; retry?: ReturnType<typeof setTimeout>;
+};
+function conceal(img: HTMLImageElement) {
+  img.style.visibility = 'hidden';
+  delete img.dataset.thumbDecoded;
 }
 
-/** Called after a Blob is stored locally: publish an ephemeral display URL. */
-export function publishLocalThumbnail(key: string, blob: Blob): string {
-  const url = trackObjectUrl(key, blob);
-  notifyThumbnailReady(key);
-  return url;
-}
-
-export function releaseThumbnailUrls() {
-  imageObserver?.disconnect(); mutationObserver?.disconnect();
-  imageObserver = undefined; mutationObserver = undefined; images.clear(); imageTargets.clear();
-  objectUrls.clear();
-}
-
-export function fillThumbnailImage(img: HTMLImageElement, key: string, serverUrl?: string, options?: ThumbnailImageOptions): void {
-  observeImage(img, key, serverUrl, options);
-  if (!images.get(img)?.visible) return;
-  if (img.dataset.thumbKey === key && img.dataset.thumbSrc && (
-    img.dataset.thumbSrc === objectUrls.get(key) ||
-    (serverUrl && img.dataset.thumbSrc === serverUrl)
-  )) return;
-  img.dataset.thumbKey = key;
-  const live = objectUrls.get(key);
-  if (live) {
-    img.dataset.thumbSrc = live;
-    img.decoding = 'async';
-    showObjectUrl(img, live);
-    return;
-  }
-  if (serverUrl) {
-    img.dataset.thumbSrc = serverUrl;
-    img.onerror = () => {
-      // Retry on re-entry, with one delayed retry for a busy server while still visible.
-      img.dataset.thumbSrc = '';
-      img.removeAttribute('src');
-      if (img.dataset.thumbRetry) return;
-      img.dataset.thumbRetry = 'true';
-      setTimeout(() => {
-        if (images.get(img)?.visible && img.isConnected && !img.hasAttribute('src')) fillThumbnailImage(img,key,serverUrl);
-      },3000);
-    };
-    assignImageUrl(img, serverUrl);
-    return;
-  }
-  void getLocalThumbnail(key).then(stored => {
-    if (!stored || img.dataset.thumbKey !== key || !img.isConnected || !images.get(img)?.visible) return;
-    if (objectUrls.get(key)) {
-      const currentLive = objectUrls.get(key)!;
-      if (img.dataset.thumbSrc === currentLive) return;
-      showObjectUrl(img, currentLive);
-      return;
+/** A cover keeps its decoded pixels through folding and moves between lists.
+ * Only the owning lists need removal observation, and only while they have covers. */
+export function installThumbnailImages(lists: HTMLElement[], signal: AbortSignal) {
+  const covers = new Map<Element, Cover>();
+  const visibility = typeof IntersectionObserver === 'undefined' ? undefined : new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      const cover = covers.get(entry.target);
+      if (!cover) continue;
+      cover.visible = entry.isIntersecting;
+      if (cover.visible) fill(cover);
     }
-    const url = trackObjectUrl(key, stored.blob);
-    if (img.dataset.thumbSrc === url) return;
-    showObjectUrl(img, url);
+  }, { rootMargin: '100px' });
+  const removals = new MutationObserver(records => {
+    for (const record of records) for (const node of record.removedNodes) {
+      if (!(node instanceof Element) || node.isConnected) continue;
+      if (node instanceof HTMLImageElement) release(node);
+      else for (const img of node.querySelectorAll<HTMLImageElement>('img[data-thumb-key]')) release(img);
+    }
   });
+  const images = new WeakMap<HTMLImageElement, Cover>();
+
+  function release(img: HTMLImageElement, force = false) {
+    const cover = images.get(img);
+    if (!cover || (!force && img.isConnected)) return;
+    images.delete(img);
+    covers.delete(cover.box);
+    visibility?.unobserve(cover.box);
+    clearTimeout(cover.retry);
+    if (cover.url) {
+      objectUrls.release(cover.url, false);
+      scheduleTrim();
+    }
+    img.onload = img.onerror = null;
+    conceal(img);
+    img.removeAttribute('src');
+    if (!covers.size) removals.disconnect();
+  }
+
+  function show(cover: Cover, url: string) {
+    const { img, box } = cover;
+    if (img.getAttribute('src') === url) return;
+    if (url !== cover.serverUrl) {
+      objectUrls.retain(url);
+      if (cover.url) objectUrls.release(cover.url);
+      cover.url = url;
+    }
+    conceal(img);
+    img.onload = () => {
+      void img.decode().then(() => {
+        if (!images.has(img) || img.getAttribute('src') !== url || !img.naturalWidth) return;
+        delete box.dataset.thumbPending;
+        img.dataset.thumbDecoded = 'true';
+        img.style.visibility = '';
+      }).catch(() => { if (img.getAttribute('src') === url) conceal(img); });
+    };
+    img.onerror = () => {
+      if (!img.naturalWidth) conceal(img);
+      if (url !== cover.serverUrl || !images.has(img)) return;
+      img.removeAttribute('src');
+      if (cover.retried) return;
+      cover.retried = true;
+      cover.retry = setTimeout(() => {
+        if (img.isConnected && !img.hasAttribute('src')) fill(cover);
+      }, 3000);
+    };
+    img.src = url;
+  }
+
+  function fill(cover: Cover) {
+    const { img, key, serverUrl } = cover;
+    if (!cover.visible || !images.has(img)) return;
+    const url = objectUrls.get(key) ?? serverUrl;
+    if (url) { show(cover, url); return; }
+    if (cover.reading) return;
+    cover.reading = true;
+    void getLocalThumbnail(key).then(stored => {
+      cover.reading = false;
+      if (!stored || !img.isConnected || !images.has(img) || !cover.visible) return;
+      show(cover, objectUrls.get(key) ?? trackObjectUrl(key, stored.blob));
+    });
+  }
+
+  function patch(key: string) {
+    for (const cover of covers.values()) if (cover.key === key && cover.visible) fill(cover);
+  }
+  listeners.add(patch);
+  signal.addEventListener('abort', () => {
+    listeners.delete(patch);
+    for (const cover of covers.values()) release(cover.img, true);
+    visibility?.disconnect();
+    removals.disconnect();
+    if (!listeners.size) objectUrls.clear();
+  }, { once: true });
+
+  return (box: HTMLElement, img: HTMLImageElement, key: string, serverUrl?: string) => {
+    conceal(img);
+    img.dataset.thumbKey = key;
+    // Reconciliation can replace a freshly created box with an already decoded
+    // one in the same turn. Do not observe (or load) the discarded replacement.
+    queueMicrotask(() => {
+      if (signal.aborted || !img.isConnected || !lists.some(list => list.contains(box))) return;
+      if (!covers.size) for (const list of lists) removals.observe(list, { childList: true, subtree: true });
+      const cover: Cover = { img, box, key, serverUrl, visible: !visibility };
+      covers.set(box, cover);
+      images.set(img, cover);
+      if (visibility) visibility.observe(box);
+      else fill(cover);
+    });
+  };
 }
