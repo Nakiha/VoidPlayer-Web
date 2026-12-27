@@ -1,5 +1,6 @@
 import { referenceVersion } from '../shared/media/io/media-reference.ts';
 import { mkdirSync } from 'node:fs';
+import { deflateSync, inflateSync } from 'node:zlib';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { openIndexDatabase } from './sqlite.ts';
@@ -14,17 +15,51 @@ import type { AnnotationRecord, AnnotationPage, AnnotationDocument } from '../sh
 const validId = (id: unknown): id is string => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,200}$/.test(id);
 export const ANNOTATION_BYTES = 512 * 1024;
 export const ANNOTATION_EVENT_RETENTION = 10000;
+
+function recordOf(row: Record<string, unknown>): AnnotationRecord {
+  return { id: String(row.id), space: String(row.space), revision: Number(row.revision), sequence: Number(row.sequence),
+    deleted: !!row.deleted, updatedAt: String(row.updated_at), updatedBy: String(row.updated_by), document: JSON.parse(String(row.document)) };
+}
+
+// The event retention window never limits operation replay. Keep old TEXT
+// receipts readable and use a checksummed zlib BLOB for large new snapshots.
+function encodeReceipt(record: AnnotationRecord) {
+  const json = JSON.stringify(record);
+  const bytes = Buffer.byteLength(json);
+  if (bytes < 4096) return json;
+  const packed = deflateSync(json, { level: 1 });
+  return packed.byteLength < bytes ? packed : json;
+}
+
+function decodeReceipt(value: unknown): AnnotationRecord {
+  if (typeof value === 'string') return JSON.parse(value);
+  if (!(value instanceof Uint8Array)) throw Error('标注操作回执损坏。');
+  return JSON.parse(inflateSync(value, { maxOutputLength: ANNOTATION_BYTES + 8192 }).toString('utf8'));
+}
+
+function boundedPage(rows: Iterable<Record<string, unknown>>, limit: number) {
+  const entries: AnnotationRecord[] = [];
+  let bytes = 0;
+  for (const row of rows) {
+    bytes += Buffer.byteLength(String(row.document));
+    if (entries.length === limit || (entries.length && bytes > ANNOTATION_BYTES)) return { entries, more: true };
+    entries.push(recordOf(row));
+  }
+  return { entries, more: false };
+}
+
 export class AnnotationStore {
   private db: ReturnType<typeof openIndexDatabase>;
   constructor(file: string) {
     if (file !== ':memory:') mkdirSync(path.dirname(file), { recursive: true });
     const db = this.db = openIndexDatabase(file);
     const version = Number(db.prepare('PRAGMA user_version').get()!.user_version);
-    if (version > 5) { db.close(); throw new Error('标注数据库来自更新的程序。'); }
+    if (version > 6) { db.close(); throw new Error('标注数据库来自更新的程序。'); }
     db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=1000;
       CREATE TABLE IF NOT EXISTS spaces(id TEXT PRIMARY KEY,name TEXT NOT NULL,created_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS annotations(space TEXT NOT NULL,id TEXT NOT NULL,revision INTEGER NOT NULL,sequence INTEGER NOT NULL,deleted INTEGER NOT NULL,updated_at TEXT NOT NULL,updated_by TEXT NOT NULL,document TEXT NOT NULL,PRIMARY KEY(space,id));
       CREATE INDEX IF NOT EXISTS annotation_sequence ON annotations(space,sequence);
+      CREATE INDEX IF NOT EXISTS annotation_by_state ON annotations(space,deleted,sequence);
       CREATE TABLE IF NOT EXISTS annotation_clock(id INTEGER PRIMARY KEY,sequence INTEGER NOT NULL);
       INSERT OR IGNORE INTO annotation_clock VALUES(1,0);
       CREATE TABLE IF NOT EXISTS annotation_operations(id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,result TEXT NOT NULL);
@@ -35,16 +70,7 @@ export class AnnotationStore {
       CREATE INDEX IF NOT EXISTS annotation_events_space ON annotation_events(space,sequence);
       CREATE TABLE IF NOT EXISTS annotation_event_floor(id INTEGER PRIMARY KEY,sequence INTEGER NOT NULL);
       INSERT OR IGNORE INTO annotation_event_floor SELECT 1,sequence FROM annotation_clock WHERE id=1;
-      PRAGMA user_version=5;`);
-  }
-  /** Keep current and replayable shared evidence intact when private results
-   * are released. IDs are validated by the caller and the bound LIKE parameter
-   * is deliberately conservative: historical references also pin the result. */
-  referencesQualityResult(id:string){
-    const pattern='%'+id+'%';
-    return !!this.db.prepare('SELECT 1 FROM annotations WHERE document LIKE ? LIMIT 1').get(pattern)
-      ||!!this.db.prepare('SELECT 1 FROM annotation_operations WHERE result LIKE ? LIMIT 1').get(pattern)
-      ||!!this.db.prepare('SELECT 1 FROM annotation_events WHERE event LIKE ? LIMIT 1').get(pattern);
+      PRAGMA user_version=6;`);
   }
   spaces() {
     const rows = this.db.prepare("SELECT id,name,(SELECT document FROM annotations WHERE space=spaces.id ORDER BY sequence DESC LIMIT 1) AS document FROM spaces WHERE id GLOB 'media-*' ORDER BY created_at,id").all();
@@ -66,14 +92,14 @@ export class AnnotationStore {
   read(space: string, id: string): AnnotationRecord | null {
     this.space(space);
     const row = this.db.prepare('SELECT * FROM annotations WHERE space=? AND id=?').get(space, id);
-    return row ? { id: String(row.id), space, revision: Number(row.revision), sequence: Number(row.sequence), deleted: !!row.deleted, updatedAt: String(row.updated_at), updatedBy: String(row.updated_by), document: JSON.parse(String(row.document)) } : null;
+    return row ? recordOf(row) : null;
   }
   changes(space: string, cursor = 0): AnnotationPage {
     this.space(space);
     if (!Number.isSafeInteger(cursor) || cursor < 0) throw new AdminError(400, '标注同步位置无效。');
-    const rows = this.db.prepare('SELECT id,sequence FROM annotations WHERE space=? AND sequence>? ORDER BY sequence LIMIT 201').all(space, cursor);
-    const page: typeof rows = []; let bytes=0;
-    for(const row of rows.slice(0,200)){const size=Number(this.db.prepare('SELECT length(document) AS size FROM annotations WHERE space=? AND id=?').get(space,row.id)!.size);if(page.length && bytes+size>512*1024)break;page.push(row);bytes+=size;} return { entries: page.map(row => this.read(space, String(row.id))!), cursor: page.length ? Number(page.at(-1)!.sequence) : cursor, more: rows.length > page.length };
+    const rows = this.db.prepare('SELECT * FROM annotations WHERE space=? AND sequence>? ORDER BY sequence LIMIT 201').iterate(space, cursor);
+    const page = boundedPage(rows, 200);
+    return { ...page, cursor: page.entries.at(-1)?.sequence ?? cursor };
   }
   /** Bounded operation history, independent of both current rows and GUI consumers. */
   events(space: string, after?: number): AnnotationEventPage {
@@ -105,7 +131,9 @@ export class AnnotationStore {
       const receipt = this.db.prepare('SELECT fingerprint,result FROM annotation_operations WHERE id=?').get(operation.operationId);
       if (receipt) {
         if (receipt.fingerprint !== fingerprint) throw new AdminError(409, '操作编号已用于不同的内容。', 'operation-id-reused');
-        this.db.exec('COMMIT'); return JSON.parse(String(receipt.result));
+        const original = decodeReceipt(receipt.result);
+        this.db.exec('COMMIT');
+        return original;
       }
       const current = this.read(space, operation.id), now = new Date().toISOString();
       const document = applyAnnotationOperation(operation, current, actor, now);
@@ -119,7 +147,7 @@ export class AnnotationStore {
       this.db.prepare('INSERT INTO annotations VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(space,id) DO UPDATE SET revision=excluded.revision,sequence=excluded.sequence,deleted=excluded.deleted,updated_at=excluded.updated_at,updated_by=excluded.updated_by,document=excluded.document')
         .run(space, record.id, record.revision, sequence, Number(record.deleted), now, actor.id, json);
       this.db.prepare('DELETE FROM annotation_previews WHERE space=? AND id=?').run(space, record.id);
-      this.db.prepare('INSERT INTO annotation_operations VALUES(?,?,?)').run(operation.operationId, fingerprint, JSON.stringify(record));
+      this.db.prepare('INSERT INTO annotation_operations VALUES(?,?,?)').run(operation.operationId, fingerprint, encodeReceipt(record));
       this.db.prepare('INSERT INTO annotation_events VALUES(?,?,?)').run(sequence, space, JSON.stringify(annotationEvent(record, operation, actor, requestId)));
       const floor = Math.max(0, sequence - ANNOTATION_EVENT_RETENTION);
       this.db.prepare('DELETE FROM annotation_events WHERE sequence<=?').run(floor);
@@ -134,11 +162,13 @@ export class AnnotationStore {
   list(space: string, search = '', deleted = false, before = Number.MAX_SAFE_INTEGER) {
     this.space(space);
     if (search.length > 200 || !Number.isSafeInteger(before) || before < 0) throw new AdminError(400, '标注筛选无效。');
-    const rows = this.db.prepare('SELECT id,sequence FROM annotations WHERE space=? AND deleted=? AND sequence<? AND instr(lower(document),lower(?))>0 ORDER BY sequence DESC LIMIT 41').all(space, Number(deleted), before, search);
-    const entries = rows.slice(0,40).map(row=>this.read(space,String(row.id))!);
+    const sql = 'SELECT * FROM annotations WHERE space=? AND deleted=? AND sequence<?'
+      + (search ? ' AND instr(lower(document),lower(?))>0' : '') + ' ORDER BY sequence DESC LIMIT 41';
+    const rows = this.db.prepare(sql).iterate(space, Number(deleted), before, ...(search ? [search] : []));
+    const { entries, more } = boundedPage(rows, 40);
     const totals = this.db.prepare('SELECT count(*) AS count FROM annotations WHERE space=? AND deleted=?').get(space,Number(deleted))!;
     const bytes = this.db.prepare('SELECT coalesce(sum(length(data)),0) AS bytes FROM annotation_previews WHERE space=?').get(space)!;
-    return { entries, next: rows.length>40 ? entries.at(-1)!.sequence : null, count: Number(totals.count), previewBytes: Number(bytes.bytes) };
+    return { entries, next: more ? entries.at(-1)!.sequence : null, count: Number(totals.count), previewBytes: Number(bytes.bytes) };
   }
   preview(space: string, id: string, revision: number) {
     const current = this.read(space, id);

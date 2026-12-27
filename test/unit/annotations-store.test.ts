@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { AnnotationStore } from '../../server/annotations.ts';
+import { openIndexDatabase } from '../../server/sqlite.ts';
 function fixtureStore(file: string) { const store = new AnnotationStore(file); store.ensureSpace('default', '共享评审'); return store; }
 import type { AnnotationDocument } from '../../shared/review/annotation-record.ts';
 const alice = { id: 'alice', name: 'Alice' }, bob = { id: 'bob', name: 'Bob' };
@@ -43,6 +44,35 @@ test('annotation spaces isolate data and changes paginate without losing deletio
   store.mutate('default',{operationId:'delete-first',id:'m-0',revision:1,action:'delete'},alice);
   const two=store.changes('default',one.cursor); assert.equal(two.entries.length,6); assert.equal(two.entries.at(-1)?.deleted,true);
  } finally {store.close();}
+});
+
+test('sync pages count UTF-8 bytes and compact large receipts survive deletion and restart', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'vp-large-receipt-')), file = path.join(dir, 'annotations.sqlite');
+  let store = fixtureStore(file);
+  const create = (id: string) => {
+    const doc = document(id);
+    doc.mark.replies = Array.from({ length: 50 }, (_, i) => ({ id: String(i), text: '片'.repeat(2000), createdAt: 'now', author: alice }));
+    return { operationId: 'create-' + id, id, revision: 0, action: 'put' as const, document: doc };
+  };
+  try {
+    const original = store.mutate('default', create('first'), alice);
+    const second = store.mutate('default', create('second'), alice);
+    const page = store.changes('default');
+    assert.deepEqual(page.entries.map(record => record.id), ['first']);
+    assert.equal(page.more, true);
+    assert.deepEqual(store.changes('default', page.cursor).entries, [second]);
+    store.mutate('default', { operationId: 'delete', action: 'delete', revision: 1, id: 'first' }, bob);
+    store.close();
+    store = fixtureStore(file);
+    const db = openIndexDatabase(file, { readOnly: true });
+    try {
+      const row = db.prepare("SELECT length(result) AS bytes FROM annotation_operations WHERE id='create-first'").get()!;
+      assert.ok(Number(row.bytes) < 10000);
+    } finally { db.close(); }
+    assert.deepEqual(store.mutate('default', create('first'), alice), original);
+    assert.equal(store.read('default', 'first')?.deleted, true);
+    assert.throws(() => store.mutate('default', create('first'), bob), { code: 'operation-id-reused' });
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('preview browsing is bounded, revision-aware and cannot undo cache clearing',()=>{
