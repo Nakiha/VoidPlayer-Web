@@ -3803,10 +3803,6 @@
     "source": "画笔样式无效。",
     "translation": "Invalid brush style."
   },
-  "diagnostic.mark.changedDraft": {
-    "source": "草稿已更新，请重新选择处理方式。",
-    "translation": "The draft changed. Choose how to handle it again."
-  },
   "diagnostic.mark.clientId": {
     "source": "操作客户端标识无效。",
     "translation": "Invalid operation client ID."
@@ -3826,10 +3822,6 @@
   "diagnostic.mark.empty": {
     "source": "标注不能为空。",
     "translation": "An annotation cannot be empty."
-  },
-  "diagnostic.mark.existingDraft": {
-    "source": "此页面已有这条标注的草稿，请先处理。",
-    "translation": "This annotation already has a draft on this page. Resolve it first."
   },
   "diagnostic.mark.id": {
     "source": "标注 ID 不一致。",
@@ -4660,8 +4652,8 @@
     "translation": "the workspace"
   },
   "diagnostic.source.changed": {
-    "source": "片源 {p0} 已发生变化，与工作区记录不一致（{p1}）。请重新选择片源并检查标注。",
-    "translation": "Source {p0} differs from the workspace record ({p1}). Select the source again and check your annotations."
+    "source": "片源 {source} 已发生变化，与工作区记录不一致（{changes}）。请重新选择片源并检查标注。",
+    "translation": "Source {source} differs from the workspace record ({changes}). Select the source again and check your annotations."
   },
   "diagnostic.source.dropCount": {
     "source": "请拖入一到八个视频文件。",

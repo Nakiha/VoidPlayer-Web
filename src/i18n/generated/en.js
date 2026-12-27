@@ -934,13 +934,11 @@ export default {
   "diagnostic.mark.addContent": () => "Add text or draw on the frame to save the annotation.",
   "diagnostic.mark.blocked": () => "Another page is blocking access to local annotation storage.",
   "diagnostic.mark.brush": () => "Invalid brush style.",
-  "diagnostic.mark.changedDraft": () => "The draft changed. Choose how to handle it again.",
   "diagnostic.mark.clientId": () => "Invalid operation client ID.",
   "diagnostic.mark.conflict": () => "Someone else edited or deleted this annotation. Your draft was kept.",
   "diagnostic.mark.drawLimit": () => "Too much drawing data.",
   "diagnostic.mark.drawings": () => "Invalid drawing data.",
   "diagnostic.mark.empty": () => "An annotation cannot be empty.",
-  "diagnostic.mark.existingDraft": () => "This annotation already has a draft on this page. Resolve it first.",
   "diagnostic.mark.id": () => "The annotation ID does not match.",
   "diagnostic.mark.immutableTarget": () => "You cannot change the media version or frame of an existing annotation.",
   "diagnostic.mark.missing": () => "This annotation does not exist.",
@@ -1148,7 +1146,7 @@ export default {
   "diagnostic.session.rollback": (d) => "Could not roll back " + d.context + " (" + d.phase + "): " + d.cause,
   "diagnostic.session.rollbackPresentation": (d) => "Could not roll back " + d.context + " (presentation): " + d.cause,
   "diagnostic.session.workspace": () => "the workspace",
-  "diagnostic.source.changed": (d) => "Source " + d.p0 + " differs from the workspace record (" + d.p1 + "). Select the source again and check your annotations.",
+  "diagnostic.source.changed": (d) => "Source " + d.source + " differs from the workspace record (" + d.changes + "). Select the source again and check your annotations.",
   "diagnostic.source.dropCount": () => "Drop one to eight video files.",
   "diagnostic.source.emptyTracks": (d) => "Not enough empty tracks. Available: " + d.p0 + ". Videos to add: " + d.p1 + ". Close some videos first.",
   "diagnostic.source.fileTime": (d) => "The modification time of “" + d.p0 + "” differs from the workspace record. Restored a file with the same name and size. Check your annotations if the content was replaced.",
@@ -1968,3 +1966,4 @@ export default {
   "workbench.expandPanel": (d) => "Expand " + d.panel,
   "workbench.pixels": (d) => d.p0 + " pixels"
 }
+export { default as diagnosticSources } from './diagnostics.js';

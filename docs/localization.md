@@ -8,7 +8,7 @@ Server-owned root restrictions and cache descriptions carry additive stable code
 
 The core and shared modules keep their raw strings in errors, workers, logs, events and API responses. At display time the UI can translate an entire recognized diagnostic. `locales/diagnostics.json` gives each Chinese source a stable `diagnostic.*` ID. Extraction checks `src/` and `shared/` for new error constructors, container validation helpers and structured failure reasons. It rejects missing mappings, ambiguous patterns and unused entries. Existing session error codes retain their UI messages. External details on coded media errors stay alongside the localized guidance.
 
-Use simple named placeholders in source order. Only `cause`, `context` and `operation` may contain another diagnostic. `fields` is a list of changed file attributes. Filenames and arbitrary values stay literal. A unit test exercises every registered entry with distinct placeholder values. The lookup is initialized on the first English diagnostic, outside the worker and playback paths.
+Use simple named placeholders in source order. Only `cause`, `context` and `operation` may contain another diagnostic. `fields` is a list of changed file attributes. Filenames and arbitrary values stay literal. A unit test exercises every registered entry with distinct placeholder values. The `changes` field from a workspace mismatch preserves filenames and translates the file name and size labels. The English locale loads the compiled diagnostic source table, so Chinese startup uses the original errors directly. The lookup is initialized on the first English diagnostic, outside the worker and playback paths.
 
 ## Editing messages
 

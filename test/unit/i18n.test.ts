@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createLocaleController, resolveLocale, parseLanguagePreference } from '../../src/i18n/locale.ts';
 import chinese from '../../src/i18n/generated/zh-CN.js';
-import english from '../../src/i18n/generated/en.js';
+import english, { diagnosticSources } from '../../src/i18n/generated/en.js';
+import { describeMediaMismatch } from '../../shared/media/io/media-identity.ts';
 import { mediaDiagnostic, MediaOpenError } from '../../shared/media/io/media-errors.ts';
 import { diagnosticMessage } from '../../src/ui/diagnostic-message.ts';
 import { setLanguage, t, th, msg, formatRecentDate } from '../../src/i18n.ts';
@@ -65,9 +66,19 @@ test('core diagnostics translate at display time while raw payloads and file nam
     assert.equal(diagnosticMessage('索引中没有某样本。'), '索引中没有某样本。');
     assert.equal(diagnosticMessage('本地文件 预览.mp4 已变化（文件名、大小），请重新选择。'),
       'Local file 预览.mp4 has changed (file name, size). Select it again.');
+    const mismatch = describeMediaMismatch('片源 1.mp4', [
+      { field: 'name', expected: '大小、a.mp4', actual: '文件名 b.mp4' }, { field: 'size', expected: 10, actual: 20 },
+    ]);
+    assert.equal(diagnosticMessage(mismatch),
+      'Source 片源 1.mp4 differs from the workspace record (file name 大小、a.mp4 → 文件名 b.mp4, size 10 → 20). Select the source again and check your annotations.');
+    assert.match(diagnosticMessage(describeMediaMismatch('a.mp4', [{ field: 'size', expected: 1, actual: 2 }])), /\(size 1 → 2\)/);
     const values = new Proxy({}, { get: (_, name) => 'value-' + String(name) });
-    for (const id of Object.keys(chinese) as (keyof typeof chinese)[]) {
-      if (id.startsWith('diagnostic.')) assert.equal(diagnosticMessage(chinese[id]!(values)), english[id]!(values), id);
+    const ids = Object.keys(english).filter(id => id.startsWith('diagnostic.'));
+    assert.ok(ids.length > 0);
+    assert.deepEqual(Object.keys(diagnosticSources), ids);
+    for (const id of ids as (keyof typeof english)[]) {
+      assert.equal(chinese[id], undefined, 'the startup catalog has no duplicate core strings');
+      assert.equal(diagnosticMessage(diagnosticSources[id]!(values)), english[id]!(values), id);
     }
   } finally {
     await setLanguage('zh-CN', { persist: false });

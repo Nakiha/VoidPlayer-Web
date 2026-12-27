@@ -4031,10 +4031,6 @@
     "source": "画笔样式无效。",
     "params": {}
   },
-  "diagnostic.mark.changedDraft": {
-    "source": "草稿已更新，请重新选择处理方式。",
-    "params": {}
-  },
   "diagnostic.mark.clientId": {
     "source": "操作客户端标识无效。",
     "params": {}
@@ -4053,10 +4049,6 @@
   },
   "diagnostic.mark.empty": {
     "source": "标注不能为空。",
-    "params": {}
-  },
-  "diagnostic.mark.existingDraft": {
-    "source": "此页面已有这条标注的草稿，请先处理。",
     "params": {}
   },
   "diagnostic.mark.id": {
@@ -4960,10 +4952,10 @@
     "params": {}
   },
   "diagnostic.source.changed": {
-    "source": "片源 {p0} 已发生变化，与工作区记录不一致（{p1}）。请重新选择片源并检查标注。",
+    "source": "片源 {source} 已发生变化，与工作区记录不一致（{changes}）。请重新选择片源并检查标注。",
     "params": {
-      "p0": "string | number",
-      "p1": "string | number"
+      "changes": "string | number",
+      "source": "string | number"
     }
   },
   "diagnostic.source.dropCount": {

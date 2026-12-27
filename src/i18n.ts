@@ -12,13 +12,16 @@ export function msg<K extends MessageKey>(id: K, _source: Sources[K]): Descripto
 type Args<K extends MessageKey> = keyof MessageParameters[K] extends never ? [] : [MessageParameters[K]];
 export const LANGUAGE_KEY = 'voidplayer.language';
 let englishAttempt = 0;
+let translateDiagnostic: ((raw: string) => string) | undefined;
 const englishCatalogURL = '__EN_CATALOG_URL__'; // Vite emits the compiled module, including its runtime dependencies.
 const controller = createLocaleController(zhCN, async () => {
   const attempt=englishAttempt++;
-  if(!attempt)return (await import('./i18n/generated/en.js')).default;
   // WebKit retains a failed module-map entry even after connectivity returns.
   // Use a new URL only on retry; successful catalogs remain cached by the controller.
-  return (await import(/* @vite-ignore */ `${englishCatalogURL}?retry=${attempt}`)).default;
+  const english: typeof import('./i18n/generated/en.js') = attempt === 0 ? await import('./i18n/generated/en.js')
+    : await import(/* @vite-ignore */ `${englishCatalogURL}?retry=${attempt}`);
+  translateDiagnostic = createDiagnosticTranslator(english.diagnosticSources, controller.message);
+  return english.default;
 }, (locale,preference,persist) => {
   if(typeof document !== 'undefined')document.documentElement.lang=locale;
   if(persist)try { if(preference==='system')localStorage.removeItem(LANGUAGE_KEY);else localStorage.setItem(LANGUAGE_KEY,preference); }catch { /* Switching works in restricted storage contexts. */ }
@@ -27,8 +30,7 @@ export const getLocale=controller.getLocale;
 export const getLanguagePreference=controller.getPreference;
 export const getLocaleRevision=controller.getRevision;
 export const onLanguageChange=controller.subscribe;
-const translateDiagnostic = createDiagnosticTranslator(zhCN, controller.message);
-export function coreDiagnostic(raw: string) { return getLocale() === 'en' ? translateDiagnostic(raw) : raw; }
+export function coreDiagnostic(raw: string) { return getLocale() === 'en' && translateDiagnostic ? translateDiagnostic(raw) : raw; }
 export function t<K extends MessageKey>(descriptor: Descriptor<K>, ...args: Args<K>): string {
   return controller.message(descriptor as unknown as string,args[0] as Record<string,string|number> | undefined);
 }

@@ -54,6 +54,13 @@ export function createDiagnosticTranslator(sources: Catalog, format: Format) {
         if (values[name]) values[name] = translate(values[name], depth + 1);
       }
       if (values.fields) values.fields = values.fields.split('、').map(v => translate(v, depth + 1)).join(', ');
+      if (id === 'diagnostic.source.changed' && values.changes) {
+        // A file name can itself contain list separators or diagnostic text.
+        // Only the initial name label and the final numeric size pair are fields.
+        values.changes = values.changes
+          .replace(/^文件名 /, () => format('diagnostic.file.fieldName') + ' ')
+          .replace(/(^|、)大小 (?=\d+ → \d+$)/, (_, separator) => (separator ? ', ' : '') + format('diagnostic.file.fieldSize') + ' ');
+      }
       return format(id, values);
     }
     return raw;

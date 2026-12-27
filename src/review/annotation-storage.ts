@@ -122,27 +122,4 @@ export class AnnotationStorage {
     });
   }
   close() { this.database.close(); }
-
-  async claim(key: string, target: string) {
-    const db=await this.database.open();
-    await new Promise<void>((resolve,reject)=>{
-      const tx=db.transaction('drafts','readwrite'),store=tx.objectStore('drafts');let failure:Error|undefined;
-      const existing=store.get(target);existing.onsuccess=()=>{
-        if(existing.result){failure=new Error('此页面已有这条标注的草稿，请先处理。');tx.abort();return;}
-        const read=store.get(key);read.onsuccess=()=>{if(read.result){store.put({...read.result,key:target});store.delete(key);}};
-      };
-      tx.oncomplete=()=>resolve();tx.onabort=()=>reject(failure??tx.error);
-    });
-  }
-  async resolve(draft: AnnotationDraft, copy?: AnnotationDraft) {
-    const db=await this.database.open();
-    await new Promise<void>((resolve,reject)=>{
-      const tx=db.transaction('drafts','readwrite'),store=tx.objectStore('drafts');let failure:Error|undefined;
-      const read=store.get(draft.key);read.onsuccess=()=>{
-        if(!read.result || read.result.generation!==draft.generation){failure=new Error('草稿已更新，请重新选择处理方式。');tx.abort();return;}
-        if(copy)store.add(copy);store.delete(draft.key);
-      };
-      tx.oncomplete=()=>resolve();tx.onabort=()=>reject(failure??tx.error);
-    });
-  }
 }
