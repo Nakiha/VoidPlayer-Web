@@ -6,7 +6,7 @@ type TimeInputOptions = {
   begin?(): void;
   /** Only track offsets opt into live frame alignment. */
   step?(direction: -1 | 1, from: number, signal: AbortSignal): Promise<number>;
-  stepFailed?(error: unknown): void;
+  failed?(error: unknown): void;
 };
 
 type Steps = { controller: AbortController; tail: Promise<void>; count: number };
@@ -15,7 +15,7 @@ type Steps = { controller: AbortController; tail: Promise<void>; count: number }
  * normal text fields retain native arrow editing and composition behavior. */
 export function installTimeInput(input: HTMLInputElement, options: TimeInputOptions) {
   let original = options.read(), preview: number | undefined;
-  let cancelled = false, committing = false, revision = 0, steps: Steps | undefined;
+  let disposed = false, cancelled = false, committing = false, revision = 0, steps: Steps | undefined;
   function cancelSteps() {
     revision++;
     steps?.controller.abort();
@@ -37,7 +37,17 @@ export function installTimeInput(input: HTMLInputElement, options: TimeInputOpti
       input.setAttribute('aria-description', String(error));
     }
   }
-  input.onfocus = () => {
+  function failed(error: unknown, token: number) {
+    if (token !== revision) return;
+    display(options.read());
+    if (error instanceof Error && error.name === 'AbortError') return;
+    if (options.failed) options.failed(error);
+    else {
+      input.setAttribute('aria-invalid', 'true');
+      input.setAttribute('aria-description', String(error));
+    }
+  }
+  const focus = input.onfocus = () => {
     cancelSteps();
     cancelled = committing = false;
     preview = undefined;
@@ -46,7 +56,7 @@ export function installTimeInput(input: HTMLInputElement, options: TimeInputOpti
     display(original);
     input.select();
   };
-  input.oninput = () => {
+  const change = input.oninput = () => {
     cancelSteps();
     committing = false;
     clearError();
@@ -68,13 +78,12 @@ export function installTimeInput(input: HTMLInputElement, options: TimeInputOpti
       if (signal.aborted) return;
       preview = value;
       display(value);
-      if (document.activeElement === input) input.select();
+      if (input.ownerDocument.activeElement === input) input.select();
     }).catch(error => {
       if (signal.aborted) return;
       cancelSteps();
       committing = false;
-      display(options.read());
-      if (!(error instanceof Error && error.name === 'AbortError')) options.stepFailed?.(error);
+      failed(error, revision);
     }).finally(() => {
       if (!--batch.count && steps === batch) {
         steps = undefined;
@@ -100,11 +109,17 @@ export function installTimeInput(input: HTMLInputElement, options: TimeInputOpti
         display(original);
       }
       if (blur) input.blur();
+    } catch (error) {
+      failed(error, token);
     } finally {
       if (token === revision) committing = false;
     }
   }
-  input.onkeydown = event => {
+  async function undoStep(value: number, token: number) {
+    try { await options.commit(value); }
+    catch (error) { failed(error, token); }
+  }
+  const keydown = input.onkeydown = (event: KeyboardEvent) => {
     if (event.isComposing || event.keyCode === 229) return;
     if (options.step && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
         && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
@@ -122,15 +137,23 @@ export function installTimeInput(input: HTMLInputElement, options: TimeInputOpti
       const undo = preview !== undefined && preview !== original && preview === options.read();
       display(undo ? original : options.read());
       input.blur();
-      if (undo) void options.commit(original);
+      if (undo) void undoStep(original, revision);
     }
   };
-  input.onblur = () => { void commit(false); };
+  const blur = input.onblur = () => { void commit(false); };
   display(original);
   return {
     sync(value: number) {
-      if (document.activeElement !== input && !committing && !steps) display(value);
+      if (!disposed && input.ownerDocument.activeElement !== input && !committing && !steps) display(value);
     },
-    dispose() { cancelled = true; cancelSteps(); },
+    dispose() {
+      if (disposed) return;
+      disposed = cancelled = true;
+      cancelSteps();
+      if (input.onfocus === focus) input.onfocus = null;
+      if (input.oninput === change) input.oninput = null;
+      if (input.onkeydown === keydown) input.onkeydown = null;
+      if (input.onblur === blur) input.onblur = null;
+    },
   };
 }

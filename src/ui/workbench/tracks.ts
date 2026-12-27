@@ -448,7 +448,7 @@ export function createTracksPane(shared: WorkbenchShared) {
             if (state.playing || state.busy || !source() || state.positionUs !== anchorUs) throw new DOMException('', 'AbortError');
             return session.stepTrackOffset(track.slot, direction, from, signal);
           },
-          stepFailed: error => void act(() => { throw error; }, 'ui.track-offset', { slot: track.slot }),
+          failed: error => void act(() => { throw error; }, 'ui.track-offset', { slot: track.slot }),
         }));
         const audio = createIconButton({ glyph: 'speakerMuted', label: audioLabel(state, track), className: 'track-audio' });
         audio.onclick = () => {

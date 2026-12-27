@@ -209,7 +209,12 @@ export function installAnalysisRangeEditor(deps: AnalysisRangeEditorDeps) {
         // 键盘提交/取消后焦点回到胶囊，下一次 Escape 才能关闭编辑器。
         if (keyboardExit) { keyboardExit = false; pill.focus({ preventScroll: true }); }
       }, { signal });
-      installTimeInput(input, {
+      const reportError = (error: unknown) => {
+        rangeError.textContent = diagnosticMessage(error instanceof Error ? error.message : String(error));
+        rangeError.hidden = false;
+      };
+      const editor = installTimeInput(input, {
+        failed: reportError,
         read: () => edgeValue(edge), format: formatAxis,
         parse: raw => {
           try {
@@ -220,13 +225,13 @@ export function installAnalysisRangeEditor(deps: AnalysisRangeEditorDeps) {
             rangeError.hidden = true;
             return value;
           } catch (error) {
-            rangeError.textContent = diagnosticMessage(error instanceof Error ? error.message : String(error));
-            rangeError.hidden = false;
+            reportError(error);
             throw error;
           }
         },
         commit: async value => { const range = viewRange(); rangeError.hidden = true; setView(edge === 'start' ? value : range.start, edge === 'start' ? range.end : value); },
       });
+      signal.addEventListener('abort', editor.dispose, { once: true });
     }
   }
 
