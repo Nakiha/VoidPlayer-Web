@@ -65,7 +65,7 @@ export class MediaIndexClient {
       } catch { /* local files and arbitrary URLs have no cache API */ }
     }
     this.transport = new IndexStreamTransport({ idleTimeoutMs, maxBytes, signal: this.controller.signal });
-    this.lookup = this.load().catch(() => null);
+    this.lookup = this.load().catch(() => null).finally(() => this.ffmpegConsumer?.releaseValidation());
   }
 
   private async load(): Promise<ServerIndexResult | null> {

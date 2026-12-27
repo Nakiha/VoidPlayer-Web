@@ -4,6 +4,8 @@ const BINARY_CHUNK = 24 * 1024;
 const TEXT_CHUNK = BINARY_CHUNK / 3 * 4;
 
 export function encodeBase64(bytes: Uint8Array): string {
+  const native = (bytes as Uint8Array & { toBase64?: () => string }).toBase64;
+  if (typeof native === 'function') return native.call(bytes);
   const parts: string[] = [];
   for (let start = 0; start < bytes.length; start += BINARY_CHUNK) {
     const chunk = bytes.subarray(start, start + BINARY_CHUNK);
@@ -13,9 +15,11 @@ export function encodeBase64(bytes: Uint8Array): string {
 }
 
 export function isBase64(value: unknown): value is string {
-  if (typeof value !== 'string' || value.length % 4 !== 0 || /[^A-Za-z0-9+/=]/.test(value)) return false;
-  const pad = value.indexOf('=');
-  return pad < 0 || pad === value.length - 1 || (pad === value.length - 2 && value.endsWith('=='));
+  if (typeof value !== 'string' || value.length % 4 !== 0) return false;
+  // Native decoders accept whitespace. The index protocol permits only the
+  // standard alphabet and one or two final padding characters.
+  const end = value.search(/[^A-Za-z0-9+/]/);
+  return end === -1 || (end === value.length - 1 && value.endsWith('=')) || (end === value.length - 2 && value.endsWith('=='));
 }
 
 export function decodeBase64(value: unknown, expectedBytes?: number): Uint8Array<ArrayBuffer> | null {
@@ -23,6 +27,11 @@ export function decodeBase64(value: unknown, expectedBytes?: number): Uint8Array
   const padding = value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0;
   const length = value.length / 4 * 3 - padding;
   if (expectedBytes !== undefined && length !== expectedBytes) return null;
+  const native = (Uint8Array as Uint8ArrayConstructor & { fromBase64?: (text: string) => Uint8Array<ArrayBuffer> }).fromBase64;
+  if (typeof native === 'function') {
+    const bytes = native.call(Uint8Array, value);
+    return bytes.length === length ? bytes : null;
+  }
   const bytes = new Uint8Array(length);
   for (let start = 0, offset = 0; start < value.length; start += TEXT_CHUNK) {
     const binary = atob(value.slice(start, start + TEXT_CHUNK));

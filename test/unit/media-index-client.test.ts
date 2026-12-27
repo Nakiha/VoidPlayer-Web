@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { FfmpegIndexConsumer } from '../../src/media/indexing/ffmpeg-index-consumer.ts';
 import { MediaIndexClient } from '../../src/media/indexing/media-index-client.ts';
 import { FFMPEG_INDEX_RECORD_BYTES } from '../../shared/media/indexing/ffmpeg-index-cache.ts';
 import {createServer} from 'node:http';
@@ -271,4 +272,36 @@ test('active index streams may outlast the per-request idle timeout', async () =
     client.close();
     globalThis.fetch = originalFetch;
   }
+});
+
+test('record batches reject gaps and duplicate ordinals atomically and release validation state without rescanning', t => {
+  const buildId = '44444444-4444-4444-8444-444444444444';
+  const identity = { kind: 'ffmpeg' as const, streamKey: 'video:0', schemaVersion: 3, indexerBuild: 'a'.repeat(40) };
+  const metadata = { schema: 3, kind: 'ffmpeg-container', size: 4096, codec: 'h264', timeBaseNum: 1, timeBaseDen: 90_000,
+    width: 1920, height: 1080, recordBytes: FFMPEG_INDEX_RECORD_BYTES, streamIndex: 0, indexerBuild: identity.indexerBuild,
+    firstPts: '0', originVerified: true };
+  const consumer = new FfmpegIndexConsumer({ maxBytes: 160 * 1024 * 1024, startedAt: performance.now(),
+    onRecordBatch: batch => { structuredClone(batch.records, { transfer: [batch.records.buffer] }); } });
+  consumer.accept({ type: 'manifest', protocol: 2, epoch: 1, kind: 'ffmpeg', encoding: 'ffmpeg-records-base64', state: 'streaming',
+    buildId, identity, metadata, recordBytes: FFMPEG_INDEX_RECORD_BYTES, lastSeq: -1 });
+  const batch = (seq: number, ordinals: number[], safePresentationUs = 0) => {
+    const bytes = Buffer.alloc(ordinals.length * FFMPEG_INDEX_RECORD_BYTES);
+    ordinals.forEach((n, i) => bytes.writeBigUInt64LE(BigInt(n), i * FFMPEG_INDEX_RECORD_BYTES + 40));
+    return consumer.accept({ type: 'batch', buildId, seq, count: ordinals.length, safePresentationUs, data: bytes.toString('base64') });
+  };
+  const complete = (lastSeq: number, frames: number) => consumer.accept({ type: 'complete', buildId, lastSeq, frames, stablePresentationUs: 0 });
+  assert.throws(() => batch(0, [2 ** 32]), /batch/);
+  assert.throws(() => batch(0, [2_000_000]), /batch/);
+  assert.equal(batch(0, [8192, 1, 0]), 'continue');
+  assert.throws(() => complete(0, 3), /不连续/);
+  assert.throws(() => batch(1, [2, 0]), /重复/);
+  assert.throws(() => batch(1, [3, 2, 3]), /batch/);
+  assert.throws(() => batch(1, [2], 1), /watermark/);
+  assert.equal(batch(1, Array.from({ length: 8190 }, (_, i) => 8191 - i)), 'continue');
+  const conversions = t.mock.method(globalThis, 'BigInt');
+  assert.equal(complete(1, 8193), 'complete');
+  assert.equal(conversions.mock.callCount(), 0, 'completion never walks the ordinal domain');
+  assert.equal(Reflect.get(consumer, 'ordinals').size, 0);
+  assert.equal(consumer.result()?.epoch, 1);
+  assert.equal(batch(2, [0]), 'stop', 'terminal consumers cannot re-admit released identities');
 });

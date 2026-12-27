@@ -8,6 +8,38 @@ export const FFMPEG_INDEX_RECORD_LIMIT = 2_000_000;
 // Base64 for two million 48-byte records is about 128 MiB.
 export const FFMPEG_INDEX_BYTES = 160 * 1024 * 1024;
 
+// Presentation order can differ from packet order. Allocate only the touched
+// 8192-packet pages, including when validating a small batch near the tail.
+const PAGE_SHIFT = 13, PAGE_BYTES = 1 << (PAGE_SHIFT - 3);
+export class FfmpegOrdinals {
+  private pages: Uint8Array[] = [];
+  private highest = -1;
+  private count = 0;
+  get size() { return this.count; }
+  // Every admitted value is unique and nonnegative, so the range is complete
+  // exactly when it has as many members as the interval [0, highest].
+  get contiguous() { return this.highest + 1 === this.count; }
+  has(value: number) {
+    return ((this.pages[value >>> PAGE_SHIFT]?.[(value >>> 3) & (PAGE_BYTES - 1)] ?? 0) & (1 << (value & 7))) !== 0;
+  }
+  add(value: number) {
+    if (!Number.isInteger(value) || value < 0 || value >= FFMPEG_INDEX_RECORD_LIMIT) return false;
+    const index = value >>> PAGE_SHIFT;
+    const page = this.pages[index] ??= new Uint8Array(Math.min(PAGE_BYTES, Math.ceil(FFMPEG_INDEX_RECORD_LIMIT / 8) - index * PAGE_BYTES));
+    const byte = (value >>> 3) & (PAGE_BYTES - 1), mask = 1 << (value & 7);
+    if (page[byte] & mask) return false;
+    page[byte] |= mask;
+    this.highest = Math.max(this.highest, value);
+    this.count++;
+    return true;
+  }
+  clear() {
+    this.pages.length = 0;
+    this.highest = -1;
+    this.count = 0;
+  }
+}
+
 export interface FfmpegIndexDocument extends FfmpegIndexRecovery {
   analysisConfiguration?: {framing: 'annexb'; source: 'in-band-nal'; data: string};
 
@@ -84,7 +116,7 @@ export function parseFfmpegIndex(value: unknown, size: number, expected?: Partia
   const view = new DataView(records.buffer, records.byteOffset, records.byteLength);
   let previous: bigint | undefined;
   let unknownPts = false;
-  const ordinals = new Set<bigint>();
+  const ordinals = new FfmpegOrdinals();
   const noTimestamp = -9223372036854775808n;
   for (let i = 0; i < doc.count; i++) {
     const offset = i * FFMPEG_INDEX_RECORD_BYTES;
@@ -93,15 +125,13 @@ export function parseFfmpegIndex(value: unknown, size: number, expected?: Partia
     const pos = view.getBigInt64(offset + 24, true);
     const packetSize = view.getInt32(offset + 32, true);
     const flags = view.getUint32(offset + 36, true);
-    const ordinal = view.getBigUint64(offset + 40, true);
     if (doc.indexIntegrity === 'prefix' && (pts === noTimestamp || dts === noTimestamp || dts > BigInt(doc.indexEndDts!))) return null;
     const key = (flags & 1) !== 0;
     const seekAnchor = (flags & 2) !== 0;
     if (packetSize < 0 || pos < -1n || (flags & ~3) !== 0
-      || ordinal >= BigInt(FFMPEG_INDEX_RECORD_LIMIT) || ordinals.has(ordinal)
+      || view.getUint32(offset + 44, true) !== 0 || !ordinals.add(view.getUint32(offset + 40, true))
       || (seekAnchor && (!key || pos < 0n || pts === noTimestamp || dts === noTimestamp))
       || (pts !== noTimestamp && (unknownPts || (previous !== undefined && pts < previous)))) return null;
-    ordinals.add(ordinal);
     if (pts === noTimestamp) unknownPts = true; else previous = pts;
   }
   return { document: doc, records };
@@ -121,10 +151,11 @@ export function ffmpegTicksToUs(ticks: bigint, num: number, den: number): number
 }
 /** The frontier ignores untimed records at the tail of the shared packet index. */
 export function lastFfmpegPts(records: Uint8Array, previous: bigint = FFMPEG_NO_TIMESTAMP): bigint {
+  if (records.byteLength % FFMPEG_INDEX_RECORD_BYTES) throw new Error('FFmpeg 索引记录长度无效。');
   const view = new DataView(records.buffer, records.byteOffset, records.byteLength);
-  for (let offset = 0; offset < records.byteLength; offset += FFMPEG_INDEX_RECORD_BYTES) {
+  for (let offset = records.byteLength - FFMPEG_INDEX_RECORD_BYTES; offset >= 0; offset -= FFMPEG_INDEX_RECORD_BYTES) {
     const pts = view.getBigInt64(offset, true);
-    if (pts !== FFMPEG_NO_TIMESTAMP) previous = pts;
+    if (pts !== FFMPEG_NO_TIMESTAMP) return pts;
   }
   return previous;
 }

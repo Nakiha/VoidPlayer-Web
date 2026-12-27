@@ -1,4 +1,7 @@
-import { FFMPEG_INDEX_RECORD_BYTES, FFMPEG_INDEX_RECORD_LIMIT, parseFfmpegIndex, FFMPEG_INDEX_SCHEMA, lastFfmpegPts, FFMPEG_NO_TIMESTAMP } from '../../../shared/media/indexing/ffmpeg-index-cache.ts';
+import {
+  FfmpegOrdinals, FFMPEG_INDEX_RECORD_BYTES, FFMPEG_INDEX_RECORD_LIMIT, parseFfmpegIndex,
+  FFMPEG_INDEX_SCHEMA, lastFfmpegPts, FFMPEG_NO_TIMESTAMP,
+} from '../../../shared/media/indexing/ffmpeg-index-cache.ts';
 import type { IndexStreamEvent, RecordManifest, RecordBatch, RecordComplete } from '../../../shared/media/indexing/index-stream-events.ts';
 import { validFfmpegRecovery } from '../../../shared/media/indexing/index-integrity.ts';
 import type { IndexStreamCursor, IndexStreamEventResult } from './index-stream-transport.ts';
@@ -24,7 +27,7 @@ export class FfmpegIndexConsumer {
   private previousSafeUs = -1;
   private lastKnownPts = FFMPEG_NO_TIMESTAMP;
   private untimedTail = false;
-  private ordinals = new Set<bigint>();
+  private readonly ordinals = new FfmpegOrdinals();
   private lastSeq = -1;
   private buildId?: string;
   private recordStream = false;
@@ -52,6 +55,7 @@ export class FfmpegIndexConsumer {
   }) { this.options = options; }
 
   accept(event: IndexStreamEvent): IndexStreamEventResult | 'unhandled' {
+    if (this.complete) return 'stop';
     if (event.type === 'manifest' && event.protocol === 2) {
       this.acceptManifest(event);
       return 'continue';
@@ -145,20 +149,20 @@ export class FfmpegIndexConsumer {
     if (!parsed) throw new Error('FFmpeg 索引记录 batch 内容无效。');
     const view = new DataView(parsed.records.buffer, parsed.records.byteOffset, parsed.records.byteLength);
     const safeTick = lastFfmpegPts(parsed.records, this.lastKnownPts);
-    const nextOrdinals: bigint[] = [];
     let untimedTail = this.untimedTail;
     for (let offset = 0; offset < parsed.records.byteLength; offset += FFMPEG_INDEX_RECORD_BYTES) {
-      const pts = view.getBigInt64(offset, true), ordinal = view.getBigUint64(offset + 40, true);
+      const pts = view.getBigInt64(offset, true), ordinal = view.getUint32(offset + 40, true);
       if (this.ordinals.has(ordinal) || (pts !== FFMPEG_NO_TIMESTAMP && (untimedTail || (this.lastKnownPts !== FFMPEG_NO_TIMESTAMP && pts < this.lastKnownPts)))) throw new Error('FFmpeg 索引包身份重复或跨批时间顺序无效。');
       if (pts === FFMPEG_NO_TIMESTAMP) untimedTail = true;
-      nextOrdinals.push(ordinal);
     }
     const firstPts = BigInt(String(this.recordManifest.metadata.firstPts));
     const expectedSafeUs = Math.max(0, Math.floor(Number(safeTick - firstPts) * 1_000_000
       * Number(this.recordManifest.metadata.timeBaseNum) / Number(this.recordManifest.metadata.timeBaseDen)));
     if (expectedSafeUs !== event.safePresentationUs) throw new Error('FFmpeg 索引 watermark 与记录末帧不匹配。');
     if (this.trace.firstIndexBatchMs === undefined) this.trace.firstIndexBatchMs = performance.now() - this.options.startedAt;
-    for (const ordinal of nextOrdinals) this.ordinals.add(ordinal);
+    // The parser already checked the high word, range and uniqueness within the batch.
+    // Commit only after the cross-batch and watermark checks, before a callback can detach the buffer.
+    for (let offset = 40; offset < view.byteLength; offset += FFMPEG_INDEX_RECORD_BYTES) this.ordinals.add(view.getUint32(offset, true));
     this.untimedTail = untimedTail; this.lastKnownPts = safeTick;
     this.options.onRecordBatch?.({ buildId: this.recordManifest.buildId, seq: event.seq, records: parsed.records,
       count: event.count, safePresentationUs: event.safePresentationUs });
@@ -170,7 +174,7 @@ export class FfmpegIndexConsumer {
   }
 
   private acceptComplete(event: RecordComplete) {
-    for (let i = 0; i < this.recordFrames; i++) if (!this.ordinals.has(BigInt(i))) throw new Error('FFmpeg 完整包索引序号不连续。');
+    if (!this.ordinals.contiguous || this.ordinals.size !== this.recordFrames) throw new Error('FFmpeg 完整包索引序号不连续。');
     if (!this.recordManifest || event.buildId !== this.buildId || event.lastSeq !== this.lastSeq
       || event.frames !== this.recordFrames || !Number.isSafeInteger(event.stablePresentationUs)
       || event.stablePresentationUs !== this.previousSafeUs
@@ -181,8 +185,10 @@ export class FfmpegIndexConsumer {
     this.options.onRecordComplete?.(this.recordManifest, this.recordFrames);
     this.trace.indexCompleteMs = performance.now() - this.options.startedAt;
     this.complete = true;
+    this.releaseValidation();
   }
 
+  releaseValidation() { this.ordinals.clear(); }
   cursor(): IndexStreamCursor { return { after: this.lastSeq, ...(this.buildId ? { buildId: this.buildId } : {}) }; }
   get isActive() { return this.active; }
   get isComplete() { return this.complete; }

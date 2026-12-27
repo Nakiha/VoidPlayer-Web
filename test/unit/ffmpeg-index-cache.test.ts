@@ -112,3 +112,30 @@ test('progressive timing only revisits the old tail and agrees with one-shot VFR
   assert.deepEqual(relative, ticks.map(t => us(t) - us(ticks[0])));
   assert.deepEqual(lengths, ticks.map((t, i) => us(durations[i] || (i + 1 < ticks.length ? ticks[i + 1] - t : t - ticks[i - 1]))));
 });
+
+test('typed-array Base64 codecs are used when present, reject invalid input and never read adjacent bytes', t => {
+  const encode = t.mock.fn(function (this: Uint8Array) { return Buffer.from(this).toString('base64'); });
+  const decode = t.mock.fn((text: string) => {
+    if (/[^A-Za-z0-9+/=\s]/.test(text)) throw new SyntaxError();
+    return Uint8Array.from(atob(text), c => c.charCodeAt(0));
+  });
+  for (const [object, key, value] of [[Uint8Array, 'fromBase64', decode], [Uint8Array.prototype, 'toBase64', encode]] as const) {
+    const previous = Object.getOwnPropertyDescriptor(object, key);
+    Object.defineProperty(object, key, { value, configurable: true });
+    t.after(() => {
+      if (previous) Object.defineProperty(object, key, previous);
+      else Reflect.deleteProperty(object, key);
+    });
+  }
+  const bytes = new Uint8Array([99, 0, 255, 238, 30, 99]).subarray(1, 5);
+  assert.equal(encodeBase64(bytes), 'AP/uHg==');
+  assert.equal(encode.mock.callCount(), 1);
+  assert.equal(decodeBase64('AP/uHg==', 3), null);
+  assert.equal(decode.mock.callCount(), 0, 'reject size mismatches before allocating the decoded buffer');
+  assert.deepEqual(decodeBase64('AP/uHg==', 4), bytes);
+  assert.equal(decode.mock.callCount(), 1);
+  for (const value of ['    ', 'AA==    ', 'AA==AA==', 'AAA=', 'AAA ', '__--', 'A1==AD==', 'a\nAA', 'aézz']) {
+    if (value === 'AAA=') assert.deepEqual(decodeBase64(value), new Uint8Array(2));
+    else assert.equal(decodeBase64(value), null, value);
+  }
+});
