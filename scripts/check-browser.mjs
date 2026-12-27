@@ -2439,7 +2439,11 @@ try {
       window.activityStartedAt = Date.now() - 15000;
       window.publishActivity = load => { window.activityState.mediaLoad = load; listener(); };
       window.activityLife = new AbortController();
-      SourceActivityFixture.installSourceActivity({ getState: () => window.activityState, subscribe: cb => { listener = cb; return () => {}; }, cancelLoad: () => window.publishActivity({ ...window.activityState.mediaLoad, state: 'cancelled', finishedAt: Date.now() }) }, window.activityLife.signal);
+      SourceActivityFixture.installSourceActivity({
+        getViewState: () => window.activityState,
+        subscribe: cb => { listener = cb; return () => {}; },
+        cancelLoad: () => window.publishActivity({ ...window.activityState.mediaLoad, state: 'cancelled', finishedAt: Date.now() }),
+      }, window.activityLife.signal);
     });
     const toggle = page.locator('#source-activity-toggle'), tabs = page.locator('#source-activity-tracks');
     assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
