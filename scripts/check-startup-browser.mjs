@@ -33,8 +33,10 @@ try {
     for (const theme of ['dark', 'light']) {
       const page = await browser.newPage({locale:'zh-CN',  colorScheme: theme });
       const errors = []; page.on('pageerror', error => errors.push(error.message));
-      const qualityRequests = [], parserRequests = [];
+      const qualityRequests = [], parserRequests = [], panelRequests = [];
       page.on('request', request => {
+        const panel = new URL(request.url()).pathname.match(/\/src\/ui\/(settings|logging\/panel)\.ts$/);
+        if (panel) panelRequests.push(panel[1]);
         if (/\/src\/ui\/quality-(?:roi|evidence)\.ts/.test(request.url())) qualityRequests.push(request.url());
         if (/\/node_modules\/mediabunny\/|\/mediabunny\.js(?:\?|$)|\/src\/analysis\/metadata\/native-adapter\.ts/.test(request.url())) parserRequests.push(request.url());
       });
@@ -84,6 +86,7 @@ try {
       releaseHealth();
       await page.locator('#identity-welcome').waitFor();
       assert.equal(qualityRequests.length, 0, 'unused measurement and evidence dialogs do not load at startup');
+      assert.deepEqual(panelRequests, [], 'inactive panels stay outside the initial graph');
       assert.equal(parserRequests.length, 0, `media parsing is loaded only when a media source is opened: ${parserRequests.join(', ')}`);
       assert.equal(healthRequests, 1, 'welcome reuses the initial identity confirmation');
       await page.locator('#identity-welcome').evaluate(async el => { await Promise.all(el.getAnimations({ subtree: true }).map(a => a.finished)); });
@@ -91,8 +94,30 @@ try {
       if (theme === 'dark') {
         await page.locator('#identity-welcome [data-guest]').click();
         await page.locator('#identity-welcome').waitFor({state:'detached'});
+        let releaseSettings;
+        const settingsGate = new Promise(resolve => { releaseSettings = resolve; });
+        await page.route('**/src/ui/settings.ts*', async route => {
+          const response = await route.fetch();
+          await settingsGate;
+          const body = (await response.text()) + '\nrequestAnimationFrame(() => { window.settingsEvaluated = true; });';
+          await route.fulfill({ response, body });
+        });
+        const settingsRequest = page.waitForRequest('**/src/ui/settings.ts*');
+        await page.locator('#settings-open').click();
+        await settingsRequest;
+        assert.equal(await page.locator('#settings-open').getAttribute('aria-busy'), 'true');
+        await page.keyboard.press('Escape');
+        releaseSettings();
+        await page.waitForFunction(() => window.settingsEvaluated);
+        assert.equal(await page.locator('#settings').isVisible(), false, 'a cancelled open cannot steal focus after a late import');
+        assert.equal(await page.locator('#settings-open').getAttribute('aria-busy'), null);
         await page.locator('#settings-open').click();
         await page.locator('#settings-tab-experimental').click();
+        assert.deepEqual(panelRequests, ['settings']);
+        await page.locator('#settings-tab-logs').click();
+        await page.locator('#log-session').waitFor();
+        await page.locator('#settings-tab-experimental').click();
+        assert.deepEqual(panelRequests, ['settings', 'logging/panel']);
         const lifecycle = await page.evaluate(() => {
           const api = window.voidPlayer;
           const close = IDBDatabase.prototype.close, closed = [];

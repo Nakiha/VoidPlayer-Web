@@ -21,7 +21,7 @@ export type ViewBindingDeps = {
   grids: Record<Slot, ReturnType<typeof installPixelGrid>>;
   viewport: Viewport;
   session: ReviewSession;
-  trace: ViewportTrace;
+  trace?: ViewportTrace;
   drawingEditor: { viewChanged(): void };
 };
 
@@ -97,7 +97,7 @@ export function createViewBindings(deps: ViewBindingDeps) {
   }
 
   function applyViewTransform() {
-    const trace = deps.trace.active ? deps.trace : undefined;
+    const trace = deps.trace?.active ? deps.trace : undefined;
     const begin = trace ? performance.now() : 0;
     let presenterMs = 0, gridMs = 0;
     const { zoom, offsetX, offsetY } = viewport;

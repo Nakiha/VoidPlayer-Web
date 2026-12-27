@@ -24,7 +24,7 @@ export type ViewportGestureDeps = {
 // Viewport gestures (desktop parity): right-drag pans, wheel/pinch zooms at the
 // cursor, trackpad two-finger scroll pans. Pan/zoom are shared by both tracks.
 export function installViewportGestures(deps: ViewportGestureDeps) {
-  const { $, screens, signal, viewport, session, trace, getTrigger, applyViewTransform, zoomAnchor, syncZoomSelect, render } = deps;
+  const { $, screens, signal, viewport, session, getTrigger, applyViewTransform, zoomAnchor, syncZoomSelect, render } = deps;
 
   let gestureLogTimer: ReturnType<typeof setTimeout> | undefined;
   // Safari.app has been observed leaving stale composited tiles ("trails") in the
@@ -35,7 +35,7 @@ export function installViewportGestures(deps: ViewportGestureDeps) {
   function flushView() {
     if (flushFrame !== null) return;
     flushFrame = requestAnimationFrame(() => {
-      trace?.settle();
+      deps.trace?.settle();
       screens.style.transform = 'translateZ(0)';
       flushFrame = requestAnimationFrame(() => { screens.style.transform = ''; flushFrame = null; });
     });
@@ -71,7 +71,7 @@ export function installViewportGestures(deps: ViewportGestureDeps) {
   function applyZoom(event: Event & { clientX?: number; clientY?: number; scale?: number }, factor: number) {
     const anchor = zoomAnchor(event.target as Element | null, event.clientX ?? 0, event.clientY ?? 0);
     const changed = viewport.zoomAt(factor, anchor.x, anchor.y);
-    trace?.input(event.type === 'wheel' ? 'wheel-zoom' : 'pinch', event, changed ? 'apply' : 'unchanged');
+    deps.trace?.input(event.type === 'wheel' ? 'wheel-zoom' : 'pinch', event, changed ? 'apply' : 'unchanged');
     if (!changed) return false;
     zoomChanged = true;
     scheduleView();
@@ -108,7 +108,7 @@ export function installViewportGestures(deps: ViewportGestureDeps) {
     if (!touchNavigating) return;
     e.preventDefault(); e.stopPropagation();
     stage.setPointerCapture(e.pointerId);
-    trace?.input('touch-start', e, 'boundary');
+    deps.trace?.input('touch-start', e, 'boundary');
   }, { capture: true, signal });
   screens.addEventListener('pointermove', e => {
     if (!touches.has(e.pointerId)) return;
@@ -127,7 +127,7 @@ export function installViewportGestures(deps: ViewportGestureDeps) {
     viewport.apply({ zoom,
       offsetX: factor * touchBase.offsetX + (1 - factor) * touchBase.anchorX + after.x - touchBase.x,
       offsetY: factor * touchBase.offsetY + (1 - factor) * touchBase.anchorY + after.y - touchBase.y });
-    trace?.input('touch-view', e, 'apply');
+    deps.trace?.input('touch-view', e, 'apply');
     scheduleView();
   }, { capture: true, signal });
   function endTouch(e: PointerEvent) {
@@ -186,7 +186,7 @@ export function installViewportGestures(deps: ViewportGestureDeps) {
       suppressPanContextMenu = true;
       clearTimeout(contextMenuExpiry);
       contextMenuExpiry = undefined;
-      trace?.input('drag-start', e, 'boundary', slot);
+      deps.trace?.input('drag-start', e, 'boundary', slot);
       stage.setPointerCapture(e.pointerId);
     }, { signal });
     signal.addEventListener('abort', () => {
@@ -197,7 +197,7 @@ export function installViewportGestures(deps: ViewportGestureDeps) {
       if (!pan || pan.pointer !== e.pointerId) return;
       const dx = e.clientX - pan.x, dy = e.clientY - pan.y;
       if (!dx && !dy) return;
-      trace?.input('drag', e, 'apply', slot);
+      deps.trace?.input('drag', e, 'apply', slot);
       pan.x = e.clientX;
       pan.y = e.clientY;
       if (pan.moved) {
@@ -212,7 +212,7 @@ export function installViewportGestures(deps: ViewportGestureDeps) {
     stage.addEventListener('pointermove', movePan, { signal });
     const endPan = (e: PointerEvent) => {
       if (!pan || pan.pointer !== e.pointerId) return;
-      trace?.input(e.type, e, 'boundary', slot);
+      deps.trace?.input(e.type, e, 'boundary', slot);
       flushPendingView();
       pan = null;
       activePanPointer = null;
@@ -237,7 +237,7 @@ export function installViewportGestures(deps: ViewportGestureDeps) {
     if (intent === 'pan') {
       const dx = -normalizeWheelDelta(e.deltaX, e.deltaMode);
       const dy = -normalizeWheelDelta(e.deltaY, e.deltaMode);
-      trace?.input('wheel-pan', e, 'apply');
+      deps.trace?.input('wheel-pan', e, 'apply');
       viewport.panBy(dx, dy);
       scheduleView();
       logViewSettled('触控板滚动平移');

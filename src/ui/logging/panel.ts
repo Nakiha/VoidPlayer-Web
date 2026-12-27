@@ -8,6 +8,8 @@ import { icon } from '../icons.ts';
 import type { ToastStack } from '../toast.ts';
 import { exportLog, getLogSessions, log, sessionLog, traceOperation, withLogDescription, LOG_DESCRIPTION_LIMIT } from '../../logging/log.ts';
 
+export { installViewportTrace } from '../viewport-trace.ts';
+
 export function installLogPanel(container: HTMLElement, toasts: ToastStack) {
   const dialog = document.getElementById('settings') as HTMLDialogElement;
   const pane = document.getElementById('settings-pane-logs')!;
@@ -144,6 +146,7 @@ export function installLogPanel(container: HTMLElement, toasts: ToastStack) {
     else { refreshRequested = false; ++generation; ++snapshotGeneration; }
   };
   dialog.addEventListener('settings-pane-change', onPaneChange);
+  onPaneChange();
   window.addEventListener('resize', fitDescription);
   function syncVisibleLogs() {
     if (disposed || !dialog.open || pane.hidden) return;

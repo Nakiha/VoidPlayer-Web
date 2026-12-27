@@ -1,10 +1,13 @@
 import type { ToastStack } from './toast.ts';
-import type { WheelBehavior } from '../../shared/presentation/viewport.ts';
+import type { ViewportTrace } from './viewport-trace.ts';
+import type { Viewport, WheelBehavior } from '../../shared/presentation/viewport.ts';
 import { MAX_WASM_DECODE_COUNT, setVvcFrameContextCount, setVvcThreadCount, setWasmThreadMode,
   vvcFrameContextCount, vvcThreadCount, wasmThreadMode, type WasmThreadMode } from '../media/policy/wasm-threads.ts';
 import { t, onLanguageChange, msg } from '../i18n.ts';
 import { settingsPanes } from './settings-shell.ts';
-import { matchesShortcut } from './shortcuts.ts';
+import type { ReviewSession } from '../session.ts';
+import { installColorSettings } from './color-settings.ts';
+import { requireElement as $ } from './require-element.ts';
 import { chartHoverStyle, setChartHoverStyle, CHART_HOVER_STYLE_EVENT, type ChartHoverStyle } from './chart-hover-style.ts';
 import { audioPlaybackBehavior, setAudioPlaybackBehavior, AUDIO_BEHAVIOR_EVENT, type AudioPlaybackBehavior } from './audio-preference.ts';
 import { analysisConcurrency, setAnalysisConcurrency, ANALYSIS_CONCURRENCY_EVENT } from './analysis/concurrency.ts';
@@ -14,23 +17,44 @@ import { installSourceScrollbar } from './source-scrollbar.ts';
 import { FileHandleError, handleKey, pickVideoFiles, restoreHandleFile, saveFileHandle, supportsFileHandles } from '../services/file-handles.ts';
 import { installBrowserCaches } from './browser-caches.ts';
 
-const wheelKey = 'voidplayer.viewport-wheel-behavior';
-function readWheelBehavior(): WheelBehavior {
-  try {
-    const value = localStorage.getItem(wheelKey);
-    if (value === 'pan' || value === 'vertical-zoom') return value;
-  } catch { /* Use the default when browser storage is unavailable. */ }
-  return 'auto';
-}
-
 /** One persistent window, with independent scrolling panes and one close/focus lifecycle. */
-export function installSettings(toasts: ToastStack) {
-  const dialog = document.getElementById('settings') as HTMLDialogElement;
-  const trigger = document.getElementById('settings-open') as HTMLButtonElement;
-  const close = document.getElementById('settings-close') as HTMLButtonElement;
+export function installSettings({ toasts, session, viewport, act, showError, wheelBehavior, setWheel }: {
+  toasts: ToastStack;
+  session: ReviewSession;
+  viewport: Viewport;
+  act(action: () => unknown): Promise<void>;
+  showError(error: unknown): void;
+  wheelBehavior(): WheelBehavior;
+  setWheel(next: WheelBehavior): void;
+}) {
+  const dialog = $<HTMLDialogElement>('settings');
+  const trigger = $<HTMLButtonElement>('settings-open');
+  const close = $<HTMLButtonElement>('settings-close');
   const tabs = [...dialog.querySelectorAll<HTMLButtonElement>('[data-settings-pane]')];
   const life = new AbortController();
   installBrowserCaches(life.signal, toasts);
+  installColorSettings(session, act, life.signal);
+  let trace: ViewportTrace | undefined;
+  let loadingLogs = false;
+  let removeLogPanel: (() => void) | undefined;
+  async function showLogs() {
+    if (loadingLogs || removeLogPanel) return;
+    loadingLogs = true;
+    const host = $('diagnostic-logs');
+    host.setAttribute('aria-busy', 'true');
+    try {
+      const { installLogPanel, installViewportTrace } = await import('./logging/panel.ts');
+      if (life.signal.aborted || !dialog.open || selected !== 'logs') return;
+      removeLogPanel = installLogPanel(host, toasts);
+      trace = installViewportTrace(session, viewport, wheelBehavior, dismiss, life.signal);
+    } catch (error) {
+      if (!life.signal.aborted && dialog.open && selected === 'logs') showError(error);
+    } finally {
+      loadingLogs = false;
+      host.removeAttribute('aria-busy');
+    }
+  }
+  life.signal.addEventListener('abort', () => removeLogPanel?.(), { once: true });
   const fileAccess = document.getElementById('local-file-access-try') as HTMLButtonElement;
   let dismissFileResult: (() => void) | undefined;
   fileAccess.addEventListener('click', async () => {
@@ -84,23 +108,18 @@ export function installSettings(toasts: ToastStack) {
   window.addEventListener(AUDIO_BEHAVIOR_EVENT, syncAudioBehaviorMenu, { signal: life.signal });
   onLanguageChange(syncAudioBehaviorMenu, life.signal); syncAudioBehaviorMenu();
   life.signal.addEventListener('abort', () => audioBehaviorMenu.dispose(), { once: true });
-  let wheelBehavior = readWheelBehavior();
   const wheelChoices = () => [
     { value: 'auto', label: t(msg('settings.wheelAuto', '自动')) },
     { value: 'pan', label: t(msg('settings.wheelPan', '始终平移')) },
     { value: 'vertical-zoom', label: t(msg('settings.wheelVerticalZoom', '竖向滚动缩放')) },
   ] satisfies { value: WheelBehavior; label: string }[];
   const wheelMenu = installChoiceMenu('viewport-wheel-behavior', wheelChoices, value => {
-    wheelBehavior = value as WheelBehavior;
-    try { localStorage.setItem(wheelKey, wheelBehavior); } catch { /* Still applies in this window. */ }
+    setWheel(value as WheelBehavior);
     syncWheelMenu();
   });
-  function syncWheelMenu() { wheelMenu.sync(wheelBehavior, wheelChoices().find(c => c.value === wheelBehavior)!.label, true); }
+  function syncWheelMenu() { wheelMenu.sync(wheelBehavior(), wheelChoices().find(c => c.value === wheelBehavior())!.label, true); }
   syncWheelMenu();
   onLanguageChange(syncWheelMenu, life.signal);
-  window.addEventListener('storage', event => {
-    if (event.key === wheelKey || event.key === null) { wheelBehavior = readWheelBehavior(); syncWheelMenu(); }
-  }, { signal: life.signal });
   life.signal.addEventListener('abort', () => wheelMenu.dispose(), { once: true });
   const concurrencyChoices = () => Array.from({ length: MAX_ANALYSIS_CONCURRENCY }, (_, i) => ({ value: String(i + 1),
     label: t(msg('settings.analysisConcurrencyCount', '{count, plural, other {# 路}}'), { count: i + 1 }) }));
@@ -150,6 +169,7 @@ export function installSettings(toasts: ToastStack) {
   let selected = 'appearance'; let returnFocus: HTMLElement | null = null;
   let closeEpoch = 0; let outsidePointer: number | null = null;
   function select(id: string, refresh = false) {
+    if (id === 'logs') void showLogs();
     if (id === selected && !refresh) { revealTab(); return; }
     selected = id;
     document.getElementById('settings-current-title')!.textContent = settingsPanes().find(([key]) => key === id)![1];
@@ -193,7 +213,6 @@ export function installSettings(toasts: ToastStack) {
   }, { signal: life.signal });
   dialog.addEventListener('pointercancel', () => { outsidePointer = null; }, { signal: life.signal });
   dialog.addEventListener('cancel', event => { event.preventDefault(); void dismiss(); }, { signal: life.signal });
-  trigger.addEventListener('click', () => open(trigger), { signal: life.signal });
   close.addEventListener('click', () => void dismiss(), { signal: life.signal });
   dialog.addEventListener('close', () => { if (dialog.open) return; ++closeEpoch; delete dialog.dataset.closing; outsidePointer = null; trigger.setAttribute('aria-expanded', 'false'); (returnFocus?.isConnected ? returnFocus : trigger).focus({ preventScroll: true }); }, { signal: life.signal });
   for (const tab of tabs) {
@@ -206,10 +225,7 @@ export function installSettings(toasts: ToastStack) {
       available[index].focus({ preventScroll: true }); available[index].click();
     }, { signal: life.signal });
   }
-  document.addEventListener('keydown', event => {
-    if (matchesShortcut(event, 'settings') && !event.isComposing) { event.preventDefault(); if (!document.querySelector('dialog[open]') || dialog.open) open(document.activeElement instanceof HTMLElement ? document.activeElement : trigger); }
-  }, { signal: life.signal });
-  return { wheelBehavior: () => wheelBehavior, openPane(id: string, invoker: HTMLElement | null = trigger) {
+  return { open, syncWheelMenu, get trace() { return trace; }, openPane(id: string, invoker: HTMLElement | null = trigger) {
     if (!tabs.some(tab => !tab.hidden && tab.dataset.settingsPane === id)) throw new Error(t(msg("settings.unknownSettingsPage", "未知设置页面")));
     if (dialog.open) select(id); else selected = id;
     open(invoker); tabs.find(t => t.dataset.settingsPane === id)!.focus({ preventScroll: true });

@@ -86,7 +86,10 @@ await withBrowserFixture({ caseName: 'settings', engine: name, pageOptions: { vi
  page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/api/logs'))uploads++;});
  await ready();
  assert.equal(await page.locator('#more-actions').count(),0);assert.equal(await page.locator('#help').count(),0);assert.equal(await page.locator('dialog.log-panel').count(),0);
- await page.locator('#settings-open').click();await page.locator('#settings').evaluate(e=>Promise.all(e.getAnimations().map(a=>a.finished)));const geometry=await page.locator('#settings').boundingBox();
+ await page.locator('#settings-open').click();
+ await page.locator('#settings').waitFor({ state: 'visible' });
+ await page.locator('#settings').evaluate(e => Promise.all(e.getAnimations().map(a => a.finished)));
+ const geometry = await page.locator('#settings').boundingBox();
  await page.locator('#settings-tab-appearance').click();
  const preferenceHeading = await sectionLabelBox(page.locator('#theme-label'));
  await page.evaluate(async () => {
@@ -105,6 +108,9 @@ await withBrowserFixture({ caseName: 'settings', engine: name, pageOptions: { vi
    tx.oncomplete = resolve; tx.onabort = () => reject(tx.error);
   }); db.close();
  });
+ assert.equal(await page.locator('#log-description').count(), 0, 'opening preferences leaves log controls unmounted');
+ await page.locator('#settings-tab-logs').click();
+ await page.locator('#log-description').waitFor({ state: 'visible' });
  await page.locator('#settings-tab-caches').click();
  await page.waitForFunction(() => document.querySelectorAll('#browser-cache-list .browser-cache-row').length === 2);
  const cacheHeading = await sectionLabelBox(page.locator('#settings-pane-caches h4').first());

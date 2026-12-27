@@ -4,9 +4,8 @@ import type { MediaDiagnostic } from '../shared/media/io/media-errors.ts';
 import { diagnosticMessage } from './ui/diagnostic-message.ts';
 import { mountLocalizedShell } from './ui/localized-shell.ts';
 import { installLanguageControls } from './ui/language.ts';
-import { t as tr, getLocale, onLanguageChange, msg } from './i18n.ts';
+import { t as tr, onLanguageChange, msg } from './i18n.ts';
 import { isHdrTransfer } from './presentation/presentation-color.ts';
-import { updateColorFlow } from './ui/color-flow.ts';
 import { configureFrameResourceDemand } from './media/policy/frame-resources.ts';
 import { SessionConfiguration } from './session/configuration.ts';
 import { hdrDisplayAvailable } from './presentation/display-capabilities.ts';
@@ -24,7 +23,7 @@ import { installTimeInput } from './ui/time-input.ts';
 import { installFramePositions } from './ui/frame-position.ts';
 import { parseTimeInput } from '../shared/review/time-input.ts';
 import { analysisConcurrency, ANALYSIS_CONCURRENCY_EVENT } from './ui/analysis/concurrency.ts';
-import { installSettings } from './ui/settings.ts';
+import { installSettingsLauncher } from './ui/settings-launcher.ts';
 import { matchesShortcut, PANEL_SHORTCUTS } from './ui/shortcuts.ts';
 import { installFocusFeedback } from './ui/focus-feedback.ts';
 import { requireElement as $ } from './ui/require-element.ts';
@@ -55,7 +54,6 @@ import { installSourceActions } from './ui/source-actions.ts';
 import { bindTimelinePreview, syncTimelineProgress } from './ui/seek-preview.ts';
 import { installTrackDrag } from './ui/track-drag.ts';
 import { createViewBindings } from './ui/view-bindings.ts';
-import { installViewportTrace } from './ui/viewport-trace.ts';
 import { installViewportGestures } from './ui/viewport-gestures.ts';
 import { installViewportChrome } from './ui/viewport-chrome.ts';
 import { installEnhancement } from './ui/enhancement.ts';
@@ -69,14 +67,13 @@ import {installPageBridge} from './agent/page-bridge.ts';
 import { bindFileDrop, type LocalFileActions } from './ui/file-drop.ts';
 import { startupFileLaunch } from './startup/file-launch.ts';
 import type { FileLaunchOpener } from './startup/prepare-file.ts';
-import { savedStartupColorMode, startupDecode } from './startup/decode-preferences.ts';
+import { startupDecode } from './startup/decode-preferences.ts';
 import { installFileDropFeedback } from './ui/file-drop-feedback.ts';
 import { closeThumbnailDatabase } from './thumbnails/local-store.ts';
 import { closeFileHandleDatabase, handleKey, saveFileHandle } from './services/file-handles.ts';
 import type { FsFileHandle } from './services/file-handles.ts';
 import { exportLog, getLogSessions, log, operationContext, readLogs, traceOperation, withLogContext } from './logging/log.ts';
 import { startBrowserLogging } from './logging/storage.ts';
-import { installLogPanel } from './ui/logging/panel.ts';
 import { paintFrame, captureFrame, disposePresentation, bindPresentationResources, redrawPresentationChannel } from './presentation/presenter.ts';
 import { Viewport, ZOOM_PRESETS, ZOOM_MIN, ZOOM_MAX } from '../shared/presentation/viewport.ts';
 import type { ChannelMode, PixelSizeMode, ViewportSnapshot } from '../shared/presentation/viewport.ts';
@@ -94,7 +91,6 @@ const removeThemeControls = installThemeControls(toasts);
 const removeHeaderActions = installHeaderActions();
 const topbar = document.querySelector<HTMLElement>('.topbar')!;
 installTopbarCompact(topbar, uiEvents.signal);
-const settings = installSettings(toasts);
 $<HTMLButtonElement>('start-identity').onclick = () => settings.openPane('identity', $<HTMLButtonElement>('start-identity'));
 const removeBrandEffects = installBrandEffects($<HTMLButtonElement>('brand-about'),
   () => settings.openPane('about', $<HTMLElement>('brand-about')));
@@ -113,6 +109,8 @@ const gpuReady = initializeGpuPresentation(Object.values(canvases), presentation
   log.warn('media', 'WebGPU 初始化失败，视频显示不可用。', {error: String(error)});
 });
 const session = new ReviewSession((slot, frame) => paintFrame(canvases[slot], frame), gpuReady, presentationSettings);
+const viewport = new Viewport();
+const settings = installSettingsLauncher(toasts, session, viewport, uiEvents.signal, act, showError);
 const framePositions = installFramePositions(session, uiEvents.signal);
 session.setBitstreamAnalysisConcurrency(analysisConcurrency());
 window.addEventListener(ANALYSIS_CONCURRENCY_EVENT, event => session.setBitstreamAnalysisConcurrency((event as CustomEvent<number>).detail), { signal: uiEvents.signal });
@@ -123,55 +121,19 @@ session.onColorModeChange = async () => {
   uiEvents.signal.throwIfAborted();
   await refreshGpuColorMode();
 };
-const colorButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-color-mode]')];
-const outputButtons=[...document.querySelectorAll<HTMLButtonElement>('[data-color-target]')];
-const peakMenu=installChoiceMenu('hdr-source-peak',()=>[1000,2000,4000,10000].map(n=>({value:String(n),label:`${n} nits`})),value=>{
-  const output=session.getViewState().colorOutput,peak=Number(value);
-  void act(()=>session.setColorOutput({...output,preview:{...output.preview,sourcePeakNits:peak,hlgDisplayPeakNits:peak,hlgSystemGamma:1.2+.42*Math.log10(peak/1000)}})).finally(renderColorMode);
-});
-const decoderButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-reference-decoder]')];
-const depthMenu = installChoiceMenu('hardware-buffer-depth', () => [1,2,4,8].map(n=>({value:String(n),label:tr(msg("player.frames", "{count, plural, other {# 帧}}"), { count: n })})), value=>{
-  void act(()=>session.setReferenceDecode({...session.getViewState().referenceDecode,depth:Number(value) as 1|2|4|8})).finally(renderColorMode);
-});
-let flowKey = '';
-const renderColorMode=()=>{
-  const state=session.getViewState(), mode=state.colorMode??savedStartupColorMode, decoder=state.referenceDecode.decoder;
-  for(const button of colorButtons){button.setAttribute('aria-pressed',String(button.dataset.colorMode===mode));button.setAttribute('aria-disabled',String(state.busy));}
-  for(const button of decoderButtons){button.setAttribute('aria-pressed',String(button.dataset.referenceDecoder===decoder));button.setAttribute('aria-disabled',String(state.busy));}
-  $('reference-decode-settings').hidden=mode!=='reference';
-  $('hardware-depth-row').hidden=mode!=='reference'||decoder!=='hardware';
-  depthMenu.sync(String(state.referenceDecode.depth),tr(msg("player.frames", "{count, plural, other {# 帧}}"), { count: state.referenceDecode.depth }),!state.busy);
-  $('color-mode').setAttribute('aria-busy',String(state.busy));
-  for(const button of outputButtons){button.setAttribute('aria-pressed',String(button.dataset.colorTarget===state.colorOutput.target));button.setAttribute('aria-disabled',String(state.busy));}
-  $('hdr-source-peak-row').hidden=state.colorOutput.target!=='hdr';
-  peakMenu.sync(String(state.colorOutput.preview.sourcePeakNits),`${state.colorOutput.preview.sourcePeakNits} nits`,!state.busy);
-  const fallback=state.colorOutput.target==='hdr'&&state.tracks.length>0&&state.tracks.some(track=>track.presentation?.actualTarget!=='hdr');
-  const nativeBlocked=state.tracks.some(track=>track.presentation?.fallbackReason?.startsWith('browser-hdr-'));
-  $('color-output-description').textContent=nativeBlocked?tr(msg("colorOutput.browserPreview", "浏览器未开放原生 HDR 浮点转换，当前使用 SDR 预览；可切换默认色彩输出 HDR")):fallback?tr(msg("colorOutput.fallbackDescription", "当前环境使用 SDR 预览；HDR 显示目标已保留")):'';
-  const key=`${getLocale()}/${mode}/${decoder}`;
-  if(key!==flowKey){
-    flowKey=key;updateColorFlow($('color-flow-diagram'),mode,decoder);
-    $('color-mode-description').textContent=mode==='browser'?tr(msg("player.softwareFallbackIsAnApproximationColorsMay", "软件回退仅近似匹配，颜色可能与原生帧不同")):decoder==='hardware'?tr(msg("player.fallsBackToSoftwareIfFirstFrame", "首帧核对失败则改用软件解码；读回帧有额外开销")):tr(msg("player.preservesOriginalFramePrecisionWithConsistentConversion", "保留原始帧精度，按统一规则转换；HDR 使用明确参数映射"));
-  }
-};
-for(const button of outputButtons)button.onclick=()=>{if(session.getViewState().busy)return;void act(()=>session.setColorOutput({...session.getViewState().colorOutput,target:button.dataset.colorTarget as 'sdr'|'hdr'})).finally(renderColorMode);};
 let pendingDisplayRefresh=false;
 const refreshDisplay = () => {
   if (!pendingDisplayRefresh || uiEvents.signal.aborted) return;
   const state = session.getViewState();
   if (state.busy || state.playing) return;
   pendingDisplayRefresh = false;
-  queueMicrotask(() => { if (!uiEvents.signal.aborted) void act(() => session.refreshColorOutput()).finally(renderColorMode); });
+  queueMicrotask(() => { if (!uiEvents.signal.aborted) void act(() => session.refreshColorOutput()); });
 };
 matchMedia('(dynamic-range: high)').addEventListener('change', () => {
   pendingDisplayRefresh = true;
   refreshDisplay();
 }, { signal: uiEvents.signal });
 const removeDisplayRefresh = session.subscribe(refreshDisplay);
-const removeColorRender = session.subscribe(renderColorMode);
-renderColorMode();
-for(const button of colorButtons)button.onclick=()=>{if(session.getViewState().busy)return;void act(()=>session.setColorMode(button.dataset.colorMode as 'reference'|'browser')).finally(renderColorMode);};
-for(const button of decoderButtons)button.onclick=()=>{if(session.getViewState().busy)return;void act(()=>session.setReferenceDecode({...session.getViewState().referenceDecode,decoder:button.dataset.referenceDecoder as 'hardware'|'software'})).finally(renderColorMode);};
 session.onDecoderPressure = kind => {
   if (kind === 'vvc-software') {
     toasts.show(() => tr(msg('player.vvcPlaybackPressure', 'H.266 软件解码轨道持续缺帧，可在「色彩与解码」中选择「自动扩容」或手动设置线程数，重新打开视频后生效')), {
@@ -182,7 +144,6 @@ session.onDecoderPressure = kind => {
   }
 };
 const renderTrackToasts = createTrackToasts(toasts, () => settings.openPane('logs', $<HTMLElement>('settings-open')), uiEvents.signal);
-const removeLogPanel = installLogPanel($('diagnostic-logs'), toasts);
 const removeTooltips = installTooltips();
 let inputTrigger = 'pointer';
 let warningMessage = '';
@@ -276,12 +237,10 @@ window.addEventListener('voidplayer:presentation-error', () => {
 }, { signal: uiEvents.signal });
 window.addEventListener('voidplayer:ui-error', event => showError((event as CustomEvent).detail), { signal: uiEvents.signal });
 const annotationSync = installAnnotationSync(session, () => drawingEditor.active());
-const viewport = new Viewport();
-const viewportTrace = installViewportTrace(session, viewport, settings.wheelBehavior, settings.close, uiEvents.signal);
 const screens = document.querySelector<HTMLElement>('.screens')!;
 const grids = Object.fromEntries(SLOTS.map(slot => [slot, installPixelGrid($<HTMLCanvasElement>(`grid-${slot}`), $(`grid-label-${slot}`))])) as Record<Slot, ReturnType<typeof installPixelGrid>>;
 let watchingStateChanged = () => {};
-const viewBindings = createViewBindings({ $, signal: uiEvents.signal, screens, canvases, grids, viewport, session, drawingEditor, trace: viewportTrace,
+const viewBindings = createViewBindings({ $, signal: uiEvents.signal, screens, canvases, grids, viewport, session, drawingEditor, get trace() { return settings.trace; },
   changed: () => watchingStateChanged() });
 const { fittedTracks, applyViewTransform, syncSplitGeometry, fitAll } = viewBindings;
 const fitTask = createFrameTask(fitAll);
@@ -556,7 +515,7 @@ for (const slot of SLOTS) {
   }, { signal: uiEvents.signal });
   stage.addEventListener('pointercancel', () => { drawingStart = undefined; clickedDrawing = undefined; }, { signal: uiEvents.signal });
 }
-installViewportGestures({ $, signal: uiEvents.signal, screens, viewport, session, trace: viewportTrace, wheelBehavior: settings.wheelBehavior, getTrigger: () => inputTrigger,
+installViewportGestures({ $, signal: uiEvents.signal, screens, viewport, session, get trace() { return settings.trace; }, wheelBehavior: settings.wheelBehavior, getTrigger: () => inputTrigger,
   annotationActive: drawingEditor.active, cancelAnnotationGesture: drawingEditor.cancelGesture,
   applyViewTransform, zoomAnchor: viewBindings.zoomAnchor, syncZoomSelect, render });
 installTimeInput($<HTMLInputElement>('position'),{
@@ -697,8 +656,6 @@ for (const eventName of ['click', 'change', 'invalid'] as const) document.addEve
 onLanguageChange(() => {
   document.title = tr(msg("page.title", "VoidPlayer · 视频对比"));
   delete $('arrangement').dataset.arrangement;
-  flowKey = '';
-  renderColorMode();
   workbench.localize();
   render();
 }, uiEvents.signal);
@@ -760,7 +717,6 @@ function disposeApp() {
   removeRender();
   removeProgress();
   removeDisplayRefresh();
-  removeColorRender();
   resizeObserver.disconnect();
   fitTask.dispose();
   uriState.dispose();
@@ -768,8 +724,7 @@ function disposeApp() {
   identitySettings.dispose();
   removeThemeControls();
   removeBrandEffects();
-  settings.dispose();
-  for (const menu of [depthMenu, peakMenu, zoomMenu, pixelMenu, channelMenu]) menu.dispose();
+  for (const menu of [zoomMenu, pixelMenu, channelMenu]) menu.dispose();
   removeHeaderActions();
   viewportChrome.dispose();
   drawingEditor.dispose();
@@ -777,7 +732,6 @@ function disposeApp() {
   unbindDrop();
   dropFeedback.dispose();
   removeTooltips();
-  removeLogPanel();
   workbench.dispose();
   sourceActions.dispose();
   removeTrackDrag();
