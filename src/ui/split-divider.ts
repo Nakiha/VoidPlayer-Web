@@ -4,6 +4,8 @@ import { msg, onLanguageChange, t } from '../i18n.ts';
 import { log } from '../logging/log.ts';
 
 const hoverMs = 2000, dragThreshold = 4;
+const wipeWidth = 12, buttonSize = 32, edgeGap = 4;
+const gripInset = wipeWidth / 2 + edgeGap, buttonInset = buttonSize / 2 + edgeGap;
 type SplitControls = {
   divider: HTMLElement;
   screens: HTMLElement;
@@ -18,7 +20,11 @@ type SplitControls = {
 export function installSplitDivider({ divider, screens, viewport, slots, applyViewTransform, signal }: SplitControls) {
   const grip = divider.querySelector<HTMLElement>('.divider-grip')!;
   let hover: ReturnType<typeof setTimeout> | undefined;
-  let armed = false, anchor = .5, gripInset = 10;
+  // The same border-box sizes drive CSS and pixel alignment. Changing the
+  // control's role never needs to synchronously lay out the new shape.
+  divider.style.setProperty('--divider-wipe-width', wipeWidth + 'px');
+  divider.style.setProperty('--divider-button-size', buttonSize + 'px');
+  let armed = false, anchor = .5;
   let pointer: { id: number; x: number; y: number; button: boolean; dragged: boolean } | null = null;
   let frame: number | null = null, pendingX: number | null = null;
 
@@ -36,7 +42,8 @@ export function installSplitDivider({ divider, screens, viewport, slots, applyVi
       const [first, second] = slots();
       const current = viewport.splitPos === 1 ? first : second;
       const next = viewport.splitPos === 1 ? second : first;
-      grip.textContent = single ? current : `${first}/${second}`;
+      const label = single ? current : `${first}/${second}`;
+      if (grip.textContent !== label) grip.textContent = label;
       if (single) grip.style.setProperty('--compare-fill', `var(--slot-${current.toLowerCase()})`);
       else grip.style.removeProperty('--compare-fill');
       divider.setAttribute('aria-label', single
@@ -69,7 +76,6 @@ export function installSplitDivider({ divider, screens, viewport, slots, applyVi
     const rect = bounds ?? screens.getBoundingClientRect();
     const single = full();
     if (!single) {
-      if (!armed && divider.dataset.control === 'wipe') gripInset = grip.offsetWidth / 2 + 4;
       const min = rect.width > 0 ? Math.min(.5, gripInset / rect.width) : 0;
       if (!armed) viewport.setSplitPos(Math.max(min, Math.min(1 - min, viewport.splitPos)));
       anchor = viewport.splitPos;
@@ -77,10 +83,11 @@ export function installSplitDivider({ divider, screens, viewport, slots, applyVi
     syncLabel();
     const dpr = window.devicePixelRatio;
     const seam = splitPixelGeometry(anchor, rect.width, rect.left, dpr, gripInset);
-    const handle = single || armed ? splitPixelGeometry(anchor, rect.width, rect.left, dpr, grip.offsetWidth / 2 + 4) : seam;
+    const handle = single || armed ? splitPixelGeometry(anchor, rect.width, rect.left, dpr, buttonInset) : seam;
     const cut = single ? (viewport.splitPos === 1 ? '100%' : '0%') : `${seam.x}px`;
     for (const [name, value] of [
-      ['--split-x', cut], ['--split-handle-x', `${handle.x}px`], ['--split-stroke-width', `${seam.strokeWidth}px`],
+      ['--split-x', cut], ['--split-handle-x', `${handle.x}px`],
+      ['--split-line-shift', `${seam.x - handle.x}px`], ['--split-stroke-width', `${seam.strokeWidth}px`],
     ]) {
       if (screens.style.getPropertyValue(name) !== value) screens.style.setProperty(name, value);
     }

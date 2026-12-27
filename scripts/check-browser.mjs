@@ -1710,7 +1710,14 @@ try {
     });
     assert.deepEqual(await hits(), ['A', 'B', 'B']);
     await grip.hover();
+    await grip.evaluate(node => {
+      const width = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth').get;
+      let reads = 0;
+      Object.defineProperty(node, 'offsetWidth', { configurable: true, get() { reads++; return width.call(this); } });
+      window.readGripWidth = () => { delete node.offsetWidth; return reads; };
+    });
     await page.locator('#divider[role="button"]').waitFor({ timeout: 5000 });
+    assert.equal(await page.evaluate(() => window.readGripWidth()), 0, 'arming never forces a grip layout measurement');
     const round = await grip.boundingBox();
     assert.equal(round.width, round.height);
     assert.equal(await grip.textContent(), 'A/B');
@@ -1760,6 +1767,12 @@ try {
     await settle(page);
     assert.equal(await divider.getAttribute('role'), 'button');
     await assertGripGap(true);
+    assert.ok(await page.evaluate(() => {
+      const line = document.querySelector('.divider-line').getBoundingClientRect();
+      const area = document.querySelector('.screens');
+      const cut = parseFloat(getComputedStyle(area).getPropertyValue('--split-x'));
+      return Math.abs(line.x + line.width / 2 - area.getBoundingClientRect().left - cut) < .05;
+    }), 'the armed line stays on the cut when the button shifts inward');
     await page.mouse.down();
     await page.mouse.up();
     assert.deepEqual(await hits(), ['A', 'A', 'A']);

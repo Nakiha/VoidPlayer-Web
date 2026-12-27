@@ -291,10 +291,10 @@ textarea { resize: vertical; min-height: 56px; max-height: 220px; padding: var(-
 .screens.split:not(.single) .card-heading { position: absolute; top: 0; left: 0; width: 50%; }
 .screens.split:not(.single) .video-card.view-second .card-heading { left: 50%; right: 0; width: 50%; }
 #divider { position: absolute; top: var(--row-height); bottom: 0; left: var(--split-handle-x, 50%); width: var(--control-height); margin-left: calc(var(--control-height) / -2); z-index: 3; cursor: col-resize; touch-action: none; }
-.divider-line { position: absolute; top: 0; bottom: 0; left: 50%; width: var(--split-stroke-width, 1px); margin-left: calc(var(--split-stroke-width, 1px) / -2); background: var(--split-line); pointer-events: none; }
-.divider-grip { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 12px; height: 32px; border-radius: var(--radius-control); background: var(--split-handle); border: 1px solid var(--split-line); box-shadow: var(--control-shadow); pointer-events: auto; }
+.divider-line { position: absolute; top: 0; bottom: 0; left: calc(50% + var(--split-line-shift, 0px)); width: var(--split-stroke-width, 1px); margin-left: calc(var(--split-stroke-width, 1px) / -2); background: var(--split-line); pointer-events: none; }
+.divider-grip { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: var(--divider-wipe-width); height: var(--divider-button-size); border-radius: var(--radius-control); background: var(--split-handle); border: 1px solid var(--split-line); box-shadow: var(--control-shadow); pointer-events: auto; }
 #divider[role="button"] .divider-grip {
-  display: grid; place-items: center; width: 32px; background: transparent; border: 0; border-radius: 0; box-shadow: none;
+  display: grid; place-items: center; width: var(--divider-button-size); background: transparent; border: 0; border-radius: 0; box-shadow: none;
   color: var(--slot-text); font: 600 var(--text-sm)/1 var(--font-ui);
   cursor: pointer; user-select: none; -webkit-user-select: none;
 }
