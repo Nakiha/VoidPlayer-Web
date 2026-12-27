@@ -1,4 +1,4 @@
-import { waitForAsyncCondition } from '../../browser-contracts.mjs';
+import { firstFrameReady, waitForAsyncCondition } from '../../browser-contracts.mjs';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
@@ -187,7 +187,8 @@ export async function verifyOfflinePlayer(browser, browserType, staticDir) {
       await offline.locator('#settings-open').waitFor({ state: 'visible' });
       await offline.locator('#file-A').setInputFiles({ name: 'offline-clip.h266', mimeType: 'video/h266', buffer: rawWithSei });
     }
-    await offline.waitForFunction(() => window.voidPlayer?.getState().tracks.some(track => track.name === 'offline-clip.h266' && track.frame));
+    await offline.waitForFunction(firstFrameReady);
+    assert.equal(await offline.evaluate(() => window.voidPlayer.getState().tracks[0].name), 'offline-clip.h266');
     if (engine === 'chromium') {
       assert.deepEqual(await offline.evaluate(() => {
         const { frameRequests, identityStarted } = window.fileLaunchStartup;

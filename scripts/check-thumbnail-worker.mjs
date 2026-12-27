@@ -79,6 +79,7 @@ try {
       assert.ok(!loading.global && loading.cleared && !loading.active, JSON.stringify(loading));
       console.log('PASS', name, 'local thumbnail visibility', loading);
       const result = await page.evaluate(async () => {
+        if (typeof OffscreenCanvas !== 'function') throw Error('OffscreenCanvas unavailable for thumbnail rendering and pixel readback');
         const { offerFirstFrameCandidate } = await import('/src/thumbnails/offer.ts');
         const { runThumbnailTask } = await import('/src/thumbnails/tasks.ts');
         const { thumbnailState } = await import('/src/thumbnails/state.ts');
