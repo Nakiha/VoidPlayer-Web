@@ -107,6 +107,7 @@ await withBrowserFixture({ caseName: 'feedback', engine: name, pageOptions: {vie
  // Fit is unobscured, but the full stage remains available beneath glass at zoom.
  await page.setViewportSize({width:1280,height:520});
  await page.evaluate(()=>window.voidPlayer.setViewport({zoom:1,offsetX:0,offsetY:0}));
+ await page.waitForFunction(()=>innerHeight===520&&Math.abs(document.querySelector('#image-A').getBoundingClientRect().top-document.querySelector('[data-slot=A] .card-heading').getBoundingClientRect().bottom)<=.02,null,{timeout:5000});
  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
  const fitted=await page.evaluate(()=>{
    const image=document.querySelector('#image-A').getBoundingClientRect();

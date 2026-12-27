@@ -29,6 +29,7 @@ export function installTooltips(scope: HTMLElement = document.body) {
       : control.querySelector<HTMLElement>('.filename') ?? control.closest('.source-row')?.querySelector<HTMLElement>('.filename');
   };
   const sizing = new ResizeObserver(() => { if (anchor && timer === undefined) show(true); });
+  const displayWatch = new MutationObserver(() => { if (anchor && timer === undefined) show(true); });
   function conceal() {
     if (anchor) {
       const ids = (anchor.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(id => id && id !== popup.id);
@@ -42,6 +43,7 @@ export function installTooltips(scope: HTMLElement = document.body) {
     timer = undefined;
     clearTimeout(leaving);
     sizing.disconnect();
+    displayWatch.disconnect();
     conceal();
     anchor = null;
   }
@@ -81,7 +83,7 @@ export function installTooltips(scope: HTMLElement = document.body) {
     if (control === anchor) { clearTimeout(leaving); return; }
     hide(); anchor = control;
     const filename = filenameOf(control);
-    if (filename) sizing.observe(filename);
+    if (filename) { sizing.observe(filename); displayWatch.observe(filename, { attributes: true, attributeFilter: ['data-display'] }); }
     // Focus can be dispatched inside another popover's show operation.
     timer = setTimeout(() => { timer = undefined; show(); }, event.type === 'focusin' ? 0 : delay);
   }
