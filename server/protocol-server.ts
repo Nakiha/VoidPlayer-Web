@@ -1,7 +1,7 @@
 import { createServer, connect, type Server, type Socket } from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
 import { createSecureServer } from 'node:http2';
-import type { ServerHttp2Session } from 'node:http2';
+import type { Http2Session, ServerHttp2Session } from 'node:http2';
 import type { ServerOptions as HttpsOptions } from 'node:https';
 import type { IncomingMessage, ServerResponse } from './http.ts';
 
@@ -68,15 +68,19 @@ export function createRequestServer(tls: HttpsOptions | undefined,
  * Pipes preserve backpressure; TLS terminates only in the existing HTTPS server. */
 export class ProtocolGateway {
   private peers = new Map<string, { address: string }>();
-  private connections = new WeakMap<Socket, string>();
+  private connections = new WeakMap<Socket | Http2Session, string>();
   clientAddress = (req: IncomingMessage) => {
     // The backend may accept before the outbound socket's connect callback.
     // Bind at the first request, after the mapping has been installed and bytes forwarded.
-    const socket = req.socket;
-    const cached = this.connections.get(socket);
+    // HTTP/2 compatibility requests wrap the socket separately per stream.
+    // Use the session itself, which stays stable through connection drain.
+    const connection = 'stream' in req ? req.stream.session : req.socket;
+    if (!connection) return '';
+    const cached = this.connections.get(connection);
     if (cached !== undefined) return cached;
+    const socket = req.socket;
     const address = this.peers.get(`${socket.localPort}/${socket.remotePort}`)?.address ?? '';
-    this.connections.set(socket, address);
+    this.connections.set(connection, address);
     return address;
   };
   create(httpPort: number, httpsPort: number): ManagedServer {

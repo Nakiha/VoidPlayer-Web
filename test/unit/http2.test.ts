@@ -162,7 +162,14 @@ test('HTTP/2 retains the gateway peer instead of trusting loopback or forwarded 
   try {
     client = connect(`https://${address}:${(front.address() as { port: number }).port}`, { ca: tls.ca, servername: 'localhost' });
     const value = await read(client, '/', { ':authority': 'localhost', 'x-forwarded-for': '127.0.0.1', forwarded: 'for=127.0.0.1' });
-    assert.deepEqual(value.json(), { peer: address, ip: address, authority: 'localhost', local: address === '127.0.0.1' });
+    const expected = { peer: address, ip: address, authority: 'localhost', local: address === '127.0.0.1' };
+    assert.deepEqual(value.json(), expected);
+    // Model upstream close removing the port mapping before dispatch of a
+    // second stream. The HTTP/2 session itself still has a verified peer.
+    const mappings: Map<string, unknown> = Reflect.get(gateway, 'peers');
+    assert.equal(mappings.size, 1);
+    mappings.clear();
+    assert.deepEqual((await read(client, '/draining', { ':authority': 'localhost' })).json(), expected);
   } finally {
     client?.destroy();
     front.closeAllConnections(); backend.closeAllConnections();
