@@ -63,6 +63,10 @@
   .source-meta-time .recent-time-full { display: none; }
   .source-meta-time .recent-time-minutes { display: inline; }
 }
+@container recent-info (max-width: 16em) {
+  .source-recent-info .source-meta-columns { column-gap: 2px; }
+  .source-recent-info .source-meta-size { gap: 2px; }
+}
 @container recent-info (max-width: 13em) {
   .source-meta-time .recent-time-minutes { display: none; }
   .source-meta-time .recent-time-short { display: inline; }
