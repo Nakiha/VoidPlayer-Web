@@ -279,9 +279,27 @@ async function loadScan() {
   scanCadence.observe([value.ready, value.scanning, value.job?.state, value.job?.files, value.job?.errors,
     value.inventory,value.queuedDirectories,value.job?.current_path,value.roots.map(root => [root.id, root.state, root.error])], value.scanning || value.queuedDirectories>0 || value.inventory.pending>0);
   if (errorsJob !== value.job?.id) { errorsJob = value.job?.id; if (errorsOffset) { errorsOffset = 0; return loadScan(); } }
-  const nodes = value.errors.map(error => { const row = document.createElement('div'); row.className = 'admin-error-row';
-    const name = document.createElement('strong'); localizedText(name, () => `${value.roots.find(r => r.id === error.root_id)?.name ?? error.root_id} / ${error.path || t(msg("admin.rootFallback", "(根目录)"))}`);
-    const code = document.createElement('span'); const rawCode = String(error.code); localizedText(code, () => ({ ENOENT: t(msg("admin.errNoEnt", "路径不存在")), EACCES: t(msg("admin.errAccess", "无法读取此目录")), EPERM: t(msg("admin.errAccess", "无法读取此目录")), ESTORAGECHANGED: t(msg("admin.errStorage", "网络存储已断开")) } as Record<string, string>)[rawCode] ?? rawCode); localizedAttribute(code, 'title', () => rawCode); row.append(name, code); return row; });
+  const nodes = value.errors.map(error => {
+    const row = document.createElement('div');
+    row.className = 'admin-error-row';
+    const name = document.createElement('strong');
+    const root = value.roots.find(r => r.id === error.root_id)?.name ?? error.root_id;
+    localizedText(name, () => `${root} / ${error.path || t(msg('admin.rootFallback', '(根目录)'))}`);
+    const code = document.createElement('span');
+    const rawCode = String(error.code);
+    localizedText(code, () => {
+      switch (rawCode) {
+        case 'ENOENT': return t(msg('admin.errNoEnt', '路径不存在'));
+        case 'EACCES': case 'EPERM': return t(msg('admin.errAccess', '无法读取此目录'));
+        case 'ESTORAGECHANGED': return t(msg('admin.errStorage', '网络存储已断开'));
+        case 'provider-scan-limit': return t(msg('admin.errProviderLimit', '外部媒体源超出扫描上限'));
+        default: return rawCode;
+      }
+    });
+    localizedAttribute(code, 'title', () => rawCode);
+    row.append(name, code);
+    return row;
+  });
   $('scan-errors').replaceChildren(...nodes);
   const count = Number(value.job?.errors ?? 0); $('scan-issues').hidden = count === 0; $('scan-error-pages').hidden = count <= 100;
   text('scan-error-count', () => count ? t(msg("admin.scanErrors", "{count, plural, other {# 处读取错误}}{truncated}"), {count,truncated:value.errorDetailsTruncated ? t(msg('admin.errorTruncated', ' · 详情保留前 1000 条')) : ''}) : t(msg("admin.noReadErrors", "本次扫描没有读取错误")));

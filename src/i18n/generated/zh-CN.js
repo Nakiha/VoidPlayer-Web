@@ -88,6 +88,7 @@ export default {
   "admin.endReason": () => "结束原因",
   "admin.errAccess": () => "无法读取此目录",
   "admin.errNoEnt": () => "路径不存在",
+  "admin.errProviderLimit": () => "外部媒体源超出扫描上限",
   "admin.errStorage": () => "网络存储已断开",
   "admin.errorAccess": () => "操作未获授权，请从服务器的同源页面重试",
   "admin.errorConflict": () => "内容已改变，请载入最新版本后重试；你的草稿仍保留",

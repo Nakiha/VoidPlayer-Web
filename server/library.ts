@@ -26,7 +26,9 @@ export type { LibraryEntry };
 export interface Library { roots: string[]; entries: LibraryEntry[]; truncated: boolean }
 interface IndexOptions { analysisCoreDir?:string; database?: string; coreDir?: string; ttlMs?: number; settleMs?: number; ioTimeoutMs?: number; watch?: boolean; debounceMs?: number; scanDelayMs?: number; scanBatchDelayMs?: number; scan?: typeof scanLibrary; now?: () => number }
 export interface BrowseQuery { rootId?: string; directory?: string; search?: string; recursive?: boolean; limit?: number; offset?: number; revision?: number }
-import { listProvider, providerVersion, verifyProvider, type ProviderFile, type ProviderEntry, type ProviderSource } from './media-provider.ts';
+import { listProvider, providerVersion, verifyProvider, ProviderScanBudget, ProviderScanLimit,
+  type ProviderFile, type ProviderEntry, type ProviderSource } from './media-provider.ts';
+import { ProviderCatalog } from './provider-catalog.ts';
 import {fileVersion} from './file-stat.ts';
 export {fileVersion} from './file-stat.ts';
 const parent = (name: string) => path.posix.dirname(name) === '.' ? '' : path.posix.dirname(name);
@@ -53,6 +55,7 @@ export class MediaLibraryIndex {
   private started = false;
   private resumeAt = 0;
   private scheduler: LibraryScanScheduler;
+  private providerCatalogs = new WeakMap<RootRecord, ProviderCatalog>();
   private providerLifetime = new AbortController();
   private providerProbes = new Set<Promise<void>>();
   private storageReads = new Set<Promise<unknown>>();
@@ -346,10 +349,11 @@ export class MediaLibraryIndex {
     }
     return learn || bound;
   }
-  private async *directoryPages(root: RootRecord, rootReal: string, relative: string, signal: AbortSignal, checked: () => Promise<void>)
+  private async *directoryPages(root: RootRecord, rootReal: string, relative: string, signal: AbortSignal,
+    budget: ProviderScanBudget | undefined, checked: () => Promise<void>)
     : AsyncGenerator<({kind:'file'|'directory'; name:string} | ProviderEntry)[]> {
     if (root.provider) {
-      yield* listProvider(root.provider,relative,signal);
+      yield* listProvider(root.provider, relative, signal, budget);
       return;
     }
     const absolute = await this.io(fs.realpath(path.join(rootReal,relative)),signal);
@@ -389,7 +393,11 @@ export class MediaLibraryIndex {
     const errorAt = (root: RootRecord, relative: string, error: unknown) => {
       if (signal.aborted) throw new DOMException('扫描已取消', 'AbortError');
       const code = String((error as NodeJS.ErrnoException).code ?? 'IO_ERROR'); errors++;
-      if (errors <= 1000) db.prepare('INSERT INTO scan_errors(job_id,root_id,path,code,message) VALUES(?,?,?,?,?)').run(job, root.id, relative, code, code === 'ESTORAGECHANGED' ? '文件系统已改变，保留索引并等待原存储挂载恢复' : code === 'ESTORAGEUNVERIFIED' ? '升级后尚未核对到原媒体，保留索引并等待存储恢复' : '无法读取媒体存储');
+      if (errors > 1000) return;
+      const message = error instanceof ProviderScanLimit ? error.message
+        : code === 'ESTORAGECHANGED' ? '文件系统已改变，保留索引并等待原存储挂载恢复'
+        : code === 'ESTORAGEUNVERIFIED' ? '升级后尚未核对到原媒体，保留索引并等待存储恢复' : '无法读取媒体存储';
+      db.prepare('INSERT INTO scan_errors(job_id,root_id,path,code,message) VALUES(?,?,?,?,?)').run(job, root.id, relative, code, message);
     };
     try {
       if (this.options.scan) {
@@ -422,6 +430,17 @@ export class MediaLibraryIndex {
           else { rootReal = await this.io(fs.realpath(root.path), signal); storageVerified = await this.checkStorage(root, signal); }
         }
         catch (error) { errorAt(root, '', error); offline = true; this.watchers?.resetRoot(root.id); }
+        const budget = root.provider ? new ProviderScanBudget() : undefined;
+        let catalog = this.providerCatalogs.get(root);
+        if (root.provider && !catalog) {
+          catalog = new ProviderCatalog(db, root.id);
+          this.providerCatalogs.set(root, catalog);
+        }
+        let limited = false;
+        const limitCatalog = (relative: string) => {
+          limited = true;
+          errorAt(root, relative, new ProviderScanLimit());
+        };
         for (const directory of offline ? [] : directories) {
           const scopeErrorsBefore = errors;
           const scope = { rootId: root.id, directory };
@@ -429,23 +448,25 @@ export class MediaLibraryIndex {
           const seenMedia = new Set<string>(), seenDirectories = new Set<string>();
           let unverifiedFiles = false;
           const stack = [directory];
-          while (stack.length) {
+          while (stack.length && !limited) {
             const relative = stack.pop()!;
             progress(root.id, relative);
-            const pages = this.directoryPages(root,rootReal,relative,signal,async () => {
+            const pages = this.directoryPages(root, rootReal, relative, signal, budget, async () => {
               storageVerified = await this.checkStorage(root,signal,mayBindEmpty);
             });
             let inspected = false;
-            for (;;) {
+            while (!limited) {
               let page;
               try { page = await pages.next(); }
               catch (error) {
                 errorAt(root,relative,error);
-                if (!relative || (error as NodeJS.ErrnoException).code === 'ESTORAGECHANGED') offline = true;
+                if (error instanceof ProviderScanLimit) limited = true;
+                else if (!relative || (error as NodeJS.ErrnoException).code === 'ESTORAGECHANGED') offline = true;
                 break;
               }
               if (page.done) break;
               if (!inspected) {
+                if (catalog && !catalog.reserveDirectory(relative)) { limitCatalog(relative); break; }
                 inspected = true;
                 visited++;
                 db.prepare('INSERT INTO directories(root_id,path,parent,name,generation) VALUES(?,?,?,?,?) ON CONFLICT(root_id,path) DO UPDATE SET generation=excluded.generation').run(root.id, relative, parent(relative), path.posix.basename(relative), job);
@@ -461,6 +482,7 @@ export class MediaLibraryIndex {
                 const name = relative ? relative + '/' + child.name : child.name;
                 if (child.kind === 'directory') {
                   if (shallow) {
+                    if (catalog && !catalog.reserveDirectory(name)) { limitCatalog(relative); break; }
                     seenDirectories.add(name);
                     writes.push(() => {
                       insertDirectory.run(root.id, name, relative, child.name, job);
@@ -473,8 +495,9 @@ export class MediaLibraryIndex {
                 if (!MEDIA_EXTENSIONS.includes(path.extname(name).toLowerCase())) continue;
                 if ('objectId' in child && root.provider) {
                   const version = providerVersion(root.provider,child);
-                  seenMedia.add(name);
+                  if (shallow) seenMedia.add(name);
                   const prior = priorVersion.get(root.id,name);
+                  if (!prior && catalog && !catalog.reserve()) { limitCatalog(relative); break; }
                   if (!shallow || prior?.version !== version || prior.state !== 'ready')
                     put(root,name,child.size,child.lastModified,version,'ready',JSON.stringify([child.objectId,child.revision,version]));
                   files++;
@@ -499,7 +522,7 @@ export class MediaLibraryIndex {
                 if (pending) this.settling.add({ rootId: root.id, directory: relative });
                 // Database errors fail the job, rather than being treated as a bad file.
                 const state = pending ? 'pending' : 'ready';
-                seenMedia.add(name);
+                if (shallow) seenMedia.add(name);
                 if (!shallow || prior?.fingerprint !== version || prior.state !== state)
                   put(root, name, stat.size, Math.round(stat.mtimeMs), version, state);
                 files++;
@@ -532,6 +555,7 @@ export class MediaLibraryIndex {
                   .run(root.id, prefix);
                 db.prepare('DELETE FROM directories WHERE root_id=? AND (path=? OR instr(path,?)=1)')
                   .run(root.id, name, prefix);
+                catalog?.invalidate();
                 this.scheduler.prune({ rootId: root.id, directory: name });
               }
             } else {
@@ -540,6 +564,7 @@ export class MediaLibraryIndex {
               const values = directory ? [directory, prefix] : [];
               db.prepare("UPDATE media SET state='missing' WHERE root_id=? AND generation!=?" + within).run(root.id, job, ...values);
               db.prepare('DELETE FROM directories WHERE root_id=? AND generation!=?' + within).run(root.id, job, ...values);
+              catalog?.invalidate();
               this.scheduler.prune(scope);
             }
             if (this.watchers) {
@@ -549,6 +574,7 @@ export class MediaLibraryIndex {
           }
           this.scheduler.finish(scope, errors === scopeErrorsBefore, !shallow && errors === scopeErrorsBefore);
           this.activeDirectory = null;
+          if (limited) break;
         }
         if (offline) {
           this.scheduler.finish({ rootId: root.id, directory: '' }, false);
@@ -573,6 +599,7 @@ export class MediaLibraryIndex {
         }, this.options.settleMs ?? 1000); this.settleTimer.unref();
       }
     } catch (error) {
+      this.providerCatalogs = new WeakMap();
       progress();
       db.prepare('UPDATE scan_jobs SET state=?,finished_at=? WHERE id=?').run(signal.aborted ? 'cancelled' : 'failed', this.now(), job);
       db.prepare("UPDATE roots SET state=? WHERE active=1 AND state='scanning'").run(signal.aborted ? 'cancelled' : 'error');

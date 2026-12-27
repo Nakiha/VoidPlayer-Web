@@ -385,6 +385,10 @@
     "source": "路径不存在",
     "params": {}
   },
+  "admin.errProviderLimit": {
+    "source": "外部媒体源超出扫描上限",
+    "params": {}
+  },
   "admin.errStorage": {
     "source": "网络存储已断开",
     "params": {}

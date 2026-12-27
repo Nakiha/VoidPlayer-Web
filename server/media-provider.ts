@@ -82,10 +82,36 @@ async function json(config: ProviderConfig, operation: string, params: Record<st
   });
   try { return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); } catch { throw invalid(); }
 }
-export async function* listProvider(config: ProviderConfig, directory: string, signal: AbortSignal) {
+export class ProviderScanLimit extends AdminError {
+  constructor() { super(502, '媒体适配器目录超过扫描上限。', 'provider-scan-limit'); }
+}
+
+/** Share these counters across every directory and scope of one provider root.
+ * Charge decoded paths before the scanner can stack or persist any part of a page. */
+export class ProviderScanBudget {
+  private requests = 0;
+  private entries = 0;
+  private pathUnits = 0;
+  private directories = 0;
+  request() {
+    if (++this.requests > 65536) throw new ProviderScanLimit();
+  }
+  entry(length: number, directory: boolean) {
+    if (directory && ++this.directories >= 65536) throw new ProviderScanLimit();
+    this.pathUnits += length;
+    if (++this.entries > 1048576 || this.pathUnits > 64 * 1024 * 1024) throw new ProviderScanLimit();
+  }
+}
+export async function* listProvider(config: ProviderConfig, directory: string, signal: AbortSignal, budget = new ProviderScanBudget()) {
+  if (directory.length > 4096) throw new ProviderScanLimit();
+  const depth = directory ? directory.split('/').length : 0;
+  if (depth > 64) throw new ProviderScanLimit();
   const cursors = new Set<string>(), names = new Set<string>();
   let cursor = '';
   do {
+    signal.throwIfAborted();
+    if (cursors.size >= 1024) throw new ProviderScanLimit();
+    budget.request();
     const page = await json(config,'list',{directory,limit:'128',...(cursor ? {cursor} : {})},signal);
     if (!page || !Array.isArray(page.entries) || page.entries.length > 128 || !(page.nextCursor === null
       || (typeof page.nextCursor === 'string' && page.nextCursor.length > 0 && page.nextCursor.length <= 4096))) throw invalid();
@@ -93,6 +119,9 @@ export async function* listProvider(config: ProviderConfig, directory: string, s
       if (!entry || typeof entry.name !== 'string' || !entry.name || entry.name.length > 255
         || /[/\\\x00-\x1f]/.test(entry.name) || ['.','..'].includes(entry.name) || names.has(entry.name)
         || !(entry.kind === 'directory' || (entry.kind === 'file' && validFile(entry)))) throw invalid();
+      const length = (directory ? directory.length + 1 : 0) + entry.name.length;
+      if (length > 4096 || (depth === 64 && entry.kind === 'directory')) throw new ProviderScanLimit();
+      budget.entry(length, entry.kind === 'directory');
       names.add(entry.name);
     }
     cursor = page.nextCursor;

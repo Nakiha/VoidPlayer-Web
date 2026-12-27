@@ -88,6 +88,7 @@ export default {
   "admin.endReason": () => "Stop reason",
   "admin.errAccess": () => "Cannot read this directory",
   "admin.errNoEnt": () => "Path does not exist",
+  "admin.errProviderLimit": () => "External media source exceeds scan limits",
   "admin.errStorage": () => "Network storage disconnected",
   "admin.errorAccess": () => "This action is not authorized. Retry from a page on the server’s origin.",
   "admin.errorConflict": () => "The content has changed. Load the latest version and retry; your draft is preserved.",

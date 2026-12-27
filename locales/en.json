@@ -343,6 +343,10 @@
     "source": "路径不存在",
     "translation": "Path does not exist"
   },
+  "admin.errProviderLimit": {
+    "source": "外部媒体源超出扫描上限",
+    "translation": "External media source exceeds scan limits"
+  },
   "admin.errStorage": {
     "source": "网络存储已断开",
     "translation": "Network storage disconnected"

@@ -88,6 +88,7 @@ export default {
   "admin.endReason": () => "［S~t~o~p~ r~e~a~s~o~n~ ········］",
   "admin.errAccess": () => "［C~a~n~n~o~t~ r~e~a~d~ t~h~i~s~ d~i~r~e~c~t~o~r~y~ ········］",
   "admin.errNoEnt": () => "［P~a~t~h~ d~o~e~s~ n~o~t~ e~x~i~s~t~ ········］",
+  "admin.errProviderLimit": () => "［E~x~t~e~r~n~a~l~ m~e~d~i~a~ s~o~u~r~c~e~ e~x~c~e~e~d~s~ s~c~a~n~ l~i~m~i~t~s~ ········］",
   "admin.errStorage": () => "［N~e~t~w~o~r~k~ s~t~o~r~a~g~e~ d~i~s~c~o~n~n~e~c~t~e~d~ ········］",
   "admin.errorAccess": () => "［T~h~i~s~ a~c~t~i~o~n~ i~s~ n~o~t~ a~u~t~h~o~r~i~z~e~d~. R~e~t~r~y~ f~r~o~m~ a~ p~a~g~e~ o~n~ t~h~e~ s~e~r~v~e~r~’s~ o~r~i~g~i~n~. ········］",
   "admin.errorConflict": () => "［T~h~e~ c~o~n~t~e~n~t~ h~a~s~ c~h~a~n~g~e~d~. L~o~a~d~ t~h~e~ l~a~t~e~s~t~ v~e~r~s~i~o~n~ a~n~d~ r~e~t~r~y~; y~o~u~r~ d~r~a~f~t~ i~s~ p~r~e~s~e~r~v~e~d~. ········］",
