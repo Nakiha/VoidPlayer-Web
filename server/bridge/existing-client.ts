@@ -9,6 +9,9 @@ export class ExistingPageClient implements StdioPageChannel{
   private heartbeat?:ReturnType<typeof setInterval>;
   private calls=new Map<string,AbortController>();
   private chain=Promise.resolve();
+  private lifetime = new AbortController();
+  private active = new Set<Promise<unknown>>();
+  private closing?: Promise<void>;
   private origin:string;private id:string;private secret:string;
   private constructor(origin:string,id:string,secret:string){this.origin=origin;this.id=id;this.secret=secret;}
   static async create(value:string){
@@ -26,8 +29,21 @@ export class ExistingPageClient implements StdioPageChannel{
     const value=JSON.parse(Buffer.concat(chunks).toString('utf8'));
     if(!response.ok)throw Error(value.code??'channel-unavailable');return value;
   }
-  private post(route:string,body:unknown={},signal?:AbortSignal){if(this.stopped)return Promise.reject(Error('channel-closed'));return ExistingPageClient.post(this.origin,route,body,this.id,this.secret,signal);}
-  sync(){const snapshot={client:this.client,revision:this.clientRevision,ready:this.ready};this.chain=this.chain.then(()=>this.post('sync',snapshot)).then(()=>{});return this.chain;}
+  private post(route: string, body: unknown = {}, signal?: AbortSignal) {
+    if (this.stopped) return Promise.reject(Error('channel-closed'));
+    const bounded = AbortSignal.any([this.lifetime.signal, signal ?? AbortSignal.timeout(4000)]);
+    const operation = ExistingPageClient.post(this.origin, route, body, this.id, this.secret, bounded);
+    this.active.add(operation);
+    return operation.finally(() => this.active.delete(operation));
+  }
+  private enqueue(route: 'sync' | 'revoke', body?: unknown) {
+    const operation = this.chain.then(() => this.post(route, body)).then(() => {});
+    // Report a failed sync to its caller. Keep the queue usable for the next
+    // revision, which must be confirmed by the service before dispatch.
+    this.chain = operation.catch(() => {});
+    return operation;
+  }
+  sync() { return this.enqueue('sync', { client: this.client, revision: this.clientRevision, ready: this.ready }); }
   status(){return this.post('status');}
   receipt(operationId:unknown){return this.post('receipt',{operationId});}
   call(name:unknown,args:unknown,onCorrelation:(v:string)=>void){
@@ -35,6 +51,14 @@ export class ExistingPageClient implements StdioPageChannel{
     return this.post('call',{callId,name,args},AbortSignal.any([controller.signal,AbortSignal.timeout(18000)])).catch(()=>({isError:true,code:'outcome-unknown',automaticReplay:false,reason:'service-connection-lost',...(args&&typeof args==='object'?{epoch:(args as Record<string,unknown>).epoch,operationId:(args as Record<string,unknown>).operationId}:{})})).finally(()=>this.calls.delete(callId));
   }
   cancel(correlation:string){this.calls.get(correlation)?.abort();}
-  revoke(_reason:string){this.chain=this.chain.then(()=>this.post('revoke')).then(()=>{});}
-  close(){if(this.stopped)return;clearInterval(this.heartbeat);for(const c of this.calls.values())c.abort();void this.post('close').catch(()=>{});this.stopped=true;}
+  revoke(_reason: string) { void this.enqueue('revoke'); }
+  close() {
+    if (this.closing) return this.closing;
+    this.stopped = true;
+    clearInterval(this.heartbeat);
+    this.lifetime.abort();
+    const retire = ExistingPageClient.post(this.origin, 'close', {}, this.id, this.secret);
+    // A lost close acknowledgement leaves the server's short lease in force.
+    return this.closing = Promise.allSettled([this.chain, ...this.active, retire]).then(() => {});
+  }
 }

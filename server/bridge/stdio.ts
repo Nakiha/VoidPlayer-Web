@@ -4,7 +4,7 @@ export interface StdioPageChannel {
   client:{name:string;version:string}|null;clientRevision:number;ready:boolean;
   status():unknown;receipt(id:unknown):unknown;
   call(name:unknown,args:unknown,onCorrelation:(v:string)=>void):Promise<unknown>;
-  revoke(reason:string):void;cancel(correlation:string):void;close():void;
+  revoke(reason:string):void;cancel(correlation:string):void;close():void | Promise<void>;
   sync?():Promise<void>;
 }
 
@@ -15,11 +15,21 @@ const object=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&
 
 /** Newline UTF-8 JSON-RPC only. No SDK/service installation and no network MCP.
  * Supports the current per-request era and the explicit legacy handshake. */
-export function runPageStdio(channel:StdioPageChannel,close:()=>Promise<void>){
+export function runPageStdio(channel:StdioPageChannel,closeHost?:()=>Promise<void>){
   let initialized=false,legacyStarted=false,closed=false,buffer=Buffer.alloc(0);
   const requests=new Map<string,{cancelled:boolean;correlation?:string}>();
   const legacyIds=new Set<string>();
-  const stop=()=>{if(closed)return;closed=true;channel.close();process.stdin.destroy();void close().catch(()=>{process.exitCode=1;}).finally(()=>process.stdout.end());};
+  let shutdown: Promise<void> | undefined;
+  const stop = () => {
+    if (shutdown) return shutdown;
+    closed = true;
+    process.stdin.destroy();
+    shutdown = (async () => {
+      try { await channel.close(); }
+      finally { await closeHost?.(); }
+    })().catch(() => { process.exitCode = 1; }).finally(() => process.stdout.end());
+    return shutdown;
+  };
   const send=(message:object)=>{if(closed)return;const line=JSON.stringify(message)+'\n';if(Buffer.byteLength(line)>L.stdioBytes||process.stdout.writableLength+Buffer.byteLength(line)>4*L.stdioBytes){process.stderr.write('stdio output budget exceeded; closing temporary bridge\n');stop();return;}process.stdout.write(line);};
   const error=(id:unknown,code:number,message:string,data?:unknown)=>send({jsonrpc:'2.0',...(id!==undefined?{id}:{}),error:{code,message,...(data===undefined?{}:{data})}});
   const result=(id:unknown,value:object,isModern:boolean)=>send({jsonrpc:'2.0',id,result:{...value,...(isModern?{resultType:'complete',_meta:{'io.modelcontextprotocol/serverInfo':serverInfo}}:{})}});
@@ -50,7 +60,10 @@ export function runPageStdio(channel:StdioPageChannel,close:()=>Promise<void>){
       if(value.method==='initialize'){
         if(legacyStarted||typeof params.protocolVersion!=='string'||!object(params.capabilities))throw Error('Invalid initialize');
         const claim=declaration(params.clientInfo);legacyStarted=true;channel.revoke('legacy-initialization');channel.client=claim;channel.clientRevision++;channel.ready=false;
+        const revision = channel.clientRevision;
         await channel.sync?.();
+        if (closed || state.cancelled) return;
+        if (revision !== channel.clientRevision) throw Error('Client declaration changed');
         result(id,{protocolVersion:legacy,capabilities:{tools:{}},serverInfo,instructions:'Open the localhost page printed on stderr. Only a trusted user click in that exact page can grant temporary scopes. Query get_bridge_status and pass its explicit epoch; retain write operationId. Never replay unknown writes.'},false);return;
       }
       const meta=params._meta;
@@ -61,7 +74,10 @@ export function runPageStdio(channel:StdioPageChannel,close:()=>Promise<void>){
         isModern=true;
         acceptClaim(meta['io.modelcontextprotocol/clientInfo']===undefined?{name:'Unspecified MCP client',version:''}:declaration(meta['io.modelcontextprotocol/clientInfo']));
       }else if(!initialized){error(id,-32602,'Use initialize/initialized for 2025-11-25, or required per-request metadata for 2026-07-28');return;}
+      const revision = channel.clientRevision;
       await channel.sync?.();
+      if (closed || state.cancelled) return;
+      if (revision !== channel.clientRevision) throw Error('Client declaration changed');
       if(value.method==='server/discover'&&isModern){result(id,{supportedVersions:versions,capabilities:{tools:{}},instructions:'Only the explicitly connected owned page is available; grant handles are ordinary epoch arguments, never authentication.',ttlMs:0,cacheScope:'public'},true);return;}
       if(value.method==='ping'&&!isModern){result(id,{},false);return;}
       if(value.method==='tools/list'){
@@ -80,7 +96,7 @@ export function runPageStdio(channel:StdioPageChannel,close:()=>Promise<void>){
   };
   process.stdin.on('data',(chunk:Buffer)=>{
     if(closed)return;buffer=Buffer.concat([buffer,chunk]);
-    for(let at;(at=buffer.indexOf(10))>=0;){const line=buffer.subarray(0,at);buffer=buffer.subarray(at+1);if(line.length>L.requestBytes){error(undefined,-32600,'Message budget exceeded');stop();return;}try{const decoded=new TextDecoder('utf-8',{fatal:true}).decode(line);void receive(JSON.parse(decoded));}catch{error(undefined,-32700,'Parse error');}}
+    for(let at;!closed && (at=buffer.indexOf(10))>=0;){const line=buffer.subarray(0,at);buffer=buffer.subarray(at+1);if(line.length>L.requestBytes){error(undefined,-32600,'Message budget exceeded');stop();return;}try{const decoded=new TextDecoder('utf-8',{fatal:true}).decode(line);void receive(JSON.parse(decoded));}catch{error(undefined,-32700,'Parse error');}}
     if(buffer.length>L.requestBytes){error(undefined,-32600,'Message budget exceeded');stop();}
   });
   process.stdin.on('end',stop);process.stdin.on('error',stop);process.stdout.on('error',stop);

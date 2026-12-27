@@ -55,6 +55,34 @@ test('existing page pairing is bounded, single use, independent capabilities, st
   assert.equal((await post(origin,P+'/request',{})).status,403,'pending request budget cannot grow');
 }));
 
+test('a failed revoke cannot poison subsequent synchronization and close drains the transport', async t => {
+  const routes: string[] = [];
+  let finish!: () => void;
+  const closing = new Promise<void>(resolve => { finish = resolve; });
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    const route = url.split('/').at(-1)!;
+    routes.push(route);
+    if (route === 'revoke') throw Error('simulated transport interruption');
+    if (route === 'close') await closing;
+    return Response.json({ id: 'test', secret: 'test', pairingCode: 'test', expiresAt: Date.now() + 10000 });
+  });
+  const { channel } = await ExistingPageClient.create('http://localhost');
+  try {
+    channel.revoke('client-declaration-changed');
+    channel.clientRevision++;
+    await channel.sync();
+    let done = false;
+    const shutdown = Promise.resolve(channel.close()).then(() => { done = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(done, false);
+    finish();
+    await shutdown;
+    await channel.close();
+    assert.deepEqual(routes, ['request', 'revoke', 'sync', 'close']);
+    await assert.rejects(channel.sync(), /closed/);
+  } finally { finish(); await channel.close(); }
+});
+
 test('client rejects remote/path/credentials/query/fragment without contacting target',async()=>{
   for(const target of ['https://example.com','http://127.0.0.1/path','http://user:pass@localhost','http://localhost/?secret=x','http://localhost/#secret'])await assert.rejects(ExistingPageClient.create(target));
 });

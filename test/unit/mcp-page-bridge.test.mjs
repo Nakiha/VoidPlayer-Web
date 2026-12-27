@@ -4,7 +4,7 @@ import {mkdtemp,writeFile,rm} from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import {startMcpClient} from '../../scripts/testing/mcp-client.mjs';
-import {get} from 'node:http';
+import {createServer, get} from 'node:http';
 
 async function fixture(run,modern=false){const dir=await mkdtemp(path.join(os.tmpdir(),'vp-mcp-contract-'));await writeFile(path.join(dir,'index.html'),'<html><head></head><body>test-only document</body></html>');let c;try{c=await startMcpClient({staticDir:dir,modern});await run(c);assert.deepEqual(c.errors,[]);}finally{await c?.close();await rm(dir,{recursive:true,force:true});}}
 
@@ -57,6 +57,41 @@ test('document capability required in addition to Host/Origin; no secret in stdo
   assert.ok(!JSON.stringify(c.messages).includes(secret));assert.ok(!JSON.stringify(c.messages).includes(accepted.token));assert.ok(!c.stderr.includes(secret));assert.ok(!c.stderr.includes(accepted.token));
   const retire=await fetch(c.base+'/api/page-bridge/retire',{method:'POST',headers:{...headers,authorization:'Bearer '+secret},body:'{}'});assert.equal(retire.status,200);assert.equal((await c.call('get_bridge_status')).connected,false);
 }));
+
+for (const modern of [false, true]) test(`cancellation during sync prevents ${modern ? 'modern' : 'legacy'} dispatch`, { timeout: 15000 }, async () => {
+  const entered = Promise.withResolvers(), release = Promise.withResolvers(), calls = [];
+  let stall = false;
+  const service = createServer(async (req, res) => {
+    req.resume();
+    const route = req.url.split('/').at(-1);
+    if (route === 'sync' && stall) {
+      entered.resolve();
+      await release.promise;
+    }
+    if (route === 'call') calls.push(route);
+    res.end(JSON.stringify(route === 'request' ? { id: 'test', secret: 'test', expiresAt: Date.now() + 10000, pairingCode: '0'.repeat(32) } : {}));
+  });
+  await new Promise(resolve => service.listen(0, '127.0.0.1', resolve));
+  let c;
+  try {
+    c = await startMcpClient({ modern, existingOrigin: 'http://127.0.0.1:' + service.address().port });
+    await c.initialize();
+    stall = true;
+    const queued = c.request('tools/call', { name: 'pause_review', arguments: { epoch: 'test', operationId: 'cancel-sync', input: {} } });
+    await entered.promise;
+    c.cancel(queued.id);
+    await c.rpc('ping', {}, false); // processed after cancellation without waiting for sync
+    release.resolve();
+    await c.rpc('tools/list');
+    assert.deepEqual(calls, []);
+    assert.equal(c.messages.some(message => message.id === queued.id), false);
+  } finally {
+    release.resolve();
+    await c?.close();
+    service.closeAllConnections();
+    await new Promise(resolve => service.close(resolve));
+  }
+});
 
 test('stdio oversized line closes process with bounded protocol output',async()=>fixture(async c=>{
   c.child.stdin.write('x'.repeat(65537));const {code}=await c.exited;assert.equal(code,0);assert.ok(c.messages.length<=1);assert.equal(c.messages[0].error.code,-32600);
