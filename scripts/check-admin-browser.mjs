@@ -419,6 +419,20 @@ try {
   const folderRow=name => rootColumn().locator(`.library-folder[data-library-path="${name}"]`);
   await folderRow('folder-000').click();
   await managed.waitForFunction(() => document.querySelector('#library-location').value==='folder-000');
+  const layoutReads = await folderRow('folder-000').evaluate(async row => {
+    let reads = 0;
+    const original = row.getClientRects.bind(row);
+    row.getClientRects = () => { reads++; return original(); };
+    try {
+      const label = document.createElement('span');
+      row.append(label);
+      await Promise.resolve();
+      label.remove();
+      await Promise.resolve();
+      return reads;
+    } finally { delete row.getClientRects; }
+  });
+  assert.equal(layoutReads, 0, 'a thumbnail or count mutation must not measure rows to synchronize selection');
   await folderRow('folder-002').click({modifiers:['Shift']});
   assert.equal(await active.locator('.library-item-selected').count(),3,'Shift selects a contiguous range within one column');
   assert.equal(await embedded.locator('#library-location').inputValue(),'folder-000','multi-selection does not navigate away from its column');
@@ -447,7 +461,20 @@ try {
     await managed.mouse.move(box.x+box.width*.5+12,box.y+box.height*.5,{steps:3});
     await managed.locator('.library-drag-preview').waitFor();
   };
+  await managed.evaluate(() => document.addEventListener('pointerdown', event => { window.dragPointer = event.pointerId; },
+    { once: true, capture: true }));
   await startFileDrag();
+  const hitReads = await managed.evaluate(() => {
+    const original = document.elementFromPoint.bind(document);
+    let reads = 0;
+    document.elementFromPoint = (x, y) => { reads++; return original(x, y); };
+    try {
+      for (let x = 1; x <= 12; x++) document.dispatchEvent(new PointerEvent('pointermove',
+        { pointerId: window.dragPointer, clientX: x, clientY: 20, pointerType: 'mouse', bubbles: true }));
+      return reads;
+    } finally { delete document.elementFromPoint; }
+  });
+  assert.equal(hitReads, 0, 'rapid pointer events only update coordinates until the next animation frame');
   assert.equal(await managed.locator('.library-drag-item').count(),5,'drag preview is a compact list of the actual selected items');
   assert.equal(await managed.locator('.library-drag-count').innerText(),'5');
   await managed.mouse.move(20,20);

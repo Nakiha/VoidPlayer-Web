@@ -4,7 +4,7 @@ import {mutateLibraryFiles,LibraryFileOutcomeUnknownError} from '../services/lib
 import {LIBRARY_FILE_BATCH_LIMIT} from '../../shared/service/library-files.ts';
 import type {LibraryFileRef,LibraryFileTarget} from '../../shared/service/library-files.ts';
 
-type Drag = {id:number; row:HTMLElement; scope:string; key:string; x:number; y:number; clientX:number; clientY:number; refs?:LibraryFileRef[]; ghost?:HTMLElement; target?:LibraryFileTarget; highlight?:HTMLElement};
+type Drag = {id:number; row:HTMLElement; scope:string; key:string; x:number; y:number; clientX:number; clientY:number; refs?:LibraryFileRef[]; ghost?:HTMLElement; highlight?:HTMLElement};
 
 /** Administration owns selection and explicit moves; browsing stays session-free. */
 export function installLibrarySelection(host:HTMLElement, list:HTMLElement, signal:AbortSignal, options:{
@@ -19,7 +19,9 @@ export function installLibrarySelection(host:HTMLElement, list:HTMLElement, sign
   host.dataset.fileManager='';
   let scope='',anchor='',selected=new Set<string>(),busy=false,drag:Drag|undefined,swallowClick=false,scrollFrame=0;
   const events={signal}, capture={signal,capture:true};
-  const rows=() => [...list.querySelectorAll<HTMLElement>('[data-library-kind]')].filter(row => !!row.getClientRects().length);
+  // Administration keeps the inactive view mounted, with no collapsible row
+  // groups. Read its explicit visibility instead of measuring every row.
+  const rows = () => [...list.querySelectorAll<HTMLElement>('[data-library-view-surface]:not([hidden]) [data-library-kind]')];
   const rowAt=(target:EventTarget|null) => target instanceof Element?target.closest<HTMLElement>('.source-row[data-library-kind]'):null;
   const columnOf=(row:HTMLElement) => row.closest<HTMLElement>('.library-column, .library-list-view')!;
   const scopeOf=(row:HTMLElement) => {
@@ -30,16 +32,28 @@ export function installLibrarySelection(host:HTMLElement, list:HTMLElement, sign
   const keyOf=(row:HTMLElement) => JSON.stringify([row.dataset.rootId,row.dataset.libraryPath,row.dataset.libraryKind]);
   const chosen=() => rows().filter(row => scopeOf(row)===scope&&selected.has(keyOf(row)));
   function sync() {
-    const visible=rows(),keys=new Set(visible.filter(row => scopeOf(row)===scope).map(keyOf));
-    selected=new Set([...selected].filter(key => keys.has(key)));
-    for (const row of visible) {
-      const yes=scopeOf(row)===scope&&selected.has(keyOf(row));
-      row.classList.toggle('library-item-selected',yes);
-      row.setAttribute('role','option'); row.setAttribute('aria-selected',String(yes)); row.tabIndex=0;
-      const column=columnOf(row); column.setAttribute('role','listbox'); column.setAttribute('aria-multiselectable','true');
+    const retained = new Set<string>(), columns = new Set<HTMLElement>();
+    let file: HTMLElement | undefined;
+    for (const row of rows()) {
+      const column = columnOf(row);
+      if (!columns.has(column)) {
+        columns.add(column);
+        if (column.getAttribute('role') !== 'listbox') column.setAttribute('role', 'listbox');
+        if (column.getAttribute('aria-multiselectable') !== 'true') column.setAttribute('aria-multiselectable', 'true');
+      }
+      const key = selected.size && scopeOf(row) === scope ? keyOf(row) : '';
+      const yes = selected.has(key);
+      if (yes) {
+        retained.add(key);
+        if (row.dataset.libraryKind === 'file') file = row;
+      }
+      row.classList.toggle('library-item-selected', yes);
+      if (row.getAttribute('role') !== 'option') row.setAttribute('role', 'option');
+      if (row.getAttribute('aria-selected') !== String(yes)) row.setAttribute('aria-selected', String(yes));
+      if (row.tabIndex !== 0) row.tabIndex = 0;
     }
-    const file=selected.size===1 ? visible.find(row=>scopeOf(row)===scope && selected.has(keyOf(row)) && row.dataset.libraryKind==='file') : undefined;
-    options.selectFile(file);
+    selected = retained;
+    options.selectFile(retained.size === 1 ? file : undefined);
   }
   function select(row:HTMLElement, shift=false, toggle=false) {
     const nextScope=scopeOf(row),key=keyOf(row);
@@ -95,8 +109,7 @@ export function installLibrarySelection(host:HTMLElement, list:HTMLElement, sign
   },events);
   const ref=(row:HTMLElement):LibraryFileRef => ({rootId:row.dataset.rootId!,path:row.dataset.libraryPath!,kind:row.dataset.libraryKind as LibraryFileRef['kind'],
     ...(row.dataset.libraryVersion?{version:row.dataset.libraryVersion}:{})});
-  function destination(x:number,y:number) {
-    const element=document.elementFromPoint(x,y);
+  function destination(element: Element | null) {
     if (!element||!host.contains(element)) return;
     if (element.closest('.panel-splitter, .library-horizontal-scrollbar, .source-scrollbar')) return;
     const folder=element.closest<HTMLElement>('.library-folder[data-library-kind]');
@@ -113,28 +126,44 @@ export function installLibrarySelection(host:HTMLElement, list:HTMLElement, sign
   const validTarget=(target:LibraryFileTarget) => options.writable(target.rootId) && !!drag?.refs?.every(source => source.rootId!==target.rootId
     || target.directory!==source.path&&!(source.kind==='directory'&&target.directory.startsWith(source.path+'/'))
     && target.directory!==source.path.split('/').slice(0,-1).join('/'));
-  function track() {
-    if (!drag?.ghost) return;
-    const bounds=drag.ghost.getBoundingClientRect();
-    drag.ghost.style.transform=`translate(${Math.max(4,Math.min(drag.clientX+14,innerWidth-bounds.width-4))}px,${Math.max(4,Math.min(drag.clientY+12,innerHeight-bounds.height-4))}px)`;
-    const found=destination(drag.clientX,drag.clientY);
-    drag.highlight?.classList.remove('library-drop-target');
-    drag.target=found&&validTarget(found.target)?found.target:undefined;
-    drag.highlight=drag.target?found!.highlight:undefined;
-    drag.highlight?.classList.add('library-drop-target');
-    drag.ghost.dataset.allowed=String(!!drag.target);
+  function queueDragFrame() {
+    if (drag?.ghost && !scrollFrame) scrollFrame = requestAnimationFrame(renderDrag);
   }
-  function scrollDrag() {
+  function renderDrag() {
+    scrollFrame = 0;
     if (!drag?.ghost) return;
-    const box=list.getBoundingClientRect(),edge=28;
-    if (drag.clientY>box.top&&drag.clientY<box.bottom) {
-      list.scrollLeft+=drag.clientX<box.left+edge?-10:drag.clientX>box.right-edge?10:0;
-      const column=document.elementFromPoint(drag.clientX,drag.clientY)?.closest<HTMLElement>('.library-column')??list;
-      const rect=column.getBoundingClientRect();
-      column.scrollTop+=drag.clientY<rect.top+edge?-10:drag.clientY>rect.bottom-edge?10:0;
+    // One hit test per frame. Read all geometry before changing selection,
+    // the preview transform or the scroll offsets of either container.
+    const { clientX: x, clientY: y, ghost } = drag;
+    const hit = document.elementFromPoint(x, y);
+    const found = destination(hit);
+    const allowed = found && validTarget(found.target);
+    const highlight = allowed ? found.highlight : undefined;
+    const bounds = ghost.getBoundingClientRect(), box = list.getBoundingClientRect(), edge = 28;
+    const column = hit && list.contains(hit) && hit.closest<HTMLElement>('.library-column') || list;
+    const rect = column === list ? box : column.getBoundingClientRect();
+    const dx = x < box.left + edge ? -10 : x > box.right - edge ? 10 : 0;
+    const dy = y < rect.top + edge ? -10 : y > rect.bottom - edge ? 10 : 0;
+    const left = list.scrollLeft, top = column.scrollTop;
+    const nextLeft = Math.max(0, Math.min(left + dx, list.scrollWidth - list.clientWidth));
+    const nextTop = Math.max(0, Math.min(top + dy, column.scrollHeight - column.clientHeight));
+    const tx = Math.max(4, Math.min(x + 14, innerWidth - bounds.width - 4));
+    const ty = Math.max(4, Math.min(y + 12, innerHeight - bounds.height - 4));
+    ghost.style.transform = `translate(${tx}px,${ty}px)`;
+    ghost.style.visibility = '';
+    if (drag.highlight !== highlight) {
+      drag.highlight?.classList.remove('library-drop-target');
+      drag.highlight = highlight;
+      highlight?.classList.add('library-drop-target');
     }
-    track();scrollFrame=requestAnimationFrame(scrollDrag);
+    ghost.dataset.allowed = String(!!allowed);
+    if (y > box.top && y < box.bottom) {
+      if (left !== nextLeft) list.scrollLeft = nextLeft;
+      if (top !== nextTop) column.scrollTop = nextTop;
+    }
   }
+  list.addEventListener('scroll', queueDragFrame, { signal, capture: true, passive: true });
+  window.addEventListener('resize', queueDragFrame, events);
   function beginDrag(event:PointerEvent) {
     if (!drag) return;
     const liveRow=rows().find(row => scopeOf(row)===drag!.scope&&keyOf(row)===drag!.key);
@@ -155,12 +184,15 @@ export function installLibrarySelection(host:HTMLElement, list:HTMLElement, sign
       line.append(glyph,name);ghost.append(line);
     }
     const count=document.createElement('span');count.className='library-drag-count';count.textContent=String(picked.length);ghost.append(count);
+    ghost.dataset.allowed = 'false';
+    ghost.style.visibility = 'hidden';
     document.body.append(ghost);drag.ghost=ghost;
     options.closeMenu();host.classList.add('library-files-dragging');host.setPointerCapture(event.pointerId);
-    scrollDrag();
+    queueDragFrame();
   }
   function stopDrag() {
     cancelAnimationFrame(scrollFrame);
+    scrollFrame = 0;
     if (!drag) return;
     const previous=drag;drag=undefined;
     previous.highlight?.classList.remove('library-drop-target');previous.ghost?.remove();host.classList.remove('library-files-dragging');
@@ -197,15 +229,14 @@ export function installLibrarySelection(host:HTMLElement, list:HTMLElement, sign
     if (!drag||drag.id!==event.pointerId) return;
     drag.clientX=event.clientX;drag.clientY=event.clientY;
     if (!drag.ghost&&Math.hypot(event.clientX-drag.x,event.clientY-drag.y)>6) beginDrag(event);
-    if (drag?.ghost) {event.preventDefault();track();}
+    if (drag?.ghost) {event.preventDefault();queueDragFrame();}
   },capture);
   document.addEventListener('pointerup',event => {
     if (!drag||drag.id!==event.pointerId) return;
-    if (drag.ghost) {
-      drag.clientX=event.clientX;drag.clientY=event.clientY;
-      track();
-    }
-    const {ghost,refs,target}=drag;
+    const { ghost, refs } = drag;
+    // Release may precede the next frame or the final coalesced pointermove.
+    const found = ghost && destination(document.elementFromPoint(event.clientX, event.clientY));
+    const target = found && validTarget(found.target) ? found.target : undefined;
     if (ghost) {event.preventDefault();event.stopImmediatePropagation();swallowClick=true;}
     stopDrag();
     if (ghost&&refs&&target) void moveFiles(refs,target);
@@ -219,7 +250,6 @@ export function installLibrarySelection(host:HTMLElement, list:HTMLElement, sign
   window.addEventListener('blur',stopDrag,events);
   host.addEventListener('lostpointercapture',event => {if (drag?.id===event.pointerId) stopDrag();},events);
   host.addEventListener('dragstart',event => event.preventDefault(),events);
-  const observer=new MutationObserver(sync);observer.observe(list,{childList:true,subtree:true});
-  signal.addEventListener('abort',() => {stopDrag();observer.disconnect();},{once:true});
+  signal.addEventListener('abort', stopDrag, { once: true });
   return {sync,clear};
 }

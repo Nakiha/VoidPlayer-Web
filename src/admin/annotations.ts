@@ -29,9 +29,9 @@ export function annotationAdminShell() {
         </article></div></div>
   </section>`;
 }
-export function installAnnotationAdmin(signal: AbortSignal, notice: (message: LocalizedValue) => void) {
+export function installAnnotationAdmin(signal: AbortSignal, notice: (message: LocalizedValue, error?: boolean) => void) {
  const $=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(`admin-annotation${id}`) as T;
- const spaceNames=new Map<string,string>();
+ let spaceNames = new Map<string, string>();
  const client=new AnnotationClient(signal);let space='',deleted=false,search='',next:number|null=null,selected:AnnotationRecord|null=null,busy=false;
  let renderedList='';
  const panel=document.getElementById('pane-annotations')!;
@@ -41,17 +41,25 @@ export function installAnnotationAdmin(signal: AbortSignal, notice: (message: Lo
   event.stopImmediatePropagation();
  },{capture:true,signal});
  const navigation=installRecordNavigation(panel.querySelector<HTMLElement>('.admin-records')!,signal);
- const choice=installChoiceMenu('admin-annotation-space',[],value=>{if(busy)return;space=value;choice.sync(space,spaceNames.get(space)??space,true);void act(()=>load());});
+ const choice = installChoiceMenu('admin-annotation-space', [], value => void act(() => load({ space: value })));
+ signal.addEventListener('abort', choice.dispose, { once: true });
  function controls(){
   for(const button of panel.querySelectorAll('button'))button.setAttribute('aria-disabled',String(busy));
   $('-list').setAttribute('aria-busy',String(busy));
  }
  async function act(run:()=>Promise<void>){
-  if(busy)return;
-  busy=true;controls();
-  try{await run();notice(() => '');}
-  catch(error){notice(() => requestError(error));}
-  finally{busy=false;controls();}
+  if (busy || signal.aborted) return;
+  busy = true;
+  controls();
+  try {
+    await run();
+    if (!signal.aborted && !panel.hidden) notice(() => '');
+  } catch (error) {
+    if (!signal.aborted && !panel.hidden) notice(() => requestError(error), true);
+  } finally {
+    busy = false;
+    if (!signal.aborted) controls();
+  }
  }
  function select(record:AnnotationRecord|null){
   selected=record;
@@ -73,9 +81,25 @@ export function installAnnotationAdmin(signal: AbortSignal, notice: (message: Lo
   $('-delete').hidden=record.deleted;$('-restore').hidden=!record.deleted;
  }
  type Page={entries:AnnotationRecord[];next:number|null;count:number;previewBytes:number};
- async function load(more=false){
-  if(!space){const empty=document.createElement('p');empty.className='admin-caption';localizedText(empty,()=>t(msg('admin.noMarksAdmin','暂无标注')));$('-list').replaceChildren(empty);$('s-next').hidden=true;localizedText($('-count'),()=>t(msg('admin.itemsCount','{n, plural, other {# 条}}'),{n:0}));select(null);return;}
-  const page=await client.request<Page>(`/api/annotations/media/${space}?list=1&deleted=${Number(deleted)}&search=${encodeURIComponent(search)}${more&&next?`&before=${next}`:''}`);
+ type Query = { space: string; deleted: boolean; search: string };
+ async function load(change: Partial<Query> = {}, more = false, names = spaceNames) {
+  const query = { space, deleted, search, ...change };
+  const params = new URLSearchParams({ list: '1', deleted: String(Number(query.deleted)), search: query.search });
+  if (more && next) params.set('before', String(next));
+  const page = query.space
+    ? await client.request<Page>(`/api/annotations/media/${query.space}?${params}`)
+    : { entries: [], next: null, count: 0, previewBytes: 0 };
+  if (signal.aborted) return;
+  // Apply the filter, selected version and page together. On rejection, both
+  // mutations and pagination must still address the records on screen.
+  ({ space, deleted, search } = query);
+  if (names !== spaceNames) {
+    spaceNames = names;
+    choice.setOptions([...names].map(([value, label]) => ({ value, label })));
+  }
+  choice.sync(space, names.get(space) ?? t(msg('admin.noMarksAdmin', '暂无标注')), !!space);
+  $('s-active').setAttribute('aria-pressed', String(!deleted));
+  $('s-trash').setAttribute('aria-pressed', String(deleted));
   next=page.next;$('s-next').hidden=!next;localizedText($('-count'), () => t(msg("admin.itemsCount", "{n, plural, other {# 条}}"), { n: page.count }));
   const snapshot=JSON.stringify([space,deleted,search,page]);
   if(!more&&renderedList===snapshot)return;
@@ -93,18 +117,18 @@ export function installAnnotationAdmin(signal: AbortSignal, notice: (message: Lo
   if(!more && !page.entries.length){const empty=document.createElement('p');empty.className='admin-caption';localizedText(empty, () => search?t(msg("admin.noMatchMarks", "没有匹配的标注")):deleted?t(msg("admin.trashEmpty", "回收站为空")):t(msg("admin.noMarksAdmin", "暂无标注")));$('-list').append(empty);}
  }
  async function mutate(action:'delete'|'restore'){if(!selected)return;await client.mutate(space,{operationId:randomUUID(),id:selected.id,revision:selected.revision,action,client:{kind:'gui'}});await load();}
- $('s-refresh').onclick=()=>void act(()=>load());$('s-next').onclick=()=>void act(()=>load(true));
- $('-search-button').onclick=()=>{search=$<HTMLInputElement>('-search').value.trim();void act(()=>load());};$('-search').onkeydown=event=>{if(event.key==='Enter')$('-search-button').click();};
- for(const [suffix,value]of [['active',false],['trash',true]] as const)$(`s-${suffix}`).onclick=()=>{deleted=value;$('s-active').setAttribute('aria-pressed',String(!deleted));$('s-trash').setAttribute('aria-pressed',String(deleted));void act(()=>load());};
+ $('s-refresh').onclick=()=>void act(()=>load());$('s-next').onclick=()=>void act(()=>load({}, true));
+ $('-search-button').onclick = () => void act(() => load({ search: $<HTMLInputElement>('-search').value.trim() }));
+ $('-search').onkeydown = event => { if (event.key === 'Enter') $('-search-button').click(); };
+ $('s-active').onclick = () => void act(() => load({ deleted: false }));
+ $('s-trash').onclick = () => void act(() => load({ deleted: true }));
  $('-delete').onclick=()=>{$('-confirm').hidden=false;};$('-cancel').onclick=()=>{$('-confirm').hidden=true;};$('-confirm-delete').onclick=()=>void act(()=>mutate('delete'));$('-restore').onclick=()=>void act(()=>mutate('restore'));
  $('-export').onclick=()=>{if(!selected)return;const url=URL.createObjectURL(new Blob([JSON.stringify({schema:'voidplayer-annotation',abi:1,record:selected},null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=`VoidPlayer-annotation-${selected.id}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 
  return {activate(){void act(async()=>{
-  const spaces=await client.spaces();spaceNames.clear();
-  for(const item of spaces)spaceNames.set(item.id,item.name+(item.source?' · '+item.source.version.slice(0,8):''));
-  choice.setOptions(spaces.map(item=>({value:item.id,label:spaceNames.get(item.id)!})));
-  if(!spaces.some(item=>item.id===space))space=spaces[0]?.id??'';
-  choice.sync(space,spaceNames.get(space)??t(msg('admin.noMarksAdmin','暂无标注')),!!space);
-  await load();
+  const spaces = await client.spaces();
+  if (signal.aborted) return;
+  const names = new Map(spaces.map(item => [item.id, item.name + (item.source ? ' · ' + item.source.version.slice(0, 8) : '')]));
+  await load({ space: names.has(space) ? space : spaces[0]?.id ?? '' }, false, names);
  });}};
 }

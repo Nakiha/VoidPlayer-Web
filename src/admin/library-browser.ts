@@ -37,6 +37,7 @@ export function installAdminLibraryBrowser(signal: AbortSignal, notify: (message
   }, signal, undefined, notify);
   const listing = installLibraryListing(listBody, {fileRow,navigate:browser.navigate,registerMount:menu.registerMount,collapsible:false,recent:false});
   columns = installLibraryColumns(list,columnsHost,signal,{fileRow:(item,home) => fileRow(item,false,home),navigate:browser.navigate,registerMount:menu.registerMount,more:browser.more,collapsible:false,recent:false,pathClass:'library-column-path',
+    afterColumnRead: () => selection?.sync(),
     localizeRow:(row,item,home) => patchLibraryRow(row,fileRow(item,true,home))});
   columns.setEnabled(views.mode()==='columns');
   selection=installLibrarySelection(host,list,signal,{navigate:browser.navigate,location:browser.appliedLocation,refresh:browser.load,closeMenu:menu.close,notify,
@@ -89,6 +90,7 @@ export function installAdminLibraryBrowser(signal: AbortSignal, notify: (message
       patchLibraryRow(row,fresh);
     }
     listing.localize(browser.page(),browser.isRoot(),browser.filter()); columns.localize();
+    selection?.sync();
   },signal);
   signal.addEventListener('abort', () => {cancelAnimationFrame(footFrame); footSize.disconnect();}, {once:true});
   return {activate(value: boolean) {

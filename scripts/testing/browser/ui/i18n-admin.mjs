@@ -55,6 +55,20 @@ await withBrowserFixture({caseName:'i18n-admin',engine,pageOptions:{viewport:{wi
  await locale('zh-CN');await locale('en');assert.equal(await page.evaluate(()=>window.__annotation===document.querySelector('#admin-annotation-detail')&&window.__preview===document.querySelector('#admin-annotation-image')&&window.__imageURL===window.__preview.src&&window.__annotationConfirm===document.querySelector('#admin-annotation-confirm')&&!window.__annotationConfirm.hidden),true);
  assert.match(await page.locator('#admin-annotation-author').innerText(),/用户作者 User.*Revision/);assert.equal(await page.locator('#admin-annotation-image').getAttribute('alt'),'Mark image');assert.equal(await page.locator('.admin-annotation-row strong').first().innerText(),'Frame mark');
  await page.screenshot({path:artifact('admin-annotation-en-confirm.png')});
+ // A failed tab fetch must preserve the displayed snapshot, pagination and selection.
+ await page.route('**/api/annotations/media/*?list=1&deleted=1*', route =>
+   route.fulfill({ status: 503, json: { error: 'trash temporarily unavailable' } }), { times: 1 });
+ await page.locator('#admin-annotations-trash').click();
+ await page.locator('.toast-message').filter({ hasText: 'trash temporarily unavailable' }).waitFor();
+ assert.equal(await page.locator('#admin-annotations-active').getAttribute('aria-pressed'), 'true');
+ assert.equal(await page.locator('#admin-annotations-trash').getAttribute('aria-pressed'), 'false');
+ assert.equal(await page.locator('.toast-error .toast-message').filter({ hasText: 'trash temporarily unavailable' }).count(), 1);
+ assert.equal(await page.locator('.admin-annotation-row[aria-pressed=true]').count(), 1);
+ await page.locator('#admin-annotations-next').click();
+ await page.waitForFunction(() => document.querySelectorAll('.admin-annotation-row').length === 53);
+ await page.locator('#admin-annotations-trash').click();
+ await page.waitForFunction(() => document.querySelector('#admin-annotations-trash').getAttribute('aria-pressed') === 'true'
+   && !document.querySelector('.admin-annotation-row'));
  // Raw log JSON, textarea selection and pending delete retain the exact same nodes/data.
  await page.locator('[data-pane=logs]').click();await page.locator('#log-list button').first().click();await page.waitForFunction(()=>document.querySelector('#log-json').value.includes('用户日志 User <tag>'));await page.locator('#delete-log').click();
  await page.locator('#log-json').evaluate(e=>{window.__log=e;window.__logRaw=e.value;window.__logConfirm=document.querySelector('#delete-log-confirm');e.focus();e.setSelectionRange(4,12);});
@@ -78,6 +92,9 @@ await withBrowserFixture({caseName:'i18n-admin',engine,pageOptions:{viewport:{wi
  await locale('zh-CN');await page.screenshot({path:artifact('admin-measurement-zh.png')});await locale('en');
  // All panels are included in the scoped source audit and English smoke pass.
  const checks=[];for(const pane of ['overview','library','caches','annotations','logs','measurements']){await page.locator(`[data-pane=${pane}]`).click();await page.locator('#pane-'+pane+' h1').waitFor();checks.push({pane,title:await page.locator(`#pane-${pane} h1`).innerText(),lang:await page.locator('html').getAttribute('lang')});}
+ assert.equal(await page.locator('#admin-annotation-space-menu').count(), 1);
+ await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+ assert.equal(await page.locator('#admin-annotation-space-menu').count(), 0);
  assert.deepEqual(errors,[]);await writeFile(artifact('report.json'),JSON.stringify({engine,checks,copyCases,rawDiagnostic:'preserved',state:['root draft','search','cache pagination/confirmation','selected annotation/preview','raw log/confirmation','radio menu','running measurement']},null,2));
  console.log(`PASS ${engine}: English initialization, live seven-panel copy, drafts/focus/selection, confirmation/search, open radio menu, raw conflict and running measurement preserved`);
 });
