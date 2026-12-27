@@ -148,6 +148,33 @@ test('a witnessed rename supersedes an externally removed destination even befor
   } finally { await index.close(); }
 }));
 
+test('a failed scan reports its own error without poisoning a waiting file operation', async () => fixture(async (_, media) => {
+  const options: { watch: boolean; scan?: typeof scanLibrary } = { watch: false };
+  const index = new MediaLibraryIndex([{ id: 'a', path: media }], options);
+  const source = path.join(media, 'clip');
+  await mkdir(source);
+  await writeFile(path.join(source, 'movie.mp4'), 'a');
+  try {
+    await index.refresh();
+    const original = index.browse({ recursive: true }).entries[0];
+    const failScan = () => {
+      options.scan = () => { throw new Error('injected scan failure'); };
+      const failure = assert.rejects(index.refresh(), /injected scan failure/);
+      options.scan = undefined;
+      return failure;
+    };
+    const [, mutation] = await Promise.all([failScan(), index.mutateFiles({
+      operation: 'rename', source: { rootId: 'a', path: 'clip', kind: 'directory' }, name: 'done',
+    })]);
+    assert.equal(mutation.indexRefreshed, true);
+    assert.equal(index.describe(original.id)?.name, 'done/movie.mp4');
+    let persisted = false;
+    await Promise.all([failScan(), index.reconfigure([], async () => { persisted = true; return async () => {}; })]);
+    assert.ok(persisted);
+    assert.deepEqual(index.status().roots, []);
+  } finally { await index.close(); }
+}));
+
 test('a folder relocation drains a prior scan and preserves non-BMP paths across witness pages', async () => fixture(async (_, media) => {
   const name = '镜头🎬', source = path.join(media, name);
   await mkdir(source);

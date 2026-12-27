@@ -628,15 +628,20 @@ export class MediaLibraryIndex {
       return real;
     } catch { return null; }
   }
+  /** The scan's caller observes its result. Independent writers need only
+   * the end of the scan and every filesystem read it may have left in flight. */
+  private async drainPriorScan() {
+    await this.pending?.catch(() => {});
+    await Promise.allSettled([...this.storageReads]);
+    if (this.closed) throw new AdminError(503, '服务正在关闭。', 'service-closed');
+  }
   async mutateFiles(body:unknown):Promise<LibraryFileResult> {
     if (this.closed||this.configuring||this.fileMutation) throw new AdminError(409,'媒体库正在处理其他文件操作或配置变更。','library-files-busy');
     const command=parseLibraryFileCommand(body);
     const operation=(async () => {
       // The first await lets fileMutation become the admission gate. Do not
       // cancel a user scan or let a watcher see a half-applied relocation.
-      await this.pending;
-      await Promise.allSettled([...this.storageReads]);
-      if (this.closed) throw new AdminError(503, '服务正在关闭。', 'service-closed');
+      await this.drainPriorScan();
       const sources=command.operation==='rename'?[command.source]:command.sources;
       const ids=new Set([...sources.map(source => source.rootId),...(command.operation==='move'?[command.target.rootId]:[])]);
       for (const id of ids) {
@@ -704,8 +709,7 @@ export class MediaLibraryIndex {
     const restart = this.started;
     this.stop();
     try {
-      await this.pending;
-      await Promise.allSettled([...this.storageReads]);
+      await this.drainPriorScan();
       const rollback = await persist();
       try { this.store.configure(definitions); }
       catch (error) { await rollback(); throw error; }
