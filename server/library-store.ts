@@ -1,6 +1,6 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { openIndexDatabase } from './sqlite.ts';
+import { exclusiveFileLock, openIndexDatabase } from './sqlite.ts';
 import type { IndexDatabase } from './sqlite.ts';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
@@ -33,14 +33,9 @@ export function normalizeRoots(roots: MediaRoot[]): RootRecord[] {
   return normalized;
 }
 export interface StoredMedia { id: string; root_id: string; path: string; size: number; modified: number; version: string; fingerprint: string; state: string; generation: number; observed_at: number }
-// A separate SQLite transaction is a crash-released OS file lock. It avoids
-// stale PID files and never blocks readers of the actual metadata database.
 export function lockDatabase(file: string): () => void {
   if (file === ':memory:') return () => {};
-  const lock = openIndexDatabase(file + '.lock');
-  try { lock.exec('PRAGMA busy_timeout=0; BEGIN EXCLUSIVE;'); }
-  catch (error) { lock.close(); if (/locked|busy/i.test((error as Error).message)) throw new Error('另一个实例正在使用媒体索引，请使用不同的数据目录。'); throw error; }
-  return () => { try { lock.exec('ROLLBACK'); } finally { lock.close(); } };
+  return exclusiveFileLock(file + '.lock', cause => new Error('另一个实例正在使用媒体索引，请使用不同的数据目录。', { cause }));
 }
 export class LibraryStore {
   readonly db: IndexDatabase;

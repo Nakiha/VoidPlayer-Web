@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cp, mkdtemp, mkdir, writeFile, readFile, rm, symlink } from 'node:fs/promises';
+import { cp, mkdtemp, mkdir, writeFile, readFile, readdir, rm, symlink } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import os from 'node:os';
@@ -136,11 +138,43 @@ test('frontend publication retains immutable versions and leaves the active entr
     assert.equal(await prepareBundledFrontend(path.join(tmp, 'missing-bundle'),store),a.buildId);
     assert.equal(await prepareBundledFrontend(a.root,store),a.buildId);
     assert.equal((await readIndex()).releases[0].buildId,c.buildId);
-    await mkdir(path.join(store,'.publishing'));
-    await assert.rejects(publishFrontend(c.root,store),{code:'EEXIST'});
+    // Freeze an actual publisher at the last rename and kill it without finally.
+    const module = new URL('../../server/frontend-releases.ts', import.meta.url);
+    const child = spawn(process.execPath, ['--input-type=module', '-e', `
+      import fs from 'node:fs/promises';
+      import { syncBuiltinESMExports } from 'node:module';
+      const rename = fs.rename;
+      fs.rename = async (from, to) => {
+        if (!to.endsWith('current.json')) return rename(from, to);
+        process.send(from);
+        await new Promise(() => setInterval(() => {}, 1000));
+      };
+      syncBuiltinESMExports();
+      const { publishFrontend } = await import(${JSON.stringify(module.href)});
+      await publishFrontend(process.argv[1], process.argv[2]);`, b.root, store],
+    { windowsHide: true, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
+    const closed = once(child, 'close');
+    let interrupted;
+    try {
+      interrupted = await Promise.race([once(child, 'message').then(([name]) => name), closed]);
+      assert.match(interrupted, /\.current-/);
+      await assert.rejects(publishFrontend(c.root,store),{ code: 'EEXIST' });
+      assert.ok(await readFile(interrupted, 'utf8'), 'a losing publisher never cleans the live writer');
+    } finally {
+      child.kill('SIGKILL');
+      await closed;
+    }
     assert.deepEqual(await readIndex(),before);
-    await rm(path.join(store,'.publishing'),{recursive:true});
+    const abandoned = await mkdtemp(path.join(store, '.stage-'));
+    await writeFile(path.join(abandoned, 'unfinished'), 'partial');
+    await mkdir(path.join(store, '.stage-unrelated'));
+    await writeFile(path.join(store, '.current-not-a-uuid'), 'keep');
+    await symlink(a.root, path.join(store, '.stage-link01'), process.platform === 'win32' ? 'junction' : 'dir');
     await publishFrontend(c.root,store);
+    const names = await readdir(store);
+    assert.ok(!names.includes(path.basename(interrupted)) && !names.includes(path.basename(abandoned)));
+    assert.ok(names.includes('.stage-link01') && names.includes('.stage-unrelated') && names.includes('.current-not-a-uuid'));
+    assert.equal(await readFile(path.join(store, '.stage-link01', wasm), 'utf8'), 'A');
     assert.equal((await readIndex()).releases.length,3);
     await publishFrontend(a.root,store,'bundle'); // Restart with the same bundle after hot-publishing C.
     assert.equal((await readIndex()).releases[0].buildId,c.buildId);
