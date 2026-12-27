@@ -72,12 +72,12 @@ export function installAnnotationSync(session: ReviewSession, editing: () => boo
       reason.textContent = diagnosticMessage(draft.conflict ?? '');
       const actions = document.createElement('div');
       actions.className = 'sync-conflict-actions';
-      const discard = document.createElement('button');
+      const discard = document.createElement('button'); discard.type = 'button';
       discard.textContent = t(msg('sync.useServer', '采用服务器版本'));
       discard.onclick = () => void resolve(draft, false);
       actions.append(discard);
       if (draft.desired) {
-        const copy = document.createElement('button'); copy.textContent = t(msg('sync.keepCopy', '保留为新标注'));
+        const copy = document.createElement('button'); copy.type = 'button'; copy.textContent = t(msg('sync.keepCopy', '保留为新标注'));
         copy.onclick = () => void resolve(draft, true); actions.append(copy);
       }
       row.append(reason, actions);

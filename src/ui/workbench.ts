@@ -1,3 +1,4 @@
+import { requireElement as $ } from './require-element.ts';
 import { configureSplitter } from './splitter.ts';
 import { localOnly } from '../services/build-profile.ts';
 import { parseLibraryLocationLink } from './library-link.ts';
@@ -25,7 +26,6 @@ import type { WorkbenchShared, WorkbenchState } from './workbench/shared.ts';
 import { PANEL_SHORTCUTS, shortcutTooltip } from './shortcuts.ts';
 
 type Action = (action: () => unknown | Promise<unknown>, name?: string, data?: unknown) => Promise<void>;
-const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const HISTORY_KEY = 'voidplayer.sources.v1';
 function readHistory() { try { return JSON.parse(localStorage.getItem(HISTORY_KEY) ?? '[]'); } catch { return []; } }
 

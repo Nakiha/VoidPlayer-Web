@@ -123,17 +123,20 @@ export function createLibraryFileRow(item: SourceItem, state: LibraryFileView) {
   titleLine.append(name);
   name.dataset.tooltip = row.dataset.tooltip;
   info.append(titleLine, status);
-  row.setAttribute('aria-label', state.label ?? (used ? t(msg('sources.alreadyInViewName', '已在视图中：{name}'), { name: item.name })
-    : loading ? t(msg('sources.loadingName', '正在载入：{name}'), { name: item.name })
-    : item.library || item.file ? t(msg('sources.addToViewName', '添加到视图：{name}'), { name: item.name })
-    : t(msg('sources.reselectName', '重新选择 {name}'), { name: item.name })));
-  const blocked = state.blocked ?? (!!loading || !!pending || !!offline || !!item.libraryId && !item.library);
-  row.setAttribute('aria-disabled', String(!used && blocked));
+  row.setAttribute('role', 'group');
+  row.setAttribute('aria-label', item.name);
   open.dataset.tooltip = row.dataset.tooltip;
-  open.setAttribute('aria-label', row.getAttribute('aria-label')!); open.setAttribute('aria-disabled', String(used || blocked));
-  if (!state.readOnly) row.onclick = () => {
-    if (open.getAttribute('aria-disabled') !== 'true') state.open();
-  };
+  if (open instanceof HTMLButtonElement) {
+    const blocked = state.blocked ?? (!!loading || !!pending || !!offline || !!item.libraryId && !item.library);
+    open.setAttribute('aria-label', state.label ?? (used ? t(msg('sources.alreadyInViewName', '已在视图中：{name}'), { name: item.name })
+      : loading ? t(msg('sources.loadingName', '正在载入：{name}'), { name: item.name })
+      : item.library || item.file ? t(msg('sources.addToViewName', '添加到视图：{name}'), { name: item.name })
+      : t(msg('sources.reselectName', '重新选择 {name}'), { name: item.name })));
+    open.setAttribute('aria-disabled', String(used || blocked));
+    row.onclick = () => {
+      if (open.getAttribute('aria-disabled') !== 'true') state.open();
+    };
+  }
   open.append(info); row.append(open);
   if (used) {
     const remove = createIconButton({glyph:'close', label:t(msg('sources.takeOffName', '下屏：{name}'), {name:item.name}), className:'source-remove remove-track'});
@@ -148,6 +151,7 @@ export function createLibraryFileRow(item: SourceItem, state: LibraryFileView) {
   if (item.library?.rootId) {
     row.dataset.rootId=item.library.rootId; row.dataset.libraryPath=item.library.name;
     row.dataset.libraryKind='file'; row.dataset.libraryVersion=item.library.version;
+    row.dataset.libraryState = offline ? 'offline' : item.library.state ?? 'ready';
   }
   return row;
 }
@@ -196,7 +200,7 @@ export function installLibraryListing(list: HTMLElement, options: {
     for (const folder of folders) {
       const storage = page?.roots.find(root => root.id === folder.rootId)?.storage;
       reuse(`folder:${folder.rootId}/${folder.path}`, JSON.stringify([folder,storage]), () => {
-        const row = document.createElement('button'); row.className = 'source-row library-folder';
+        const row = document.createElement('button'); row.type = 'button'; row.className = 'source-row library-folder';
         const glyph = text('span', '', 'source-thumb library-folder-icon'); glyph.innerHTML = icon('open');
         const info = text('span', '', 'source-info');
         info.append(text('span', folder.name, 'filename'));
@@ -275,12 +279,14 @@ export function librarySurfaceShell(footer = '') {
 }
 
 export function patchLibraryRow(row: HTMLElement, fresh: HTMLElement) {
-  const attrs = ['aria-label', 'title', 'data-tooltip', 'aria-disabled'];
+  const attrs = ['aria-label', 'title', 'data-tooltip'];
   for (const attr of attrs) if (fresh.hasAttribute(attr)) row.setAttribute(attr, fresh.getAttribute(attr)!);
   const remove = row.querySelector('.source-remove'), translatedRemove = fresh.querySelector('.source-remove');
   if (remove && translatedRemove) remove.setAttribute('aria-label', translatedRemove.getAttribute('aria-label')!);
-  const opener = row.querySelector('.source-open');
-  if (opener && fresh.querySelector('.source-open')) for (const attr of ['aria-label','data-tooltip']) opener.setAttribute(attr, fresh.querySelector('.source-open')!.getAttribute(attr)!);
+  const opener = row.querySelector('.source-open'), translatedOpener = fresh.querySelector('.source-open');
+  if (opener && translatedOpener) for (const attr of attrs) {
+    if (translatedOpener.hasAttribute(attr)) opener.setAttribute(attr, translatedOpener.getAttribute(attr)!);
+  }
   for (const selector of ['.source-meta:not(.source-meta-columns)', '.source-meta-origin', '.source-meta-time', '.source-size-value', '.filename']) {
     const translated = fresh.querySelectorAll<HTMLElement>(selector);
     row.querySelectorAll<HTMLElement>(selector).forEach((node,index) => {

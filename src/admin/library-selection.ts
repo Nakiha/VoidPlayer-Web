@@ -166,12 +166,19 @@ export function installLibrarySelection(host:HTMLElement, list:HTMLElement, sign
   window.addEventListener('resize', queueDragFrame, events);
   function beginDrag(event:PointerEvent) {
     if (!drag) return;
+    // Once the pointer has crossed the drag threshold, a rejected batch must
+    // not turn the release into a folder click and discard the selection.
+    swallowClick = true;
     const liveRow=rows().find(row => scopeOf(row)===drag!.scope&&keyOf(row)===drag!.key);
     if (!liveRow) {drag=undefined;return;}
     drag.row=liveRow;
     if (!drag.row.classList.contains('library-item-selected')) select(drag.row,event.shiftKey,event.metaKey||event.ctrlKey);
     const picked=chosen();
-    if (!picked.length||picked.some(row => !options.writable(row.dataset.rootId!) || row.dataset.libraryKind==='mount'||row.getAttribute('aria-disabled')==='true')) {drag=undefined;return;}
+    if (!picked.length || picked.some(row => !options.writable(row.dataset.rootId!) || row.dataset.libraryKind === 'mount'
+      || row.dataset.libraryKind === 'file' && (row.dataset.libraryState !== 'ready' || !row.dataset.libraryVersion))) {
+      drag = undefined;
+      return;
+    }
     if (picked.length>LIBRARY_FILE_BATCH_LIMIT) {options.notify(t(msg('adminLibrary.moveLimit','每次最多移动 100 个项目')));drag=undefined;return;}
     drag.refs=picked.map(ref);
     const ghost=document.createElement('div');ghost.className='library-drag-preview';ghost.setAttribute('aria-hidden','true');
@@ -219,8 +226,8 @@ export function installLibrarySelection(host:HTMLElement, list:HTMLElement, sign
       }
     } finally {busy=false;host.removeAttribute('aria-busy');}
   }
+  document.addEventListener('pointerdown', () => { swallowClick = false; }, capture);
   host.addEventListener('pointerdown',event => {
-    swallowClick=false;
     const row=rowAt(event.target);
     if (event.button!==0||event.pointerType==='touch'||event.pointerType==='pen'||!row||!list.contains(row)||busy) return;
     drag={id:event.pointerId,row,scope:scopeOf(row),key:keyOf(row),x:event.clientX,y:event.clientY,clientX:event.clientX,clientY:event.clientY};
@@ -242,7 +249,7 @@ export function installLibrarySelection(host:HTMLElement, list:HTMLElement, sign
     if (ghost&&refs&&target) void moveFiles(refs,target);
   },capture);
   document.addEventListener('click',event => {
-    if (!swallowClick) return;
+    if (!swallowClick || !event.detail) return;
     swallowClick=false;event.preventDefault();event.stopImmediatePropagation();
   },capture);
   document.addEventListener('pointercancel',stopDrag,capture);

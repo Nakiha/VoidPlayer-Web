@@ -1,3 +1,4 @@
+import { elementsWithPrefix } from '../ui/require-element.ts';
 import { emptyState, recordBackButton, installRecordNavigation } from './presentation.ts';
 import { requestError } from './diagnostics.ts';
 import { localizedText, type LocalizedValue } from '../ui/live-localization.ts';
@@ -13,16 +14,16 @@ import { createShareUrl } from '../../shared/review/uri-binary.ts';
 import { emptyUriState } from '../../shared/review/uri-state.ts';
 export function annotationAdminShell() {
   return `<section id="pane-annotations" hidden>
-    <header class="admin-heading"><h1>${th(msg("admin.marksTab", "标注"))}</h1><button id="admin-annotations-refresh" class="icon-button" aria-label="${th(msg("admin.refreshMarks", "刷新标注"))}">${icon('refreshRegular')}</button></header>
+    <header class="admin-heading"><h1>${th(msg("admin.marksTab", "标注"))}</h1><button type="button" id="admin-annotations-refresh" class="icon-button" aria-label="${th(msg("admin.refreshMarks", "刷新标注"))}">${icon('refreshRegular')}</button></header>
     <div class="admin-annotation-context">
       <label for="admin-annotation-space">${th(msg('uriState.mediaVersion', '片源版本'))}</label>
-      <button id="admin-annotation-space" class="choice-trigger" aria-label="${th(msg('uriState.mediaVersion', '片源版本'))}"></button>
+      <button type="button" id="admin-annotation-space" class="choice-trigger" aria-label="${th(msg('uriState.mediaVersion', '片源版本'))}"></button>
     </div>
     <div class="admin-records">
       <div class="admin-record-list"><div class="admin-panel admin-list-panel">
-        <div class="admin-annotation-tabs" role="group" aria-label="${th(msg("admin.marksTab", "标注"))}"><button id="admin-annotations-active" aria-pressed="true">${th(msg("admin.marksTab", "标注"))}</button><button id="admin-annotations-trash" aria-pressed="false">${th(msg("admin.trashTab", "回收站"))}</button><span id="admin-annotation-count" class="muted"></span></div>
-        <div class="admin-annotation-tools"><input id="admin-annotation-search" type="search" aria-label="${th(msg("admin.searchMarks", "搜索标注"))}" placeholder="${th(msg("admin.searchMarksPh", "搜索媒体、标注或作者"))}"><button id="admin-annotation-search-button" class="icon-button" aria-label="${th(msg('admin.search', '搜索'))}">${icon('search')}</button></div>
-        <div id="admin-annotation-list" class="library-row-surface"></div><button id="admin-annotations-next" hidden>${th(msg("admin.loadMore", "加载更多"))}</button>
+        <div class="admin-annotation-tabs" role="group" aria-label="${th(msg("admin.marksTab", "标注"))}"><button type="button" id="admin-annotations-active" aria-pressed="true">${th(msg("admin.marksTab", "标注"))}</button><button type="button" id="admin-annotations-trash" aria-pressed="false">${th(msg("admin.trashTab", "回收站"))}</button><span id="admin-annotation-count" class="muted"></span></div>
+        <div class="admin-annotation-tools"><input id="admin-annotation-search" type="search" aria-label="${th(msg("admin.searchMarks", "搜索标注"))}" placeholder="${th(msg("admin.searchMarksPh", "搜索媒体、标注或作者"))}"><button type="button" id="admin-annotation-search-button" class="icon-button" aria-label="${th(msg('admin.search', '搜索'))}">${icon('search')}</button></div>
+        <div id="admin-annotation-list" class="library-row-surface"></div><button type="button" id="admin-annotations-next" hidden>${th(msg("admin.loadMore", "加载更多"))}</button>
       </div></div>
       <div class="admin-annotation-prompt admin-empty">
         ${icon('note')}
@@ -34,13 +35,13 @@ export function annotationAdminShell() {
         <article class="admin-panel admin-mark-card"><div class="admin-annotation-preview"><img alt="${th(msg("marks.previewImage", "标注画面"))}" id="admin-annotation-image"><span id="admin-annotation-no-preview" hidden>${th(msg("marks.noPreview", "暂无预览"))}</span></div>
           <div class="admin-mark-heading"><h3 id="admin-annotation-title"></h3><span id="admin-annotation-position"></span></div>
           <p id="admin-annotation-text"></p><p id="admin-annotation-author" class="admin-caption"></p>
-          <div class="admin-actions"><a id="admin-annotation-open" class="admin-link-button">${icon('open')}${th(msg("admin.openInPlayerLink", "在播放器中打开"))}</a><button id="admin-annotation-export">${icon('download')}${th(msg("admin.download", "下载"))}</button><button id="admin-annotation-delete" class="admin-danger">${icon('trash')}${th(msg("admin.moveToTrash", "移入回收站"))}</button><button id="admin-annotation-restore" hidden>${th(msg("admin.restoreMark", "恢复标注"))}</button></div>
-          <div id="admin-annotation-confirm" class="admin-inline-confirm" hidden><span>${th(msg("admin.trashConfirm", "将这条标注移入回收站？"))}</span><button id="admin-annotation-confirm-delete">${th(msg("marks.delete", "删除"))}</button><button id="admin-annotation-cancel">${th(msg("admin.cancel", "取消"))}</button></div>
+          <div class="admin-actions"><a id="admin-annotation-open" class="admin-link-button">${icon('open')}${th(msg("admin.openInPlayerLink", "在播放器中打开"))}</a><button type="button" id="admin-annotation-export">${icon('download')}${th(msg("admin.download", "下载"))}</button><button type="button" id="admin-annotation-delete" class="admin-danger">${icon('trash')}${th(msg("admin.moveToTrash", "移入回收站"))}</button><button type="button" id="admin-annotation-restore" hidden>${th(msg("admin.restoreMark", "恢复标注"))}</button></div>
+          <div id="admin-annotation-confirm" class="admin-inline-confirm" hidden><span>${th(msg("admin.trashConfirm", "将这条标注移入回收站？"))}</span><button type="button" id="admin-annotation-confirm-delete">${th(msg("marks.delete", "删除"))}</button><button type="button" id="admin-annotation-cancel">${th(msg("admin.cancel", "取消"))}</button></div>
         </article></div></div>
   </section>`;
 }
 export function installAnnotationAdmin(signal: AbortSignal, notice: (message: LocalizedValue, error?: boolean) => void) {
- const $=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(`admin-annotation${id}`) as T;
+ const $ = elementsWithPrefix('admin-annotation');
  let spaceNames = new Map<string, string>();
  const client=new AnnotationClient(signal);let space='',deleted=false,search='',next:number|null=null,selected:AnnotationRecord|null=null,busy=false;
  let renderedList='';
@@ -119,7 +120,7 @@ export function installAnnotationAdmin(signal: AbortSignal, notice: (message: Lo
   if(!more){$('-list').replaceChildren();select(null);}
   const offset=$('-list').querySelectorAll('.admin-annotation-row').length;
   for(const [index,record] of page.entries.entries()){
-   const button=document.createElement('button');button.className='admin-annotation-row source-row';button.dataset.annotationId=record.id;
+   const button=document.createElement('button'); button.type = 'button';button.className='admin-annotation-row source-row';button.dataset.annotationId=record.id;
    button.classList.toggle('source-striped',(offset+index)%2===1);
    button.setAttribute('aria-pressed','false');
    const content = document.createElement('span'), title = document.createElement('strong'), detail = document.createElement('span');

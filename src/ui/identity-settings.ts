@@ -1,3 +1,4 @@
+import { elementsWithPrefix } from './require-element.ts';
 import { diagnosticMessage } from './diagnostic-message.ts';
 import { t, onLanguageChange, msg } from '../i18n.ts';
 import { chooseInitialIdentity } from './identity-onboarding.ts';
@@ -7,7 +8,7 @@ import type { Actor } from '../services/identity.ts';
 
 export function installIdentitySettings(setActor: (actor: Actor | null) => void) {
   const life = new AbortController();
-  const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(`identity-${id}`) as T;
+  const $ = elementsWithPrefix('identity-');
   const input = $<HTMLInputElement>('name');
   let users: Actor[] = [], busy = false, rename = false, loaded = false;
   const value = () => input.value.normalize('NFC').trim();

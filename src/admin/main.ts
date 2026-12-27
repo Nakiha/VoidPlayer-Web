@@ -1,3 +1,4 @@
+import { requireElement as $ } from '../ui/require-element.ts';
 import { installAdminLibraryBrowser } from './library-browser.ts';
 import { PollingCadence } from '../services/polling-cadence.ts';
 import { confirmedActor, observeIdentity } from '../services/identity.ts';
@@ -45,7 +46,6 @@ toasts.stack.classList.add('admin-toast-stack');
 installFocusFeedback(life.signal);
 const app = document.getElementById('admin-app')!; mountLocalizedShell(app, adminShell, life.signal);
 installLanguageControls(life.signal);
-const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const adminLayout = app.querySelector<HTMLElement>('.admin-layout')!;
 let navigationCollapsed = false;
 try { navigationCollapsed = localStorage.getItem('voidplayer.admin.navigationCollapsed') === 'true'; } catch {}
@@ -334,7 +334,7 @@ async function loadLogs(target = logPages.uploads.page, pageSize = logPages.uplo
     $('log-list').replaceChildren(emptyState(() => page.enabled ? t(msg("admin.noUploadedLogs", "暂无上传日志")) : t(msg("admin.logsDisabled", "未开启日志接收")), () => page.enabled ? t(msg("admin.logsEmptyHint", "在播放器的“设置 → 日志”中点击“上传日志”，即可在这里查看")) : t(msg("admin.logsNoDir", "服务器未设置日志接收目录，你仍可在播放器中下载本地日志")), { player: true, glyph: 'fileText' })); syncLogViews(); return;
   }
   const rows = page.entries.map((entry, index) => {
-    const button = document.createElement('button'); button.className = 'admin-log-item source-row';
+    const button = document.createElement('button'); button.type = 'button'; button.className = 'admin-log-item source-row';
     button.classList.toggle('source-striped', index % 2 === 1);
     button.classList.toggle('in-use', selectedLog?.name === entry.name); localizedAttribute(button, 'title', () => entry.name);
     button.setAttribute('aria-pressed', String(selectedLog?.name === entry.name));

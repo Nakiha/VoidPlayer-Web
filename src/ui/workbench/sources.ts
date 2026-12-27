@@ -1,3 +1,4 @@
+import { requireElement as $ } from '../require-element.ts';
 import { diagnosticMessage } from '../diagnostic-message.ts';
 import { selectVideoInputs } from '../video-input.ts';
 import { localOnly } from '../../services/build-profile.ts';
@@ -30,7 +31,6 @@ import type { LibraryAccessProblem, LocalAccessProblem } from '../../../shared/m
 import { log } from '../../logging/log.ts';
 import type { WorkbenchShared, WorkbenchState } from './shared.ts';
 
-const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 /** Source catalog + library browser + load transactions. Owns source signatures. */
 export function createSourcesPane(shared: WorkbenchShared) {
   const { session, act, view, catalog, lifecyle } = shared;
@@ -419,7 +419,6 @@ export function createSourcesPane(shared: WorkbenchShared) {
         const pending = item.library?.state === 'pending';
         const offline = page?.roots.some(root => root.id === item.library?.rootId && root.state === 'offline');
         const blocked = loadingSource?.key === item.key || !!pending || !!offline || !!item.libraryId && !item.library;
-        row.setAttribute('aria-disabled', String(!used && !!blocked));
         row.querySelector('.source-open')?.setAttribute('aria-disabled', String(used || !!blocked));
         row.querySelector('.source-remove')?.setAttribute('aria-disabled', String(busy || !!loadingSource));
       }

@@ -1,3 +1,4 @@
+import { requireElement as $ } from '../ui/require-element.ts';
 import { PollingCadence } from '../services/polling-cadence.ts';
 import { requestError } from './diagnostics.ts';
 import { apiError } from '../services/api-error.ts';
@@ -18,10 +19,10 @@ export function measurementShell() {
     <div class="admin-measure-config">
     <h2 id="measure-settings-title">${th(msg("admin.testSettings", "测试设置"))}</h2>
     <section class="admin-settings-card" aria-labelledby="measure-settings-title"><div class="admin-measure-options">${[['kind', t(msg("admin.optKind", "测试类型"))], ['seconds', t(msg("admin.optSeconds", "最长时长"))], ['limit', t(msg("admin.optLimit", "数据量上限"))]].map(([id, label]) => `<label>${label}<button type="button" class="choice-trigger" id="measure-${id}" aria-label="${label}"></button></label>`).join('')}</div>
-    <div id="measure-media-picker" hidden><div class="admin-measure-search"><label>${th(msg("admin.filterMedia", "筛选媒体"))}<input id="measure-search" type="search" placeholder="${th(msg("admin.searchLibrary", "搜索媒体库"))}" maxlength="200"></label><button id="measure-search-button">${icon('search')}${th(msg("admin.search", "搜索"))}</button></div><label class="admin-measure-file">${th(msg("admin.readMedia", "读取的媒体"))}<button type="button" class="choice-trigger" id="measure-media" aria-label="${th(msg("admin.readMedia", "读取的媒体"))}"></button></label><div class="admin-actions"><span id="measure-media-page" class="admin-caption"></span><button id="measure-media-prev">${th(msg("admin.prevPage", "上一页"))}</button><button id="measure-media-next">${th(msg("admin.nextPage", "下一页"))}</button></div></div>
+    <div id="measure-media-picker" hidden><div class="admin-measure-search"><label>${th(msg("admin.filterMedia", "筛选媒体"))}<input id="measure-search" type="search" placeholder="${th(msg("admin.searchLibrary", "搜索媒体库"))}" maxlength="200"></label><button type="button" id="measure-search-button">${icon('search')}${th(msg("admin.search", "搜索"))}</button></div><label class="admin-measure-file">${th(msg("admin.readMedia", "读取的媒体"))}<button type="button" class="choice-trigger" id="measure-media" aria-label="${th(msg("admin.readMedia", "读取的媒体"))}"></button></label><div class="admin-actions"><span id="measure-media-page" class="admin-caption"></span><button type="button" id="measure-media-prev">${th(msg("admin.prevPage", "上一页"))}</button><button type="button" id="measure-media-next">${th(msg("admin.nextPage", "下一页"))}</button></div></div>
     <div class="admin-measure-actions">
-      <button id="measure-start" class="admin-primary">${icon('play')}${th(msg('admin.startTest', '开始测试'))}</button>
-      <button id="measure-cancel" hidden disabled>${icon('close')}${th(msg('admin.cancelTest', '取消测试'))}</button>
+      <button type="button" id="measure-start" class="admin-primary">${icon('play')}${th(msg('admin.startTest', '开始测试'))}</button>
+      <button type="button" id="measure-cancel" hidden disabled>${icon('close')}${th(msg('admin.cancelTest', '取消测试'))}</button>
     </div>
     </section>
     </div>
@@ -34,7 +35,6 @@ export function measurementShell() {
   </section>`;
 }
 export function installMeasurements(life: AbortSignal, notice: (message: LocalizedValue, error?: boolean) => void) {
-  const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
   const text = (id: string, value: LocalizedValue) => { localizedText($(id), value); };
   let kinds = kindLabels(), labels = stateLabels(), reasons = reasonLabels();
   onLanguageChange(() => { kinds = kindLabels(); labels = stateLabels(); reasons = reasonLabels(); }, life);

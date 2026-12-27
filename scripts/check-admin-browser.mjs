@@ -292,6 +292,8 @@ try {
   await chooseView('list');
   assert.equal(await embedded.locator('#library-location').inputValue(),'leaf');
   assert.equal(await active.locator('.source-file .filename').innerText(),'nested.mp4');
+  assert.equal(await active.locator('.source-file[aria-disabled], .source-file .source-open[aria-disabled]').count(), 0,
+    'read-only rows do not expose disabled player buttons to assistive technology');
   const compactButton=embedded.locator('#library-compact');
   assert.equal(await compactButton.getAttribute('data-compact'),'false');
   await managed.evaluate(() => {window.compactRow=document.querySelector('#source-list .library-list-view .source-file');});
@@ -461,6 +463,24 @@ try {
     await managed.mouse.move(box.x+box.width*.5+12,box.y+box.height*.5,{steps:3});
     await managed.locator('.library-drag-preview').waitFor();
   };
+  // A still-writing file blocks the full batch even when another row starts the drag.
+  const pendingSource = rootColumn().locator('.source-file');
+  assert.equal(await pendingSource.getAttribute('data-library-state'), 'ready');
+  await pendingSource.evaluate(row => { row.dataset.libraryState = 'pending'; });
+  try {
+    const other = folderRow('folder-000');
+    await other.scrollIntoViewIfNeeded();
+    const box = await other.boundingBox();
+    await managed.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await managed.mouse.down();
+    await managed.mouse.move(box.x + box.width / 2 + 15, box.y + box.height / 2, { steps: 3 });
+    assert.equal(await managed.locator('.library-drag-preview').count(), 0);
+  } finally {
+    await managed.mouse.up();
+    await pendingSource.evaluate(row => { row.dataset.libraryState = 'ready'; });
+  }
+  assert.equal(moveRequests, 0);
+  assert.equal(await active.locator('.library-item-selected').count(), 5, 'blocked drag preserves the selection');
   await managed.evaluate(() => document.addEventListener('pointerdown', event => { window.dragPointer = event.pointerId; },
     { once: true, capture: true }));
   await startFileDrag();
@@ -520,6 +540,9 @@ try {
   await goLibrary('library:local');
   assert.notEqual(await active.locator('.source-file').getAttribute('data-library-version'),beforeRevision);
   assert.equal(await active.locator('.library-item-selected').count(),1,'a metadata refresh preserves path selection without reusing its old media version');
+  // The changed version can still be settling. Do not start the next drag
+  // until the public listing has confirmed that this source is movable.
+  await active.locator('.source-file[data-library-state=ready]').waitFor();
   await chooseView('columns');
   assert.equal(await active.locator('.library-item-selected').count(),0,'changing view does not retain a selection in a hidden column');
   await goLibrary('library:local/z-branch/leaf');
@@ -578,7 +601,9 @@ try {
   await rootColumn().locator('.source-file').click();
   await startFileDrag();
   const divider=active.locator('.library-column-splitter').nth(2);
-  await divider.scrollIntoViewIfNeeded();
+  // Keep both the splitter and its adjacent drop target out of the 28px
+  // auto-scroll zone. A visible splitter may still be at the viewport edge.
+  await divider.evaluate(node => node.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'instant' }));
   const dividerBox=await divider.boundingBox();
   const center=dividerBox.x+dividerBox.width/2,y=dividerBox.y+dividerBox.height/2;
   await managed.mouse.move(center+20,y,{steps:3});
@@ -594,7 +619,7 @@ try {
   await managed.mouse.up();
   assert.equal(moveRequests,4,'releasing over a splitter cannot move files');
   assert.equal(await managed.locator('.library-drag-preview').count(),0);
-  await managed.waitForFunction(() => document.querySelector('.source-file[data-library-path="z-branch/leaf/nested.mp4"]')?.getAttribute('aria-disabled')==='false');
+  await managed.waitForFunction(() => document.querySelector('.source-file[data-library-path="z-branch/leaf/nested.mp4"]')?.dataset.libraryState === 'ready');
   await nestedFile.click({button:'right'});
   const [destination] = await Promise.all([context.waitForEvent('page'),managed.locator('#library-file-menu [data-action=browse-in-player]').click()]);
   await destination.waitForFunction(() => !!window.voidPlayer);

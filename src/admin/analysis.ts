@@ -1,3 +1,4 @@
+import { requireElement as $ } from '../ui/require-element.ts';
 import { th, t, msg } from '../i18n.ts';
 import { localizedText, type LocalizedValue } from '../ui/live-localization.ts';
 import { rootReason, requestError } from './diagnostics.ts';
@@ -43,7 +44,6 @@ export function installAnalysisSettings(
   api: <T>(url: string, method?: string, body?: unknown) => Promise<T>,
   notice: (value: LocalizedValue, error?: boolean) => void,
 ) {
-  const $ = (id: string) => document.getElementById(id)!;
   const input = $('analysis-concurrency') as HTMLInputElement;
   const threads = $('analysis-threads') as HTMLInputElement;
   const contexts = $('analysis-contexts') as HTMLInputElement;

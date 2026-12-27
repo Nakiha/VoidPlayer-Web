@@ -1,3 +1,4 @@
+import { elementsWithPrefix } from './require-element.ts';
 import { mountLocalizedShell } from './localized-shell.ts';
 import { installLanguageControls } from './language.ts';
 import { installFocusFeedback } from './focus-feedback.ts';
@@ -67,7 +68,7 @@ export async function showConnectionGuide({automatic=false}={}) {
     </main>`, life.signal);
   installLanguageControls(life.signal);
   installLiveLocalization(document.body, life.signal);
-  const $ = (id: string) => document.getElementById(`connection-${id}`)!;
+  const $ = elementsWithPrefix('connection-');
   // Rich sentences may add a trailing text node in one language. Keep these
   // passive descriptions outside the fixed shell binding indices.
   const instructions: [Element, () => string][] = [

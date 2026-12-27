@@ -63,8 +63,14 @@ try {
   assert.equal(await pathPage.locator('.library-column').count(), 4, 'columns retain the mount and each ancestor');
   const ancestorFile = pathPage.locator('.library-column[data-root=archive][data-directory=""] .source-file');
   assert.equal(await ancestorFile.locator('.source-track-badges').innerText(), 'B', 'ancestor files retain player track actions');
+  assert.deepEqual(await ancestorFile.evaluate(row => [
+    row.getAttribute('role'), row.getAttribute('aria-disabled'), row.querySelector('.source-open').ariaDisabled,
+    row.querySelector('.source-remove').ariaDisabled,
+  ]), ['group', null, 'true', 'false'], 'an in-use file disables only its open action');
+  assert.equal(await pathPage.locator('#source-list button:not([type])').count(), 0, 'library actions never submit a form');
   await pathPage.evaluate(async () => { await window.voidPlayer.removeTrack('B'); });
   await pathPage.waitForFunction(() => !document.querySelector('.library-column[data-root=archive][data-directory=""] .source-file')?.classList.contains('in-use'));
+  assert.equal(await ancestorFile.locator('.source-open').getAttribute('aria-disabled'), 'false');
   await pathPage.locator('#library-compact').click();
   assert.equal(await pathPage.locator('.library-column[data-directory="实验一/nested"] .source-file').evaluate(row => parseFloat(getComputedStyle(row).minHeight) > 28), true, 'column rows use the shared detailed density');
   await pathPage.locator('#library-compact').click();

@@ -1,3 +1,4 @@
+import { requireElement as $ } from './require-element.ts';
 import { analysisRetryButton } from './analysis/retry.ts';
 import { SLOTS } from '../../shared/review/model.ts';
 import type { Slot } from '../../shared/review/model.ts';
@@ -61,7 +62,6 @@ export function installBitstreamControls(session: ReviewSession, canvases: Recor
   selected(): Slot;
 }) {
   const host = document.getElementById('bitstream-inspector')!;
-  const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
   const panel = $('analysis-overlay-panel'), trigger = $('toggle-analysis-overlay');
   let open = false, initialized = false, mode: Dimension = 'sizes', sizeFill = false, boundaries = true, labels = false, opacity = 75;
   let predPlane: PredictionPlane = 'Y', predIntraDir = false, predMvL0 = false, predMvL1 = false, predInterTools = false;

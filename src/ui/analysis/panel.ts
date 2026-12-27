@@ -1,3 +1,4 @@
+import { elementsWithin } from '../require-element.ts';
 import { diagnosticMessage } from '../diagnostic-message.ts';
 import { chartData } from './chart-data.ts';
 import { diagramTime } from '../../../shared/analysis/bitstream/diagrams.ts';
@@ -119,7 +120,7 @@ export function installAnalysisPanel(session: ReviewSession, act: Action, hooks:
     </div>
     <output class="sr-only" aria-live="polite"></output>`);
 
-  const $ = <T extends Element = HTMLElement>(sel: string) => section.querySelector(sel) as unknown as T;
+  const $ = elementsWithin(section);
   let diagrams = new Set<AnalysisDiagram>(selectedAnalysisDiagrams(prefs));
   let diagramSolo: { target: AnalysisDiagram; previous: Set<AnalysisDiagram> } | undefined;
   const overviewVisible = () => diagrams.has('bitrate') || diagrams.has('size');

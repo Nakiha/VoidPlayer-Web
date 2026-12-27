@@ -1,3 +1,4 @@
+import { requireElement as $ } from '../require-element.ts';
 import { diagnosticMessage } from '../diagnostic-message.ts';
 import { createCodingFeatures } from './coding-features.ts';
 import { t, msg } from '../../i18n.ts';
@@ -22,7 +23,6 @@ import type { ReviewTrack } from '../workspace-state.ts';
 import type { WorkbenchShared, WorkbenchState } from './shared.ts';
 import type { AnalysisRank } from '../../../shared/analysis/metadata/types.ts';
 
-const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const text = (tag: string, value: string, className = '') => {
   const el = document.createElement(tag); el.textContent = value; el.className = className; return el;
 };
@@ -267,7 +267,7 @@ export function createTracksPane(shared: WorkbenchShared) {
       selectorSignature = selection;
       const list = $('track-selector'); list.replaceChildren();
       for (const track of state.tracks) {
-        const button = document.createElement('button'); button.className = 'track-choice';
+        const button = document.createElement('button'); button.type = 'button'; button.className = 'track-choice';
         button.dataset.trackDrag = track.slot; button.dataset.dragSurface = track.slot;
         button.setAttribute('aria-label', t(msg("tracks.selectTrack", "选择轨道 {p0}"), { p0: track.slot }));
         button.setAttribute('aria-pressed', String(track.slot === view.selected));
@@ -375,7 +375,7 @@ export function createTracksPane(shared: WorkbenchShared) {
       }
       for (const track of state.tracks) {
         const lane = document.createElement('div'); lane.className = 'track-lane';
-        const seek = document.createElement('button'); seek.className = 'track-duration';
+        const seek = document.createElement('button'); seek.type = 'button'; seek.className = 'track-duration';
         seek.style.left = `${Math.max(0, track.offsetUs) / maxDuration * 100}%`;
         seek.style.width = `${Math.max(0, track.durationUs + Math.min(0, track.offsetUs)) / maxDuration * 100}%`;
         seek.textContent = formatTime(track.durationUs); seek.title = t(msg("tracks.trackDurationClickToSeek", "轨道 {p0} 时长 {p1}；点击定位"), { p0: track.slot, p1: formatTime(track.durationUs) });
@@ -401,7 +401,7 @@ export function createTracksPane(shared: WorkbenchShared) {
         };
         lane.append(seek);
         for (const mark of trackMarks) {
-          const marker = document.createElement('button'); marker.className = 'track-marker'; marker.append(markSymbol(mark.id));
+          const marker = document.createElement('button'); marker.type = 'button'; marker.className = 'track-marker'; marker.append(markSymbol(mark.id));
           identifyMark(marker, mark.id); bindMarkHover(marker, mark.id);
           marker.style.left = `${Math.max(0, Math.min(100, mark.frame.ptsUs / maxDuration * 100))}%`;
           marker.title = `${formatTime(mark.frame.ptsUs)} · ${mark.text}`;
@@ -426,7 +426,7 @@ export function createTracksPane(shared: WorkbenchShared) {
         const row = document.createElement('div'); row.className = 'subtrack-row'; row.dataset.trackDrag = track.slot;
         row.classList.toggle('selected', track.slot === view.selected);
         const label = document.createElement('div'); label.className = 'subtrack-label';
-        const name = document.createElement('button'); name.className = 'subtrack-name track-identity'; name.dataset.dragSurface = track.slot;
+        const name = document.createElement('button'); name.type = 'button'; name.className = 'subtrack-name track-identity'; name.dataset.dragSurface = track.slot;
         name.setAttribute('aria-label', t(msg("tracks.inspectSubtrack", "检视子轨道 {p0}"), { p0: track.slot }));
         name.setAttribute('aria-pressed', String(track.slot === view.selected));
         name.append(text('span', track.slot, `slot slot-${track.slot}`), createMiddleFilename(fileBasename(track.name)));
