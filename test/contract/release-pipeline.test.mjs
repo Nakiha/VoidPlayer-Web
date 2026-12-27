@@ -286,8 +286,10 @@ test('cache suite runs once in its own required job with the same pinned prepara
   const expected = ['browser-existing-page-bridge-chromium', 'browser-mcp-page-bridge-chromium',
     'browser-uri-state-chromium', 'browser-uri-state-webkit', 'browser-cache-chromium', 'browser-cache-webkit'];
   assert.deepEqual(cases.map(row => row.id).sort(), expected.sort());
-  const prCases = manifest.cases.filter(row => row.suites.includes('ci-cache-pr'));
-  assert.deepEqual(prCases.map(row => row.id).sort(), expected.sort());
+  assert.ok(!manifest.suites.includes('ci-cache-pr'));
+  for (const row of cases.filter(c => !c.id.startsWith('browser-cache-'))) {
+    assert.ok(row.suites.includes('ci-pr-browser-workspace'), row.id + ': workspace PR coverage');
+  }
   assert.ok(cases.every(row => row.required && row.kind === 'regression'));
   assert.deepEqual(cache.needs, ['cores', 'qa-media']);
   assert.match(cache.body, /^    runs-on: macos-26$/m, 'WebKit playback requires a Metal/WebGPU-capable host');
