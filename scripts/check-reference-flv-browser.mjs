@@ -22,6 +22,7 @@ const tag = (data, time) => { const size = Buffer.alloc(4); size.writeUInt32BE(1
 async function fixture(codec) {
   const file = path.join(root, `${codec}.mp4`);
   execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=128x96:rate=25', '-t', '3', '-an',
+    '-vf', 'setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709',
     '-c:v', codec === 'h264' ? 'libx264' : codec === 'hevc' ? 'libx265' : av1Encoder, '-threads', '1',
     ...(codec === 'av1' ? (av1Encoder === 'libaom-av1' ? ['-cpu-used', '8'] : ['-preset', '12', '-crf', '45']) : ['-preset', 'ultrafast']), '-g', '25', '-bf', '0',
     '-pix_fmt', 'yuv420p', '-color_range', 'tv', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709',
@@ -134,9 +135,13 @@ try {
             }catch(error){return {decoded,failure:failure??error.message};}
             finally{if(decoder&&decoder.state!=='closed')decoder.close();}
           },{...nativeProbes.get('av1'),codec:decisions.find(d=>d.reason==='capability-probe')?.codec});
+          const witnessFallback = logs.events.find(e => e.msg === '硬件首帧核验失败，复用共享容器索引并切换软件解码器')?.data ?? null;
+          const verifiedWitnessMismatch = engine === 'webkit' && reusedSoftwareWitness && inPlaceSoftwareFallback
+            && /^硬件原始平面未通过软件首帧核对：平面 [012] 的可见样本不一致/.test(witnessFallback?.error ?? '');
           verifiedNativeDecodeGap=!!av1NativeCapability.failure&&decisions.some(d=>d.reason==='native-failed');
-          assert.ok(verifiedNativeDecodeGap,`AV1 admission failed despite a working independent decoder: ${JSON.stringify({av1NativeCapability,gate,decisions})}`);
-          console.log(`PLATFORM GAP ${engine} av1: independent VideoDecoder failed ${JSON.stringify(av1NativeCapability)}, WASM fallback active`);
+          assert.ok(verifiedNativeDecodeGap || verifiedWitnessMismatch,`AV1 admission failed despite a working independent decoder: ${JSON.stringify({av1NativeCapability,gate,witnessFallback,decisions})}`);
+          if (verifiedWitnessMismatch) console.log(`WITNESS REFUSAL ${engine} av1: ${JSON.stringify(witnessFallback)}, WASM fallback active`);
+          else console.log(`PLATFORM GAP ${engine} av1: independent VideoDecoder failed ${JSON.stringify(av1NativeCapability)}, WASM fallback active`);
         }
         if (webkitAv1DecodeGap) console.log('PLATFORM GAP webkit av1: probe passed but first-frame decode failed, WASM fallback active');
         else if (inPlaceSoftwareFallback) console.log(`IN-PLACE FALLBACK ${codec}: shared FLV demux/index, no second software source open`);
