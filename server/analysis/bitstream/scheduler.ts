@@ -37,7 +37,6 @@ import {
 } from "../../../shared/analysis/bitstream/failure.ts";
 import type { AnalysisFailureInfo } from "../../../shared/analysis/bitstream/failure.ts";
 import type { MediaLibraryIndex } from "../../library.ts";
-declare const VOIDPLAYER_COMPILED: boolean;
 import type { StreamChunkRef } from './store.ts';
 import type { StreamProgress } from '../../../shared/analysis/bitstream/stream.ts';
 type Work = {
@@ -576,12 +575,7 @@ export class AnalysisScheduler {
       }
       if (this.closed || work.state !== 'running' || !work.consumers.size) return;
       const worker = (work.worker = new Worker(
-        new URL(
-          typeof VOIDPLAYER_COMPILED !== "undefined" && VOIDPLAYER_COMPILED
-            ? "./analysis/bitstream/worker.ts"
-            : "./worker.ts",
-          import.meta.url,
-        ),
+        new URL('./worker.ts', import.meta.url),
         {
           workerData: {
             filePath: work.filePath,
