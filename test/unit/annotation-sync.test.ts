@@ -146,18 +146,25 @@ test('detail rows share fresh counts across scrolls, observe a matching root and
   show(a); show(b); await tick(50);
   assert.deepEqual(requests[0].sources, ['a', 'b']);
   await reply({ a: 4, b: 0 });
-  show(a, false); await tick(100);
+  show(a, false);
+  assert.equal(a.dataset.count, '4', 'cached count stays visible instead of flashing hidden while leaving view');
+  await tick(100);
   show(a); await tick(100);
   assert.equal(requests.length, 1);
   assert.equal(a.dataset.count, '4');
   const c = new Row('c'), another = new Row('a');
+  a.isConnected = false;
   mutate([{ addedNodes: [c, another], removedNodes: [a] }]);
   assert.ok(observed.has(c) && !observed.has(a));
+  assert.equal(another.dataset.count, '4', 'recreated row receives cached count before IntersectionObserver fires');
+  assert.equal(another.lastElementChild.textContent, '4');
   show(c); show(another); await tick(50);
   assert.equal(another.dataset.count, '4');
   assert.deepEqual(requests[1].sources, ['c']);
   await reply({ c: 3 });
   assert.equal(c.dataset.count, '3');
+  mutate([{ addedNodes: [c], removedNodes: [c] }]);
+  assert.ok(observed.has(c), 'reordering a connected row keeps observing it');
 });
 
 test('detail counts slow down while idle, keep prior values on failure and recover', async t => {

@@ -82,6 +82,7 @@
     "src/ui/connection-guide.ts",
     "src/ui/context-menu.ts",
     "src/ui/controls.ts",
+    "src/ui/css-time.ts",
     "src/ui/diagnostic-message.ts",
     "src/ui/drawing-controller.ts",
     "src/ui/drawing-editor.ts",

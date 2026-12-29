@@ -1,5 +1,6 @@
 import { t, msg, onLanguageChange } from '../i18n.ts';
 import { icon } from './icons.ts';
+import { cssDurationMs } from './css-time.ts';
 
 export type ToastKind = 'info' | 'warning' | 'error';
 
@@ -18,7 +19,7 @@ const DEFAULT_DURATION: Record<ToastKind, number> = { info: 5000, warning: 0, er
 
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const exitDuration = (stack: HTMLElement) =>
-  reducedMotion() ? 0 : Number.parseFloat(getComputedStyle(stack).getPropertyValue('--toast-exit-duration')) || 0;
+  reducedMotion() ? 0 : cssDurationMs(getComputedStyle(stack).getPropertyValue('--toast-exit-duration'));
 
 /** Shared toast stack handle (owned once, reused by notifiers). */
 export type ToastStack = Pick<ReturnType<typeof installToasts>, 'show' | 'stack'>;

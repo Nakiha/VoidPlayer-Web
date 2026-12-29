@@ -1,3 +1,5 @@
+import { cssDurationMs } from './css-time.ts';
+
 /** One delegated tooltip for static and dynamically created controls, including dialogs. */
 export function installTooltips(scope: HTMLElement = document.body) {
   const lifecycle = new AbortController();
@@ -13,7 +15,7 @@ export function installTooltips(scope: HTMLElement = document.body) {
   let pointerFocus = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let leaving: ReturnType<typeof setTimeout> | undefined;
-  const delay = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--tooltip-delay')) || 350;
+  const delay = cssDurationMs(getComputedStyle(document.documentElement).getPropertyValue('--tooltip-delay'), 350);
   function migrate(root: Element) {
     const elements = root.matches('[title]') ? [root, ...root.querySelectorAll('[title]')] : [...root.querySelectorAll('[title]')];
     for (const el of elements) {

@@ -1,6 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { cssDurationMs } from '../../src/ui/css-time.ts';
 import { installPanelMotion } from '../../src/ui/panel-motion.ts';
+
+test('cssDurationMs parses minified second and millisecond tokens with fallbacks', () => {
+  assert.equal(cssDurationMs('220ms'), 220);
+  assert.equal(cssDurationMs('.22s'), 220);
+  assert.equal(cssDurationMs('0.35s'), 350);
+  assert.equal(cssDurationMs(' 1.5S '), 1500);
+  assert.equal(cssDurationMs('2.2e2MS'), 220);
+  assert.equal(cssDurationMs('0s'), 0);
+  assert.equal(cssDurationMs('0ms', 350), 0);
+  assert.equal(cssDurationMs('220'), 220);
+  assert.equal(cssDurationMs('-10ms', 350), 350);
+  assert.equal(cssDurationMs('', 350), 350);
+  assert.equal(cssDurationMs('auto', 350), 350);
+  assert.equal(cssDurationMs('220px', 350), 350);
+});
 
 test('panel exit stays mounted, reversed toggles cancel stale hiding, and reduced motion hides immediately', t => {
   t.mock.timers.enable({apis:['setTimeout']});
@@ -18,7 +34,7 @@ test('panel exit stays mounted, reversed toggles cancel stale hiding, and reduce
   const overrides = {
     document:{getElementById:()=>panel},
     matchMedia:()=>({matches:reduced}),
-    getComputedStyle:()=>({getPropertyValue:()=> '220ms'}),
+    getComputedStyle:()=>({getPropertyValue:()=> '.22s'}),
   };
   for (const [key,value] of Object.entries(overrides)) {
     const previous = Object.getOwnPropertyDescriptor(globalThis,key);
@@ -40,7 +56,9 @@ test('panel exit stays mounted, reversed toggles cancel stale hiding, and reduce
   assert.equal(panel.inert,false);
   assert.equal(panel.style.width,'');
   motion.set('sources',false);
-  t.mock.timers.tick(220);
+  t.mock.timers.tick(100);
+  assert.equal(panel.hidden,false);
+  t.mock.timers.tick(120);
   assert.equal(panel.hidden,true);
   reduced = true;
   motion.set('sources',true);

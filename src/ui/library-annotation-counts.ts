@@ -108,10 +108,10 @@ export function installLibraryAnnotationCounts(lists: HTMLElement[], signal: Abo
       const node = entry.target as HTMLElement;
       if (entry.isIntersecting && node.isConnected) {
         visible.add(node);
-        showCount(node, recent.get(node.dataset.annotationSource!)?.count);
+        const cached = recent.get(node.dataset.annotationSource!);
+        if (cached) showCount(node, cached.count);
       } else {
         visible.delete(node);
-        showCount(node, undefined);
       }
     }
     trim();
@@ -121,8 +121,14 @@ export function installLibraryAnnotationCounts(lists: HTMLElement[], signal: Abo
   function observeTree(node: Node, added: boolean) {
     if (!(node instanceof HTMLElement)) return;
     const visit = (item: HTMLElement) => {
-      if (added) observer.observe(item);
-      else { observer.unobserve(item); visible.delete(item); }
+      if (added) {
+        const cached = recent.get(item.dataset.annotationSource!);
+        if (cached) showCount(item, cached.count);
+        observer.observe(item);
+      } else if (!item.isConnected) {
+        observer.unobserve(item);
+        visible.delete(item);
+      }
     };
     if (node.matches(selector)) visit(node);
     node.querySelectorAll<HTMLElement>(selector).forEach(visit);

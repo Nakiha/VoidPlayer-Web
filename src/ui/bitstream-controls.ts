@@ -1,4 +1,5 @@
 import { requireElement as $ } from './require-element.ts';
+import { cssDurationMs } from './css-time.ts';
 import { analysisRetryButton } from './analysis/retry.ts';
 import { SLOTS } from '../../shared/review/model.ts';
 import type { Slot } from '../../shared/review/model.ts';
@@ -189,7 +190,7 @@ export function installBitstreamControls(session: ReviewSession, canvases: Recor
     const after = host.getBoundingClientRect().height;
     if (Math.abs(before - after) < 1) { stopModeResize(); return; }
     const style = getComputedStyle(host);
-    const duration = Number.parseFloat(style.getPropertyValue('--panel-motion-duration'));
+    const duration = cssDurationMs(style.getPropertyValue('--panel-motion-duration'));
     const easing = style.getPropertyValue('--panel-motion-easing').trim();
     const animation = host.animate({ height: [`${before}px`, `${after}px`] }, { duration, easing, fill: 'both' });
     modeResize = animation;
