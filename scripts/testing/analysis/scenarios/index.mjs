@@ -16,7 +16,7 @@ const { page, artifact, phase, checkpoint, rows, call, stable, library, gate } =
       await stable();
       assert.equal((await call('get_analysis_capabilities'))[0].capability.indexState, 'complete');
       gate.hold(gatedId);
-      if (!await page.locator('#analysis-panel').isVisible()) await page.locator('#toggle-analysis').click();
+      if (await page.locator('#toggle-analysis').getAttribute('aria-expanded') !== 'true') await page.locator('#toggle-analysis').click();
       await selectDiagrams(page,'overview');
       await page.locator('[data-seg="full"]').click();
       await selectDiagrams(page,'nalu-size');

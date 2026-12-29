@@ -59,7 +59,7 @@ const { page, artifact, phase, engine, matrixRows, checkpointOnly, playbackProfi
           }
           if (decoding === 'browser' && row.codec === 'h264' && row.container === 'mp4') {
             const opened = requests.length;
-            if (!await page.locator('#inspector-panel').isVisible()) await page.locator('#toggle-inspector').click();
+            if (await page.locator('#toggle-inspector').getAttribute('aria-expanded') !== 'true') await page.locator('#toggle-inspector').click();
             const details = page.locator('#inspect-coding-features');
             assert.equal(await details.evaluate(node => node.open), false);
             assert.equal(await details.locator('dd').count(), 0);

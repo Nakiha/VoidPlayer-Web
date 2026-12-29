@@ -21,7 +21,7 @@ const call = (name, input = {}) => {
       if (input === 'local-file') await page.locator('#file-A').setInputFiles(path.join(limitsDir, 'stream.mp4'));
       else await call('load_library_item', { slot: 'A', id: library.entries.find(e => e.name === 'stream.mp4').id });
       await stable();
-      if (!await page.locator('#analysis-panel').isVisible()) await page.locator('#toggle-analysis').click();
+      if (await page.locator('#toggle-analysis').getAttribute('aria-expanded') !== 'true') await page.locator('#toggle-analysis').click();
       const start = requests.length;
       await selectDiagrams(page, 'nalu-size');
       assert.equal(await page.locator('[data-seg="follow"]').count(), 0);

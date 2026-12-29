@@ -46,7 +46,7 @@ const { page, artifact, engine, limitsDir, overlayOnly, errors, requests, rows, 
 
       for (const input of ['local-file', 'library']) await context.stage(`layout-${input}`, async () => {
         console.log(`${engine}: overlay and opt-in analysis ${input}`);
-        if (await page.locator('#analysis-panel').isVisible()) await selectDiagrams(page, 'overview');
+        if (await page.locator('#toggle-analysis').getAttribute('aria-expanded') === 'true') await selectDiagrams(page, 'overview');
         for (const slot of ['A', 'B']) {
           await call('remove_review_track', { slot });
           const name = slot === 'A' ? 'stream.mp4' : 'stream-2.mp4';
@@ -56,7 +56,7 @@ const { page, artifact, engine, limitsDir, overlayOnly, errors, requests, rows, 
         }
         await stable(); await call('seek_review', { ptsUs: 3_200_000 });
         const beforeOverview = requests.length;
-        if (!await page.locator('#analysis-panel').isVisible()) await page.locator('#toggle-analysis').click();
+        if (await page.locator('#toggle-analysis').getAttribute('aria-expanded') !== 'true') await page.locator('#toggle-analysis').click();
         await page.waitForFunction(() => Number(document.querySelector('#analysis-canvas')?.dataset.plotRight) > 0);
         assert.equal(await page.locator('#analysis-load-metrics [data-metric="qp"]').getAttribute('aria-pressed'), 'false', 'QP is opt-in');
         assert.deepEqual((await call('get_uri_state')).layout.analysisView.loadMetrics, ['bitrate']);
@@ -780,7 +780,7 @@ const { page, artifact, engine, limitsDir, overlayOnly, errors, requests, rows, 
       // The same controls over three real decoded videos in both UI themes.
       // Contrast/alpha assertions complement saved screenshots; they do not infer
       // universal contrast compliance from one static frame.
-      if (await page.locator('#analysis-panel').isVisible()) await page.locator('#toggle-analysis').click();
+      if (await page.locator('#toggle-analysis').getAttribute('aria-expanded') === 'true') await page.locator('#toggle-analysis').click();
       for (const slot of ['A','B']) await call('remove_review_track', {slot});
       await page.setViewportSize({width:1280,height:900});
       const controlStyle = selector => page.locator(selector).evaluate(el => {

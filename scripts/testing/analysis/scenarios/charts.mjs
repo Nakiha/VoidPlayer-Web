@@ -13,7 +13,7 @@ const { page, artifact, phase, checkpoint, limitsDir, requests, rows, call, stab
       if (input === 'local-file') await page.locator('#file-A').setInputFiles(path.join(limitsDir, 'incremental.mp4'));
       else await call('load_library_item', { slot: 'A', id: library.entries.find(e => e.name === 'incremental.mp4').id });
       await stable(); await call('seek_review', { ptsUs: 5_000_000 });
-      if (!await page.locator('#analysis-panel').isVisible()) await page.locator('#toggle-analysis').click();
+      if (await page.locator('#toggle-analysis').getAttribute('aria-expanded') !== 'true') await page.locator('#toggle-analysis').click();
       const coldRequests = requests.length;
       await selectDiagrams(page, 'nalu-size');
       // Streams have a no-progress budget, not a 30 s total lifetime. CI may

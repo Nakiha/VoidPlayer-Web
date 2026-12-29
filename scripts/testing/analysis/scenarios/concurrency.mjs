@@ -25,7 +25,7 @@ const { page, artifact, limitsDir, requests, call, stable, library, gate } = con
         }
         await stable();
         assert.equal((await call('get_review_session')).tracks.length,3);
-        if (!await page.locator('#analysis-panel').isVisible()) await page.locator('#toggle-analysis').click();
+        if (await page.locator('#toggle-analysis').getAttribute('aria-expanded') !== 'true') await page.locator('#toggle-analysis').click();
         await chooseConcurrency(1);
         let release; const gate = new Promise(resolve=>{release=resolve;});
         const pattern = input === 'local-file' ? '**/vendor/voidplayer-analysis/voidplayer-analysis*.wasm*' : '**/api/bitstream-analysis/requests/*';

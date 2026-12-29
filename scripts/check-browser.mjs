@@ -1525,7 +1525,7 @@ try {
     await page.locator('#remove-track-A').click();
     await page.evaluate(async id => window.voidPlayer.tools.find(t => t.name === 'load_library_item').execute({ id, slot: 'A' }), replacement);
     // Removing the last track closes the inspector. Reopen it to publish the replacement's metadata and statistics.
-    if (!await page.locator('#inspector-panel').isVisible()) await page.locator('#toggle-inspector').click();
+    if (await page.locator('#toggle-inspector').getAttribute('aria-expanded') !== 'true') await page.locator('#toggle-inspector').click();
     await page.waitForFunction(previous => !previous.isConnected, previousStats);
     await page.locator('#inspect-playback').waitFor({ state: 'attached' });
     await previousStats.dispose();
