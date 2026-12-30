@@ -1,6 +1,7 @@
 import type {DecodedFrame,MediaSource} from '../contract.ts';
 import { frameIterator, withFrameAccess } from '../source-view.ts';
 import { sharePixelFrame } from './pixel-frame.ts';
+import { nativeReadbackReserve } from '../policy/frame-resources.ts';
 import {MediaOpenError} from '../../../shared/media/io/media-errors.ts';
 import {chromaOffset,resolveYuvColor,validateYuv,yuvSample,visibleChromaBounds} from '../../../shared/color/yuv-color.ts';
 import { hdrTransfer } from '../../../shared/color/hdr-policy.ts';
@@ -41,9 +42,12 @@ export function nativeYuvSource(source:MediaSource,depth:number,chromaLocation:n
   let signature:string|undefined;
   const sourceFrameAt=source.frameAt.bind(source),sourceFramesFrom=source.framesFrom.bind(source),sourceFramesFollowing=source.framesFollowing?.bind(source);
   type Planes={buffer:ArrayBuffer;layout:PlaneLayout[]};
-  type Reply=Planes&{description:DecodedFrame['description']};
+  type Reply = Planes & { description: DecodedFrame['description']; copyToMs?: number };
   type Job={id:number;resolve:(reply:Reply)=>void;reject:(error:Error)=>void;describe:(planes:Planes)=>DecodedFrame['description']};
-  type Slot={worker:Worker;nextId:number;buffer?:ArrayBuffer;job?:Job;terminated?:boolean};
+  type Slot = { worker: Worker; nextId: number; job?: Job; terminated?: boolean };
+  // Consecutive releases need not come from the next free Worker. Only the
+  // last pixel handle may put its storage back into this source's pool.
+  const buffers: ArrayBuffer[] = [];
   const slots:Slot[]=[],free:Slot[]=[],waiters:Array<{resolve:(slot:Slot)=>void;reject:(error:Error)=>void}>=[];
   const inputWaiters=new Set<(error:Error)=>void>();
   const aborted=()=>new DOMException('媒体已释放。','AbortError');
@@ -52,12 +56,13 @@ export function nativeYuvSource(source:MediaSource,depth:number,chromaLocation:n
   const terminate=(slot:Slot)=>{
     if(slot.terminated)return;slot.terminated=true;
     slot.worker.onmessage=null;slot.worker.onerror=null;slot.worker.onmessageerror=null;
-    slot.worker.terminate();slot.buffer=undefined;
+    slot.worker.terminate();
   };
   const stop=(error:Error)=>{
     for(const reject of [...inputWaiters])reject(error);
     for(const waiter of waiters.splice(0))waiter.reject(error);
     free.length=0;
+    buffers.length = 0;
     for(const slot of slots){const job=slot.job;slot.job=undefined;job?.reject(error);terminate(slot);}
   };
   const fail=(error:Error)=>{if(terminal())return;failure=error;stop(error);};
@@ -123,16 +128,21 @@ export function nativeYuvSource(source:MediaSource,depth:number,chromaLocation:n
             planes:reply.layout.map((p,i)=>({...p,width:Math.ceil(d.codedWidth/(i?2:1)),height:Math.ceil(d.codedHeight/(i?2:1))}))}};
           validateYuv(description,reply.buffer.byteLength);return description;
         }};
-        const buffer=slot.buffer;slot.buffer=undefined;
+        const buffer = buffers.pop();
         try{slot.worker.postMessage({id,frame:resource,buffer},buffer?[resource!,buffer]:[resource!]);resource=undefined;}
         catch(error){fail(new MediaOpenError('decode',`硬件平面读回 Worker 发送失败：${String(error)}`));}
       });
       const pixels=new Uint8ClampedArray(reply.buffer);
       const description=reply.description;
       assertActive();
-      let closed=false;
-      return sharePixelFrame({...frame,sample:undefined,rotation,kind:'yuv',description,pixels,byteSize:pixels.byteLength,copyMs:performance.now()-start,
-        close(){if(closed)return;closed=true;if(!terminal()&&!slot.buffer)slot.buffer=reply.buffer;}});
+      // The presenter can return a whole reserve while both Workers are busy.
+      const poolLimit = Math.max(depth, nativeReadbackReserve(description, frame.durationUs));
+      return sharePixelFrame({...frame,sample:undefined,rotation,kind:'yuv',description,pixels,byteSize:pixels.byteLength,
+        copyMs: performance.now() - start, copyToMs: reply.copyToMs,
+        close() {
+          if (!terminal() && buffers.length < poolLimit) buffers.push(reply.buffer);
+        },
+      });
     }catch(error){closeSample();throw error;}
     finally{resource?.close();release(slot);}
   }

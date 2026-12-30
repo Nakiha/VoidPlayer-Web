@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { FrameQueue, PlaybackMeasurements, PlaybackStarvationMonitor, VvcGrowthPolicy } from '../../src/session/playback.ts';
 import { assessPlayback } from '../../src/session/benchmark.ts';
 import { WorkerRpc } from '../../src/media/decoding/ffmpeg-media.ts';
+import { nativeReadbackReserve } from '../../src/media/policy/frame-resources.ts';
+import { yuvFixture } from '../helpers/yuv-fixture.ts';
 const turn = () => new Promise<void>(r => setTimeout(r, 0));
 
 test('presentation ticks before the next frame cannot bypass queue backpressure', async () => {
@@ -43,6 +45,119 @@ test('prefetch is bounded and stopping a full queue releases every frame', async
   await turn(); assert.equal(q.frames.length, 4);
   q.stop(); await q.done;
   assert.equal(closed, produced); assert.equal(returned, true);
+});
+
+test('only small enough 8-bit raw readbacks use a bounded reserve', () => {
+  const nv12 = { ...yuvFixture(8, true).description, byteLength: 3_110_400 };
+  const i420 = { ...yuvFixture(8, false).description, format: 'I420', byteLength: 3_110_400 };
+  assert.equal(nativeReadbackReserve(nv12, 16667), 6);
+  assert.equal(nativeReadbackReserve(i420, 33333), 3);
+  assert.equal(nativeReadbackReserve(nv12, 41708), 2);
+  assert.equal(nativeReadbackReserve(nv12, 8333), 6);
+  assert.equal(nativeReadbackReserve({ ...nv12, byteLength: 12_441_600 }, 16667), 0);
+  assert.equal(nativeReadbackReserve({ ...nv12, yuv: undefined }, 16667), 0);
+  assert.equal(nativeReadbackReserve({ ...nv12, byteLengthEstimated: true }, 16667), 0);
+  assert.equal(nativeReadbackReserve(yuvFixture(10, true).description, 16667), 0);
+  assert.equal(nativeReadbackReserve(nv12, 0), 0);
+});
+
+test('two moderate readback delays within sixteen frames expand only the current reader', async () => {
+  async function* stream() {
+    for (let ptsUs = 0; ptsUs < 30; ptsUs++) {
+      const copyToMs = [0, 16, 20].includes(ptsUs) ? 15 : 14;
+      yield { ptsUs, sourcePtsUs: ptsUs, durationUs: 20_000, byteSize: 4, width: 1, height: 1, copyToMs,
+        description: rgbaDescription(1, 1), kind: 'rgba8' as const, close() {} };
+    }
+  }
+  const limits = { capacity: 4, readbackReserve: 5 };
+  const q = new FrameQueue(stream(), limits);
+  try {
+    await turn();
+    for (let i = 0; i < 4; i++) {
+      assert.equal(q.frames.length, 4);
+      q.take(i * 4 + 3).frame!.close();
+      await turn();
+    }
+    assert.equal(q.capacity, 4, 'the first slow copy has expired');
+    q.takeNext()!.close();
+    await turn();
+    assert.equal(q.frames.length, 9);
+  } finally { q.stop(); await q.done; }
+  const next = new FrameQueue(stream(), limits);
+  try { await turn(); assert.equal(next.frames.length, 4); }
+  finally { next.stop(); await next.done; }
+});
+
+test('readback reserve is refilled immediately, in order, unless suspended or byte limited', async () => {
+  let produced = 0, closed = 0;
+  async function* stream() {
+    while (produced < 30) {
+      const ptsUs = produced++;
+      yield { ptsUs, sourcePtsUs: ptsUs, durationUs: 16667, byteSize: 4, width: 1, height: 1, copyToMs: 14,
+        description: rgbaDescription(1, 1), kind: 'rgba8' as const, close() { closed++; } };
+    }
+  }
+  const limits = { capacity: 4, readbackReserve: 6 };
+  const q = new FrameQueue(stream(), limits);
+  try {
+    await turn();
+    assert.equal(produced, 10);
+    q.takeNext()!.close();
+    await turn();
+    assert.equal(produced, 11, 'keep all ten frames available for another stall');
+    q.suspend();
+    for (let i = 0; i < 5; i++) q.takeNext()!.close();
+    await turn();
+    assert.equal(produced, 11);
+    q.resume();
+    await turn();
+    assert.deepEqual(q.frames.map(f => f.ptsUs), [6,7,8,9,10,11,12,13,14,15]);
+    const current = q.take(11);
+    assert.equal(current.dropped, 5);
+    current.frame!.close();
+    await turn();
+    assert.equal(produced, 22, 'multiple releases also wake the producer');
+  } finally { q.stop(); await q.done; }
+  const limited = new FrameQueue(stream(), limits, 12);
+  try {
+    await turn();
+    assert.equal(limited.frames.length, 3);
+    limited.takeNext()!.close();
+    await turn();
+    assert.equal(limited.frames.length, 3);
+  } finally { limited.stop(); await limited.done; }
+  assert.equal(closed, produced);
+});
+
+test('one full queue of Worker latency builds a reserve that drains after two seconds of healthy frames', async () => {
+  let closed = 0, produced = 0;
+  async function* stream() {
+    while (produced < 120) {
+      const i = produced++, ptsUs = i * 20_000;
+      yield { ptsUs, sourcePtsUs: ptsUs, durationUs: 20_000, byteSize: 4, width: 1, height: 1,
+        copyToMs: 2, copyMs: i === 0 ? 80 : 3, description: rgbaDescription(1, 1), kind: 'rgba8' as const, close() { closed++; } };
+    }
+  }
+  const q = new FrameQueue(stream(), { capacity: 4, readbackReserve: 5 });
+  try {
+    await turn();
+    assert.equal(q.frames.length, 9);
+    for (let i = 0; i < 90; i += 9) {
+      q.take((i + 8) * 20_000).frame!.close();
+      await turn();
+    }
+    assert.equal(q.frames.length, 9);
+    for (let i = 90; i < 98; i++) {
+      const frame = q.takeNext()!;
+      assert.equal(frame.ptsUs, i * 20_000);
+      frame.close();
+      await turn();
+    }
+    assert.equal(q.frames.length, 4);
+    assert.equal(q.capacity, 4);
+    assert.equal(q.frames[0].ptsUs, 98 * 20_000, 'shrinking the queue never discards unseen frames');
+  } finally { q.stop(); await q.done; }
+  assert.equal(closed, produced);
 });
 
 test('benchmark rejects slow playback and missing or stalled presentation, even with a healthy timeline', () => {
@@ -125,6 +240,26 @@ test('readiness diagnostics keep missing advancement/presentation explicit and r
   measurements.draw('A',measurements.startedMs+500,0);
   assert.equal(measurements.snapshot().firstAdvanceMs,250);assert.equal(measurements.snapshot().firstPresentationMs,275);
   assert.equal(measurements.snapshot().tracks.A.drawn,2);
+});
+
+test('playback separates copyTo, round trip and CPU presentation time and expires old samples', () => {
+  const m = new PlaybackMeasurements();
+  const start = m.startedMs;
+  m.draw('A', start + 10, 0, 1, { copyMs: 0, copyToMs: 0 });
+  m.draw('B', start + 10, 0, 5);
+  assert.equal(m.snapshot().tracks.A.p95CopyMs, 0);
+  assert.equal(m.snapshot().tracks.A.p95CopyToMs, 0);
+  assert.equal(m.snapshot().tracks.B.p95CopyMs, undefined);
+  assert.equal(m.snapshot().tracks.B.p95CopyToMs, undefined);
+  assert.equal(m.snapshot().tracks.B.p95PresentCpuMs, 5);
+  for (let i = 1; i <= 20; i++) m.draw('A', start + 10 + i * 16, 0, i, { copyMs: 100 + i, copyToMs: 50 + i });
+  assert.equal(m.snapshot().tracks.A.p95CopyMs, 119);
+  assert.equal(m.snapshot().tracks.A.p95CopyToMs, 69);
+  assert.equal(m.snapshot().tracks.A.p95PresentCpuMs, 19);
+  for (let i = 1; i <= 256; i++) m.draw('A', start + 330 + i * 16, 0, 2);
+  assert.equal(m.snapshot().tracks.A.p95CopyMs, undefined);
+  assert.equal(m.snapshot().tracks.A.p95CopyToMs, undefined);
+  assert.equal(m.snapshot().tracks.A.p95PresentCpuMs, 2);
 });
 
 test('queue diagnostics distinguish an in-flight producer from queued frame coverage', async () => {

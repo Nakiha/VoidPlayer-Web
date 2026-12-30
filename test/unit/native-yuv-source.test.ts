@@ -174,6 +174,33 @@ test('converter returns a caller-owned buffer only after close and transfers the
  assert.ok(f.samples.every(sample=>sample.closed===1&&sample.senderClosed===0&&sample.receiverClosed===1));
 });
 
+test('readback workers can reuse a buffer from another slot only after its last reader closes', async t => {
+  const f = converterFixture(t, 2);
+  const read = async (pts: number, slot: number) => {
+    const pending = f.wrapped.frameAt(pts);
+    await tick();
+    const worker = f.workers[slot];
+    worker.reply(undefined, 10 + pts);
+    return pending;
+  };
+  const first = await read(0, 0), retained = first.retain!();
+  first.close();
+  const second = await read(1, 1);
+  assert.equal(f.workers[1].requests[0].buffer, undefined);
+  assert.equal(retained.pixels![0], 10);
+  second.close();
+  const third = await read(2, 0);
+  assert.equal(f.workers[0].requests[1].buffer?.byteLength, 6);
+  assert.equal(second.pixels!.byteLength, 0);
+  assert.equal(retained.pixels![0], 10);
+  retained.close();
+  const fourth = await read(3, 1);
+  assert.equal(first.pixels!.byteLength, 0);
+  assert.equal(third.pixels![0], 12);
+  third.close();
+  fourth.close();
+});
+
 test('converter failure remains isolated from a healthy wrapper using the same upstream source',async t=>{
  const f=converterFixture(t);const healthy=nativeYuvSource(f.source,1,1,false);
  try{

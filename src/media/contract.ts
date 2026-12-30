@@ -15,7 +15,10 @@ export interface DecodedFrame extends FrameInfo {
   /** Filled only by the presenter after a successful paint; never decoder tags. */
   presentation?: PresentationInfo;
   readonly description: FrameDescription;
+  /** Plane conversion including any Worker round trip. */
   readonly copyMs?: number;
+  /** Time spent inside VideoFrame.copyTo through promise settlement in the native readback Worker. */
+  readonly copyToMs?: number;
   readonly rotation?: number;
   /** Resource form: a WebCodecs sample, YUV planes, or RGBA8 pixels. The presenter decides
    *  how a kind reaches the canvas; backends never paint. */

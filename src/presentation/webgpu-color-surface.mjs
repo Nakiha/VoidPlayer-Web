@@ -17,8 +17,37 @@ function flush(device){const batch=batches.get(device);if(!batch?.commands.lengt
 function beforeWrite(device,token){if(batches.get(device)?.surfaces.has(token))flush(device);}
 function submit(device,token,command){let batch=batches.get(device);if(!batch){batch={commands:[],surfaces:new Set(),closes:[]};batches.set(device,batch);}const schedule=!batch.commands.length;batch.commands.push(command);batch.surfaces.add(token);if(schedule)queueMicrotask(()=>flush(device));}
 function retire(device,frame){if(!frame)return;const batch=batches.get(device);if(batch?.commands.length)batch.closes.push(()=>frame.close());else frame.close();}
-// Native frames use browser external textures; raw WASM planes use the selected
-// resource profile in WGSL. No playback readback; capture is demand-driven.
+// Each surface owns two persistent uniforms. Compare words, since the YUV
+// parameters include integer offsets and strides packed into float slots.
+function uniformWriter(queue, buffer, params) {
+  const words = new Uint32Array(params.buffer);
+  let previous;
+  return () => {
+    if (previous) {
+      let i = 0;
+      while (i < words.length && words[i] === previous[i]) i++;
+      if (i === words.length) return;
+    }
+    queue.writeBuffer(buffer, 0, words);
+    previous ??= new Uint32Array(words.length);
+    previous.set(words);
+  };
+}
+
+// Keep fractional edges in the shader. The render pass clears the whole
+// attachment even when panning leaves no part of the video in view.
+function drawVisible(pass, texture, params, index) {
+  const x = params[index], y = params[index + 1];
+  const left = Math.max(0, Math.floor(x)), top = Math.max(0, Math.floor(y));
+  const right = Math.min(texture.width, Math.ceil(x + params[index + 2]));
+  const bottom = Math.min(texture.height, Math.ceil(y + params[index + 3]));
+  if (left >= right || top >= bottom) return;
+  if (left || top || right < texture.width || bottom < texture.height) pass.setScissorRect(left, top, right - left, bottom - top);
+  pass.draw(3);
+}
+
+// Browser-managed frames use external textures. Raw WebCodecs and WASM
+// planes share the YUV kernel. Canvas capture is demand-driven.
 export async function createExternalSurface(canvas, sharedDevice, mode = 'external', settings = defaultPresentationSettings()) {
   const output = captureColorOutput(settings.colorOutput);
   if (!navigator.gpu) throw new Error('WebGPU unavailable');
@@ -121,16 +150,25 @@ export async function createExternalSurface(canvas, sharedDevice, mode = 'extern
       }
       const yuvModule=device.createShaderModule({code:yuvKernel});
       const yuvInfo=await yuvModule.getCompilationInfo();if(yuvInfo.messages.some(m=>m.type==='error'))throw new Error(yuvInfo.messages.map(m=>m.message+' at '+m.lineNum).join('\n'));
-      const yuvPipelines=new Map();
-      for(const target of formats)yuvPipelines.set(target,await device.createRenderPipelineAsync({layout:'auto',vertex:{module:yuvModule,entryPoint:'vs'},fragment:{module:yuvModule,entryPoint:'fs',targets:[{format:target}]},primitive:{topology:'triangle-list'}}));
-      return { pipelines, bridgePipelines, yuvPipelines };
+      const compileYuv = (target, constants = {}) => device.createRenderPipelineAsync({
+        layout: 'auto', vertex: { module: yuvModule, entryPoint: 'vs' },
+        fragment: { module: yuvModule, entryPoint: 'fs', constants, targets: [{ format: target }] },
+        primitive: { topology: 'triangle-list' },
+      });
+      const [variants, nv12Pipeline] = await Promise.all([
+        Promise.all(formats.map(async target => [target, await compileYuv(target)])),
+        mode === 'planes' && !hdrOutput ? compileYuv(sdrFormat, { sdrNv12: 1 }) : null,
+      ]);
+      return { pipelines, bridgePipelines, yuvPipelines: new Map(variants), nv12Pipeline };
     })();
     programs.set(programKey, compiling);
     void compiling.catch(() => { if (programs.get(programKey) === compiling) programs.delete(programKey); });
   }
-  const { pipelines, bridgePipelines, yuvPipelines } = await compiling;
+  const { pipelines, bridgePipelines, yuvPipelines, nv12Pipeline } = await compiling;
   yuvUniform=device.createBuffer({size:192,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
   externalUniform=device.createBuffer({size:32,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+  const writeYuv = uniformWriter(device.queue, yuvUniform, yuvParams);
+  const writeExternal = uniformWriter(device.queue, externalUniform, externalParams);
   const sampler = device.createSampler();
   function textureGroup(pipeline, resource) {
     return device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [
@@ -161,7 +199,8 @@ export async function createExternalSurface(canvas, sharedDevice, mode = 'extern
     beforeWrite(device,token);
     const isYuv=!!current.yuv && !enhanced;
     const copied = !isYuv && (enhanced || current.rgba || previewCurrent || mode === 'copy' || browserHdrBridge?.available && hdrTransfer(current.colorSpace?.transfer));
-    const pipeline = (isYuv ? yuvPipelines : copied ? bridgePipelines : pipelines).get(target);
+    const pipeline = isYuv && current.sdrNv12 && target === sdrFormat ? nv12Pipeline
+      : (isYuv ? yuvPipelines : copied ? bridgePipelines : pipelines).get(target);
     const params = isYuv ? yuvParams : externalParams, index = isYuv ? 32 : 0;
     if (geometry && !capture) {
       const g = geometry, w = g.imageWidth * g.zoom, h = g.imageHeight * g.zoom;
@@ -186,14 +225,14 @@ export async function createExternalSurface(canvas, sharedDevice, mode = 'extern
       yuvParams[29] = Number(linear);
       yuvParams[45] = Number(hdrOutput && (!capture || hdrCapture));
       yuvParams[46] = output.hdrWhiteNits;
-      device.queue.writeBuffer(yuvUniform, 0, yuvParams);
+      writeYuv();
       group = planeGroup(pipeline);
     } else {
       externalParams[4] = angle;
       externalParams[5] = inputWidth;
       externalParams[6] = inputHeight;
       externalParams[7] = Number(linear);
-      device.queue.writeBuffer(externalUniform, 0, externalParams);
+      writeExternal();
       // Imported textures are tied to a VideoFrame; enhancement textures belong
       // to a different owner. Neither may be kept for the next decoded frame.
       group = enhanced ? textureGroup(pipeline, enhanced.createView()) : copied ? copiedGroup(pipeline)
@@ -203,7 +242,10 @@ export async function createExternalSurface(canvas, sharedDevice, mode = 'extern
     }
     const encoder=device.createCommandEncoder();
     const pass=encoder.beginRenderPass({colorAttachments:[{view:texture.createView(),loadOp:'clear',storeOp:'store',clearValue:[0,0,0,0]}]});
-    pass.setPipeline(pipeline);pass.setBindGroup(0,group);pass.draw(3);pass.end();
+    pass.setPipeline(pipeline);
+    pass.setBindGroup(0, group);
+    drawVisible(pass, texture, params, index);
+    pass.end();
     submit(device,token,encoder.finish());
   }
   return {
@@ -269,11 +311,17 @@ export async function createExternalSurface(canvas, sharedDevice, mode = 'extern
     present(frame,width=frame.displayWidth,height=frame.displayHeight,preview=false,angle=rotation) {
       beforeWrite(device,token);
       const isYuv=frame.kind==='yuv', isRgba=frame.kind==='rgba8';
+      let sdrNv12 = false;
       if (!isYuv && !isRgba && hdrTransfer(frame.colorSpace?.transfer) && !browserHdrBridge?.available) preview = true;
       if(isYuv){
         const d=frame.description,l=d.yuv,plan=resolveYuvColor(d, output.preview);validateYuv(d,frame.pixels.byteLength);
         if(mode==='webkit-planes'&&d.color.matrix==null){plan.matrix='bt709';plan.primaries=d.color.primaries??'bt709';}
         if(!plan.supported)throw new Error('Unsupported raw-plane color contract');
+        // An even UV start and row stride keep every byte pair in a single u32.
+        // Use the generic pipeline for gamut conversion, HDR and other layouts.
+        const uv = l.planes[1];
+        sdrNv12 = !!nv12Pipeline && !plan.hdr && plan.primaries !== 'bt2020' && l.semiplanar && l.bitDepth === 8
+          && l.subsampleX === 1 && l.subsampleY === 1 && uv.offset % 2 === 0 && uv.stride % 2 === 0;
         const length=Math.ceil(frame.pixels.byteLength/4)*4;
         if(length>device.limits.maxStorageBufferBindingSize)throw new Error('YUV frame exceeds storage budget');
         if(yuvSize!==length){planeGroups.clear();yuvBuffer?.destroy();yuvBuffer=device.createBuffer({size:length,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});yuvSize=length;}
@@ -293,7 +341,7 @@ export async function createExternalSurface(canvas, sharedDevice, mode = 'extern
         width??=d.width;height??=d.height;
       }
       if (isRgba) validateDescription(frame.description, frame.pixels?.byteLength);
-      const next=isYuv||isRgba?{yuv:isYuv,rgba:isRgba,displayWidth:frame.description.width,displayHeight:frame.description.height,close(){}}:frame.clone();
+      const next=isYuv||isRgba?{yuv:isYuv,rgba:isRgba,sdrNv12,displayWidth:frame.description.width,displayHeight:frame.description.height,close(){}}:frame.clone();
       const previous=current, previousPreview=previewCurrent, previousRotation=rotation;
       rotation = angle;
       const previousCompatibility = enhancementCompatible;

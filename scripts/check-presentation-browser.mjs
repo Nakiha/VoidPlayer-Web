@@ -42,19 +42,30 @@ try {
       // Count actual submissions and binding allocations, without asserting timing
       // or relying on backend-specific memory counters.
       const inspectDraws = (makeFrame) => {
-        const device = GPUDevice.prototype;
+        const device = GPUDevice.prototype, queue = GPUQueue.prototype, pass = GPURenderPassEncoder.prototype;
         const bind = device.createBindGroup, encode = device.createCommandEncoder;
-        let groups = 0, encoders = 0;
+        const write = queue.writeBuffer, scissor = pass.setScissorRect;
+        let groups = 0, encoders = 0, uniforms = 0, clipped = 0;
         try {
           paintFrame(source, makeFrame(0));
           device.createBindGroup = function(...args) { groups++; return bind.apply(this, args); };
           device.createCommandEncoder = function(...args) { encoders++; return encode.apply(this, args); };
+          queue.writeBuffer = function(buffer, ...args) {
+            if (buffer.usage & GPUBufferUsage.UNIFORM) uniforms++;
+            return write.call(this, buffer, ...args);
+          };
+          pass.setScissorRect = function(x, y, w, h) {
+            if (x === 10 && y === 7 && w === 11 && h === 7) clipped++;
+            return scissor.call(this, x, y, w, h);
+          };
           for (const rotation of [0, 90, 180, 270, 0]) paintFrame(source, makeFrame(rotation));
         } finally {
           device.createBindGroup = bind;
           device.createCommandEncoder = encode;
+          queue.writeBuffer = write;
+          pass.setScissorRect = scissor;
         }
-        return { groups, encoders };
+        return { groups, encoders, uniforms, clipped };
       };
       const probe = yuvFixture();
       const draws = { yuv: inspectDraws(rotation => ({ ...probe, kind: 'yuv', width: 5, height: 3, rotation })) };
@@ -66,6 +77,35 @@ try {
         const f=yuvFixture(depth,semi,false,'bt2020-ncl');f.description.color.transfer=transfer;
         paintFrame(source,{kind:'yuv',description:f.description,pixels:f.pixels,width:5,height:3});
         cases.push({transfer,depth,semi,max:delta(read(),yuvToRgba(f.description,f.pixels))});
+      }
+      // A 2-byte aligned UV row can be read in pairs. Vary only the storage
+      // alignment, then the gamut, while reusing the same buffer size.
+      const pass = GPURenderPassEncoder.prototype, setPipeline = pass.setPipeline;
+      const selected = [];
+      try {
+        for (const [offset, stride, matrix] of [[0, 0, 'bt709'], [1, 0, 'bt709'], [0, 1, 'bt709'], [0, 0, 'bt2020-ncl'], [2, 0, 'bt709']]) {
+          const {description, pixels: raw, write} = yuvFixture(8, true, true, matrix, 8, 6);
+          const uv = description.yuv.planes[1], start = uv.offset, pitch = uv.stride;
+          for (let y = 0; y < uv.height; y++) for (let x = 0; x < uv.width; x++) {
+            write(1, x, y, 32 + 40 * x + 17 * y);
+            write(2, x, y, 210 - 27 * x - 36 * y);
+          }
+          const pixels = new Uint8ClampedArray(raw.length + 4);
+          pixels.set(raw.subarray(0, start));
+          uv.offset += offset;
+          uv.stride += stride;
+          description.byteLength = pixels.length;
+          for (let y = 0; y < uv.height; y++) {
+            pixels.set(raw.subarray(start + y * pitch, start + (y + 1) * pitch), uv.offset + y * uv.stride);
+          }
+          pass.setPipeline = function(pipeline) { selected.push(pipeline); return setPipeline.call(this, pipeline); };
+          paintFrame(source, {kind: 'yuv', description, pixels, width: 8, height: 6});
+          pass.setPipeline = setPipeline;
+          cases.push({offset, stride, matrix, max: delta(read(), yuvToRgba(description, pixels))});
+        }
+      } finally { pass.setPipeline = setPipeline; }
+      if (selected.length !== 5 || selected[0] !== selected[4] || selected.slice(1, 4).some(p => p === selected[0])) {
+        throw Error('Expected a shared NV12 pipeline only for aligned SDR without gamut conversion');
       }
       await settleGpu('YUV');
       // Resize the CPU-converted source, including the clamped edges. A direct
@@ -141,6 +181,11 @@ try {
         cases.push({ captureEdge: true, max: delta([...corner], color) });
       }
       const input=new OffscreenCanvas(2,2);input.getContext('2d').putImageData(new ImageData(colors,2,2),0,0);
+      const held = new VideoSample(new VideoFrame(input, { timestamp: 0 }));
+      try {
+        const description = sampleDescription(held);
+        draws.native = inspectDraws(rotation => ({ kind: 'video-sample', description, sample: held, width: 2, height: 2, rotation }));
+      } finally { held.close(); }
       const native=[];
       for(const rotation of [0,90,180,270]){
         const sample=new VideoSample(new VideoFrame(input,{timestamp:0}),{rotation}),target=new OffscreenCanvas(2,2);
@@ -189,6 +234,15 @@ try {
         const captured = red(await gpu.gpuCaptureViewport(source));
         cases.push({ rotation, zoom, presented, captured, expected, max: Math.max(delta(presented, expected), delta(captured, expected)) });
       }
+      // A fractional pan leaves only the first two columns visible. Moving
+      // entirely offscreen must still clear the previous picture.
+      for (const offsetX of [-4.25, 10]) {
+        setPresentationGeometry(source, {width: 8, height: 2, imageWidth: 4, imageHeight: 2, zoom: 1, offsetX, offsetY: 0, dpr: 1});
+        const view = await gpu.gpuCaptureViewport(source);
+        const alpha = Array.from({length: 8}, (_, x) => view[x * 4 + 3]);
+        const expected = Array.from({length: 8}, (_, x) => offsetX < 0 && x < 2 ? 255 : 0);
+        cases.push({offsetX, alpha, max: delta(alpha, expected)});
+      }
       setPresentationGeometry(source,geometry);
       paintFrame(source,{kind:'rgba8',description:rgbaDescription(1,1),width:1,height:1,pixels:new Uint8ClampedArray([255,0,0,128])});
       // Flush the command batch and consume the swap texture in the same turn.
@@ -216,7 +270,8 @@ try {
     });
     for(const r of [...result.cases,...result.native,...result.hdr])assert.ok(r.max<=1,JSON.stringify(r));
     for(const r of result.hdr){assert.equal(r.executor,'webgpu-browser-sdr');assert.equal(r.repeat,0);}
-    assert.deepEqual(result.draws, { yuv: { groups: 0, encoders: 5 }, rgba: { groups: 0, encoders: 5 } });
+    const retained = { groups: 0, encoders: 5, uniforms: 4, clipped: 5 };
+    assert.deepEqual(result.draws, { yuv: retained, rgba: retained, native: { ...retained, groups: 5 } });
     assert.deepEqual(result.rgbaPixels,result.expected);
     assert.deepEqual(result.alpha,[255,0,0,128]);assert.deepEqual(result.center,[128,0,127,255]);assert.deepEqual(result.margin,[0,0,255,255]);
     assert.equal(result.glContexts,0);assert.equal(result.surfaces,0);

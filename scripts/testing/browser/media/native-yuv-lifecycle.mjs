@@ -52,12 +52,18 @@ try{
   const source={info:{},frameAt:async pts=>hold?new Promise(resolve=>releaseHeld=()=>resolve(make(pts))):make(pts),async *framesFrom(){for(let i=0;i<6;i++)yield make(i*40000);},dispose(){upstreamDisposed++;}};
   const wrapped=nativeYuvSource(source,2,1);
   try{
-   const first=await wrapped.frameAt(0);const pixels=first.pixels,layout=first.description.yuv.planes;const values=visible(pixels,layout);first.close();first.close();
+   const first = await wrapped.frameAt(0);
+   const pixels = first.pixels, layout = first.description.yuv.planes, values = visible(pixels, layout);
+   const copyToMs = first.copyToMs;
+   first.close();
+   first.close();
    for(let i=0;i<3;i++){const f=await wrapped.frameAt((i+1)*40000);f.close();}
    const order=[];for await(const f of wrapped.framesFrom(0)){order.push(f.ptsUs);f.close();if(order.length===2)break;}
    hold=true;let rejected=false;const pending=wrapped.frameAt(999999).catch(error=>{rejected=error.name==='AbortError';});
    wrapped.dispose();await pending;releaseHeld();await new Promise(resolve=>setTimeout(resolve,0));
-   return {fixture:{width,height,sourceLayout,destinationLayout,expected},nativeDefault,nativePadded,legacyDirect,values,layout,readbacks,originalBufferDetached:pixels.byteLength===0,order,rejected,upstreamDisposed,sampleCloses:samples.map(s=>s.closed),transfers,terminations:workers.map(w=>w.terminations)};
+   return {fixture:{width,height,sourceLayout,destinationLayout,expected},nativeDefault,nativePadded,legacyDirect,values,layout,readbacks,
+    copyToMs,originalBufferDetached:pixels.byteLength===0,order,rejected,upstreamDisposed,
+    sampleCloses:samples.map(s=>s.closed),transfers,terminations:workers.map(w=>w.terminations)};
   }finally{wrapped.dispose();globalThis.Worker=NativeWorker;}
  });
  // Persist the native control even on failure, so CI can distinguish source
@@ -67,6 +73,7 @@ try{
  assert.deepEqual(result.nativeDefault.values,result.fixture.expected,'direct native copy preserves every active row/plane');
  assert.deepEqual(result.nativePadded.values,result.fixture.expected,'direct native copy respects explicit padded output strides');
  assert.deepEqual(result.nativePadded.layout,result.fixture.destinationLayout);
+ assert.ok(Number.isFinite(result.copyToMs) && result.copyToMs >= 0, 'worker reports its own copyTo duration even on a coarse clock');
  assert.deepEqual(result.values,result.fixture.expected,'real Worker copy matches independently expected active bytes');assert.equal(result.originalBufferDetached,true);
  assert.ok(result.readbacks.length>=6);for(const readback of result.readbacks)assert.deepEqual(readback.values,result.fixture.expected.map(value=>value+Math.floor(readback.pts/40000)%8),`every returned Worker frame matches its actual timestamp ${readback.pts}`);
  assert.deepEqual(result.order,[0,40000]);assert.equal(result.rejected,true);assert.equal(result.upstreamDisposed,1);

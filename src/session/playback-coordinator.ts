@@ -4,6 +4,7 @@ import type { DecodedFrame, MediaSource, VvcTuningAxis, VvcTuningState } from '.
 import { contextLog, log } from '../logging/log.ts';
 import { schedulePresentationTick } from '../presentation/presentation-tick.ts';
 import { wasmThreadMode } from '../media/policy/wasm-threads.ts';
+import { nativeReadbackReserve } from '../media/policy/frame-resources.ts';
 import type { SessionResources } from './resources.ts';
 import { decoderPressureKind, type DecoderPressure, FrameQueue, PlaybackMeasurements, PlaybackStarvationMonitor,
   VvcGrowthPolicy, vvcInputLimited } from './playback.ts';
@@ -74,7 +75,10 @@ export class PlaybackCoordinator {
         // diagnostics and release path as a rejected first next().
         frames = (async function* () { throw error; })();
       }
-      reader = new FrameQueue(frames, 4, undefined, this.resources, track.source.info.width * track.source.info.height * 4);
+      const { decoder, output, width, height } = track.source.info;
+      const reserve = decoder === 'webcodecs' ? nativeReadbackReserve(output, track.frame!.durationUs) : 0;
+      const limit = reserve ? { capacity: 4, readbackReserve: reserve } : 4;
+      reader = new FrameQueue(frames, limit, undefined, this.resources, width * height * 4);
       this.readers.set(track.source, reader);
     }
     return reader;
@@ -228,8 +232,10 @@ export class PlaybackCoordinator {
           if (!frame) continue;
           try {
             if (frame.ptsUs !== track.frame?.ptsUs) {
+              const started = performance.now();
               host.presentFrame(slot, track, frame);
-              metrics.draw(slot, performance.now(), dropped);
+              const presented = performance.now();
+              metrics.draw(slot, presented, dropped, presented - started, frame);
             }
           } catch (error) { host.failTrack(slot, track, error); } finally { frame.close(); }
         }

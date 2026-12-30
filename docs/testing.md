@@ -509,9 +509,19 @@ node scripts/bench-playback.mjs webkit
 node scripts/bench-playback.mjs chromium
 ```
 
-`BASE_URL` 选择服务地址，`BENCH_REPEATS` 默认 3，`BENCH_DURATION_MS` 默认 8000。`--headless` 为离屏自动化运行。场景和阈值分别以 `scripts/bench-playback.mjs`、`src/session/benchmark.ts` 为准。
+`BASE_URL` 选择服务地址，`BENCH_REPEATS` 默认 3，`BENCH_DURATION_MS` 默认 8000。`--headless` 为离屏自动化运行。新页面若显示身份欢迎框，脚本会在计时前以访客进入并等到弹窗关闭，避免弹窗合成影响测量。场景和阈值分别以 `scripts/bench-playback.mjs`、`src/session/benchmark.ts` 为准。
 
 播放基准通过 Agent `benchmark_review` 和脚本运行，设置页不提供手动检查入口。它检查呈现帧、速度、等待、卡顿、同步和暂停后的旧帧；失败场景使脚本返回非零退出码。
+
+排查默认色彩的卡顿时，先从 `tracks` 核对实际 `decoder`、`output.format` 和 `presentation.executor`。日志中的播放采样、播放统计以及基准报告的 `measurements.tracks` 都提供按轨计时，窗口为本轮播放最近 256 个已绘制帧。没有样本的计时会省略。
+
+- `p95CopyToMs` 记录原始平面读回 Worker 调用 `VideoFrame.copyTo` 到异步返回的耗时，包含等待帧可读的时间。
+- `p95CopyMs` 记录平面复制总耗时，包含上述调用和读回 Worker 的往返。
+- `p95PresentCpuMs` 记录主线程同步呈现和更新帧信息的耗时，不等待 GPU 完成。
+
+读回与呈现可重叠，应结合 `waitingMs`、`p95GapMs` 和实际帧率判断。各项分位数可能来自不同帧，不能直接加减推算吞吐或消息开销。测试阈值不使用这些计时。
+
+`presentation-browser` 用同尺寸的五个 8×6 NV12 变体核对 CPU 颜色参考和实际管线复用，覆盖 UV 偏移、行跨度与基色切换。YUV、RGBA 和原生帧各预热一次再提交五次，核对旋转时的参数写入、绑定次数和裁剪矩形。两次视口取像素分别检查部分移出和完全移出时的透明区域。播放统计单测用合成计时检查缺失值、零值、分轨与窗口淘汰。均不新增视频素材。
 
 远程 HTTP 现在进入连接准备页，不再启动播放器或 WASM。对应检查为：
 
@@ -554,7 +564,9 @@ Media indexes are stored in `library.sqlite` schema 7, keyed by media ID/version
 
 Administrators can list/search and clear individual versions or all caches under **帧索引缓存**. `list_frame_indexes` and `clear_frame_indexes` are registered through WebMCP in both the player and administration page and share the same client functions and server authorization.
 
-暂停续播回归：`test/unit/session.test.ts` 验证双轨连续暂停/恢复不重新 seek 或创建迭代器；定位、替换及释放会销毁原队列。`test/unit/playback.test.ts` 验证暂停期间未完成解码最多归还当前一帧、不继续拉取，且未显示的帧不会被丢弃。播放队列仍按 4 帧 / 64 MiB 双重背压限制，允许单帧超预算以保证进展；原生帧按 allocationSize 估算像素存储，格式不可见时才按 RGBA 估算。该值不包含解码器内部参考帧、Mediabunny 预解码队列或 GPU 的全部开销。暂停保留这些有界解码资源以便快速续播，移除轨道才完全释放。
+暂停续播回归：`test/unit/session.test.ts` 验证双轨连续暂停/恢复不重新 seek 或创建迭代器；定位、替换及释放会销毁原队列。`test/unit/playback.test.ts` 验证暂停期间未完成解码最多归还当前一帧、不继续拉取，且未显示的帧不会被丢弃。播放队列通常按 4 帧 / 64 MiB 双重背压限制，允许单帧超预算以保证进展。8 位 WebCodecs 原始平面可按[读回策略](color-pipeline.md)临时扩容，最多 10 帧，每轨字节预算和会话预算不变。原生帧按 allocationSize 估算像素存储，格式不可见时才按 RGBA 估算。该值不包含解码器内部参考帧、空闲读回缓冲、Mediabunny 预解码队列或 GPU 的全部开销。暂停保留这些有界解码资源以便快速续播，移除轨道才完全释放。
+
+播放队列单测用最多 30 个合成帧检查慢读回的触发与过期、队列重建、逐帧补充、暂停和字节背压，用最多 120 个合成帧检查 Worker 回传延迟触发扩容和恢复后按序缩容，并检查位深、帧时长、格式及大帧限制。原始平面单测让两个模拟 Worker 交替读取四帧，检查仍被呈现器持有的缓冲不会提前转移。实机比较需固定媒体、视口、色彩模式与硬件深度，交替运行两版并同时核对 `p95CopyToMs`、`p95CopyMs`、`waitingMs`、速度和丢帧。额外复制数据做字节核对时单独运行，不计入性能结果。
 
 `check-http-playback.mjs --functional-only` 在真实 MP4/WebCodecs 上验证暂停无时间推进、快速反复续播不重新 configure 解码器，并继续执行原有双轨内存与资源释放检查。性能基准仍独立记录，避免把续播改善等同于持续解码达到实时。
 

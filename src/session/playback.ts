@@ -29,19 +29,42 @@ export class FrameQueue {
   }
   private nextStartedMs: number | null = null;
   get producing() { return this.nextStartedMs !== null; }
-  readonly capacity: number;
+  private readonly baseCapacity: number;
+  private readonly readbackReserve: number;
+  private slowCopyWindow = 0;
+  private reserveUs = 0;
+  get capacity() { return this.baseCapacity + (this.reserveUs > 0 ? this.readbackReserve : 0); }
   readonly budgetBytes: number;
-  constructor(gen: AsyncGenerator<DecodedFrame>, capacity = 4, budgetBytes?: number, resources?: SessionResources, estimateBytes = 0) {
-    this.gen = gen; this.capacity = capacity; this.budgetBytes = budgetBytes ?? 64 * 1024 * 1024;
+  constructor(gen: AsyncGenerator<DecodedFrame>, limit: number | { capacity: number; readbackReserve: number } = 4,
+    budgetBytes?: number, resources?: SessionResources, estimateBytes = 0) {
+    this.gen = gen;
+    this.baseCapacity = typeof limit === 'number' ? limit : limit.capacity;
+    this.readbackReserve = typeof limit === 'number' ? 0 : limit.readbackReserve;
+    this.budgetBytes = budgetBytes ?? 64 * 1024 * 1024;
     this.resources = resources; this.estimateBytes = estimateBytes;
     this.unsubscribe = resources?.subscribe(() => { this.wake?.(); this.wake = undefined; });
     this.minimumFrames = budgetBytes === undefined ? 2 : 1;
     this.done = this.produce();
   }
+  private observeReadback(frame: DecodedFrame) {
+    if (!this.readbackReserve || !(frame.durationUs > 0)) return;
+    // Worker delivery delays drain the same queue as a slow copyTo. A single
+    // stall covering the entire queue or two slow frames in 16 justify extra room.
+    const elapsedUs = (frame.copyMs ?? frame.copyToMs ?? 0) * 1000;
+    if (this.slowCopyWindow > 0) this.slowCopyWindow--;
+    if (elapsedUs < frame.durationUs * .75) {
+      // Shrink by letting the consumer drain unseen frames, never by dropping them.
+      this.reserveUs = Math.max(0, this.reserveUs - frame.durationUs);
+      return;
+    }
+    if (this.reserveUs || this.slowCopyWindow || elapsedUs >= frame.durationUs * this.baseCapacity) {
+      this.reserveUs = 2_000_000;
+    }
+    this.slowCopyWindow = 16;
+  }
   private async produce() {
     try {
       while (!this.stopped) {
-        // Bounded by both count and bytes: four 4K RGBA frames are ~133 MB.
         while (!this.stopped && this.frames.length >= this.lookahead &&
             (this.suspended || this.frames.length >= this.capacity || this.bytes >= this.effectiveBudgetBytes ||
              (this.frames.length > 0 && this.resources && !this.resources.canPrefetch(Math.max(this.estimateBytes, this.largestFrameBytes))))) {
@@ -65,6 +88,7 @@ export class FrameQueue {
         finally { this.nextStartedMs = null; release?.(); }
         if (next.done) { this.ended = true; break; }
         if (this.stopped) { next.value.close(); break; }
+        this.observeReadback(next.value);
         this.largestFrameBytes = Math.max(this.largestFrameBytes, next.value.byteSize);
         this.bytes += next.value.byteSize;
         this.frames.push(next.value);
@@ -135,6 +159,12 @@ export class FrameQueue {
   }
 }
 
+const timingWindow = 256;
+function p95(values: (number | undefined)[]) {
+  const sorted = values.filter((v): v is number => v !== undefined).sort((a, b) => a - b);
+  return sorted.length ? sorted[Math.ceil(sorted.length * .95) - 1] : undefined;
+}
+
 export class PlaybackMeasurements {
   readonly startedMs = performance.now();
   private readonly sourceGenerations: Partial<Record<Slot, number>>;
@@ -145,7 +175,10 @@ export class PlaybackMeasurements {
   firstPresentationMs: number | null = null;
   maxFrameLagUs = 0;
   maxFrameSkewUs = 0;
-  private tracks = new Map<string, { drawn: number; dropped: number; lastMs: number; maxGapMs: number; intervals: number[] }>();
+  private tracks = new Map<string, {
+    drawn: number; dropped: number; lastMs: number; maxGapMs: number; intervals: number[];
+    copy: (number | undefined)[]; copyTo: (number | undefined)[]; presentCpu: (number | undefined)[];
+  }>();
   private heldUntil = new Map<string,number>();
   private buffers: Record<string, ReturnType<FrameQueue['snapshot']>> = {};
   constructor(sourceGenerations: Partial<Record<Slot, number>> = {}) {
@@ -153,12 +186,18 @@ export class PlaybackMeasurements {
   }
   buffer(slot: string, queue: FrameQueue) { this.buffers[slot] = Object.freeze(queue.snapshot()); }
   holdBeforeStart(slot:string, now:number) { this.heldUntil.set(slot,now); }
-  draw(slot: string, now: number, dropped: number) {
+  draw(slot: string, now: number, dropped: number, presentCpuMs?: number, frame?: Pick<DecodedFrame, 'copyMs' | 'copyToMs'>) {
     this.firstPresentationMs ??= now - this.startedMs;
-    const t = this.tracks.get(slot) ?? { drawn: 0, dropped: 0, lastMs: this.heldUntil.get(slot) ?? this.startedMs, maxGapMs: 0, intervals: [] };
+    const t = this.tracks.get(slot) ?? { drawn: 0, dropped: 0, lastMs: this.heldUntil.get(slot) ?? this.startedMs,
+      maxGapMs: 0, intervals: [], copy: [], copyTo: [], presentCpu: [] };
     const gap = now - t.lastMs;
     t.maxGapMs = Math.max(t.maxGapMs, gap);
     if (t.intervals.length < 4096) t.intervals.push(gap);
+    // Copy can overlap other frames. Missing readback is distinct from a measured zero.
+    const index = t.drawn % timingWindow;
+    t.copy[index] = frame?.copyMs;
+    t.copyTo[index] = frame?.copyToMs;
+    t.presentCpu[index] = presentCpuMs;
     t.drawn++; t.dropped += dropped; t.lastMs = now;
     this.tracks.set(slot, t);
   }
@@ -167,10 +206,13 @@ export class PlaybackMeasurements {
       speed: this.wallMs > 0 ? this.mediaUs / (this.wallMs * 1000) : 0,
       maxFrameLagUs: this.maxFrameLagUs, maxFrameSkewUs: this.maxFrameSkewUs,
       tracks: Object.fromEntries([...this.tracks].map(([slot, t]) => {
-        const intervals = [...t.intervals].sort((a, b) => a - b);
+        const p95CopyMs = p95(t.copy), p95CopyToMs = p95(t.copyTo), p95PresentCpuMs = p95(t.presentCpu);
         return [slot, { drawn: t.drawn, dropped: t.dropped,
           fps: this.wallMs > 0 ? t.drawn * 1000 / this.wallMs : 0,
-          maxGapMs: t.maxGapMs, p95GapMs: intervals[Math.max(0, Math.ceil(intervals.length * .95) - 1)] ?? 0 }];
+          maxGapMs: t.maxGapMs, p95GapMs: p95(t.intervals) ?? 0,
+          ...(p95CopyMs === undefined ? {} : { p95CopyMs }),
+          ...(p95CopyToMs === undefined ? {} : { p95CopyToMs }),
+          ...(p95PresentCpuMs === undefined ? {} : { p95PresentCpuMs }) }];
       })) };
   }
 }
