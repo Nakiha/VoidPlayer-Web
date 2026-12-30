@@ -1933,7 +1933,7 @@ try {
     await page.goto(`${base}/gpu-startup-fixture`); await page.addScriptTag({ content:script });
     const result = await page.evaluate(async () => {
       const {initializeGpuPresentation,refreshGpuColorMode,disposeGpuPresentation,keepNativeGpuResource,defaultPresentationSettings,createExternalSurface} = GpuStartupFixture;
-      const stats = { devices:0, pipelines:0 }, devices = [];
+      const stats = { devices: 0, generalPipelines: 0, nv12Pipelines: 0 }, devices = [];
       const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
       let blockNext;
       const makeDevice = () => {
@@ -1941,7 +1941,13 @@ try {
         const device = { lost:loss.promise, lose:() => loss.resolve({ reason:'unknown', message:'injected loss' }), fail:false,
           addEventListener(){}, removeEventListener(){}, destroy(){ loss.resolve({ reason:'destroyed', message:'' }); },
           createShaderModule:() => ({ getCompilationInfo:async () => ({ messages:[] }) }),
-          createRenderPipelineAsync:async () => { stats.pipelines++; if (gate) await gate.promise; if (device.fail) { device.fail=false; throw Error('injected compile failure'); } return {}; },
+          createRenderPipelineAsync: async ({ fragment }) => {
+            if (fragment.constants?.sdrNv12 === 1) stats.nv12Pipelines++;
+            else stats.generalPipelines++;
+            if (gate) await gate.promise;
+            if (device.fail) { device.fail = false; throw Error('injected compile failure'); }
+            return {};
+          },
           createBuffer:() => ({ destroy(){} }), createSampler:() => ({}), queue:{ submit(){} } };
         devices.push(device); return device;
       };
@@ -1961,9 +1967,11 @@ try {
       try {
         const settings = { ...defaultPresentationSettings(), colorMode: 'reference' };
         await initializeGpuPresentation(sources, settings);
-        assert(stats.devices===1 && stats.pipelines===6, 'eight SDR surfaces share one native/YUV program set');
+        assert(stats.devices === 1 && stats.generalPipelines === 6, 'eight SDR surfaces share one native/YUV program set');
+        assert(stats.nv12Pipelines === 1, 'eight SDR surfaces share one NV12 specialization');
         const before = nodes(); await refreshGpuColorMode();
         assert(stats.devices===1 && nodes().every((node,i)=>node===before[i]), 'unchanged restoration retains the device and canvases');
+        assert(stats.generalPipelines === 6 && stats.nv12Pipelines === 1, 'unchanged restoration reuses every pipeline');
         const output = settings.colorOutput; settings.colorOutput = {...output, hdrWhiteNits: 250}; await refreshGpuColorMode();
         assert(stats.devices===2 && nodes().every(node=>!before.includes(node)), 'changed output rebuilds presentation');
         devices.at(-1).lose(); await until(()=>stats.devices===3 && nodes().length===8 && keepNativeGpuResource());
